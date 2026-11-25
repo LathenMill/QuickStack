@@ -766,6 +766,22 @@ class OrientController(object):
                     notes.append('Op 2 stack "{}" kept as it was (the part didn\'t move), soft jaws '
                                  'included.'.format(st['name']))
                     continue
+                if (fusion_stack._group(design, create=False, key='op2') is not None
+                        and old_ids.get('op2') == st.get('id') and old_held.get('op2')):
+                    # Same stack, the part moved: move the whole Op 2 stack with it. Deleting and
+                    # re-inserting it leaves Op 2 pointing at deleted jaws, which Fusion can't
+                    # recover from; moving keeps the same bodies (and any cut soft jaws).
+                    try:
+                        delta = X.mul(held, X.inv(old_held['op2']))
+                        if fusion_stack.shift_stack(design, 'op2', delta):
+                            self.extra_placed[key] = st
+                            self.held_frames[key] = held
+                            self.op2_kept = True
+                            notes.append('Op 2 stack "{}" moved with the part, soft jaws included.'.format(
+                                st['name']))
+                            continue
+                    except Exception as ex:
+                        trail.step('op2 move failed ({}), rebuilding'.format(ex))
                 self._drop_op2(design)
             label = 'Prep' if key == 'prep' else 'Op 2'
             jaw = self.lib.item(st['jaws']['urn']) if st.get('jaws') else None

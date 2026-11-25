@@ -141,7 +141,7 @@ def _current_valid(setup, prop):
         return len(items), False
 
 
-def _assign(setup, prop, param_names, bodies, keep_valid=False):
+def _assign(setup, prop, param_names, bodies, keep_valid=False, compare=True):
     """Set a setup's body list and read it back: Fusion can accept a value and keep nothing.
 
     Tries the property with a list, then with an ObjectCollection, then the CAM parameter."""
@@ -155,7 +155,7 @@ def _assign(setup, prop, param_names, bodies, keep_valid=False):
             # Re-orient / Adjust Stock: same part (and stock resized in place). Setting it again
             # only makes Fusion rebuild the setup, which has crashed it.
             return None
-    if _same_bodies(setup, prop, bodies):
+    if compare and _same_bodies(setup, prop, bodies):
         trail.step('setups: {} {} unchanged, left alone'.format(setup.name, prop))
         return None          # re-assigning the same bodies only makes Fusion rebuild (and can crash it)
     tried = []
@@ -460,7 +460,8 @@ def _fixtures(setup, fixtures, notes):
             setup.fixtureEnabled = True
         except Exception:
             _set_bool(setup, ['job_fixture', 'job_useFixture'], True)
-    err = _assign(setup, 'fixtures', ['job_fixtures', 'job_fixture_solids'], bodies)
+    # No compare: the old list may point at deleted bodies, and reading those has crashed Fusion.
+    err = _assign(setup, 'fixtures', ['job_fixtures', 'job_fixture_solids'], bodies, compare=False)
     if err:
         notes.append('Fixtures not attached: ' + err)
 

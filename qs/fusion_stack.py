@@ -380,3 +380,37 @@ def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, pre
     _, world = res['targets']['stock']
     _joint(design, 'stock', stock, nm.STOCK, _target(design, 'stock', world), res['occ']['stock'])
     return res
+
+
+def shift_stack(design, key, delta):
+    """Move a setup's whole stack by `delta` (4x4, job coordinates) instead of rebuilding it: the
+    same occurrences and bodies stay, so setups that use them as fixtures or models (and cut soft
+    jaws) are untouched. Its joints and targets are removed and the pieces are grounded where
+    they land. Returns True when moved."""
+    group = _group(design, create=False, key=key)
+    if group is None:
+        return False
+    root = design.rootComponent
+    trail.step('stack: moving {} with the part'.format(key))
+    for j in list(root.joints):
+        if _belongs(j.name, JOINT, key):
+            j.deleteMe()
+    for jo in list(root.jointOrigins):
+        if _belongs(jo.name, TARGET, key):
+            jo.deleteMe()
+    for sk in list(root.sketches):
+        if _belongs(sk.name, TARGET, key):
+            sk.deleteMe()
+    D = adsk.core.Matrix3D.create()
+    D.setWithArray([v for row in delta for v in row])
+    for native in list(group.component.occurrences):
+        _unground(native)
+        m = native.transform2.copy()
+        m.transformBy(D)                     # m := D * m
+        native.transform2 = m
+        try:
+            native.isGrounded = True
+        except Exception:
+            pass
+    _recompute(design)
+    return True
