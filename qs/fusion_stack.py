@@ -404,16 +404,28 @@ def shift_stack(design, key, delta):
     D = adsk.core.Matrix3D.create()
     D.setWithArray([v for row in delta for v in row])
     for native in list(group.component.occurrences):
-        _unground(native)
-        m = native.transform2.copy()
+        occ = native.createForAssemblyContext(group)   # Fusion only moves nested pieces this way
+        _unground(occ)
+        m = occ.transform2.copy()
         m.transformBy(D)                     # m := D * m
-        native.transform2 = m
+        occ.transform2 = m
         try:
-            native.isGrounded = True
+            occ.isGrounded = True
         except Exception:
             pass
-    _recompute(design)
+    _capture(design)
     return True
+
+
+def _capture(design):
+    """Keep moved pieces where they were put (a parametric design otherwise holds the move as a
+    pending position change)."""
+    _recompute(design)
+    try:
+        if design.snapshots.hasPendingSnapshot:
+            design.snapshots.add()
+    except Exception:
+        pass
 
 
 def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None):
@@ -461,17 +473,15 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
     for sk in list(root.sketches):
         if _belongs(sk.name, TARGET, key):
             sk.deleteMe()
-    G = group.transform2.copy()
-    G.invert()
     for role, native in occs.items():
         m = adsk.core.Matrix3D.create()
         m.setWithArray([v for row in res['occ'][role] for v in row])
-        m.transformBy(G)                              # world -> the group's coordinates
-        _unground(native)
-        native.transform2 = m
+        occ = px[role]                                # root-context proxy: its transform is in job space
+        _unground(occ)
+        occ.transform2 = m
         try:
-            native.isGrounded = True
+            occ.isGrounded = True
         except Exception:
             pass
-    _recompute(design)
+    _capture(design)
     return res

@@ -456,7 +456,16 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
     if owner is not None:
         try:
             owner.startEdit()
-            owner.updateBody(native, result)
+            # updateBody wants the base feature's SOURCE body (only reachable while editing).
+            src = None
+            try:
+                cands = [owner.sourceBodies.item(k) for k in range(owner.sourceBodies.count)]
+            except Exception:
+                cands = []
+            src = next((b for b in cands if b.name == native.name), None) or (cands[0] if len(cands) == 1 else None)
+            if src is None:
+                raise RuntimeError('no matching source body ({} in the feature)'.format(len(cands)))
+            owner.updateBody(src, result)
             owner.finishEdit()
             swapped = True
             trail.step('soft jaws: {} cut in its own base feature'.format(name))
