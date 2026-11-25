@@ -235,7 +235,8 @@ def _inside(pt, poly):
 
 # ------------------------------------------------------------------ the cut
 
-def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0.0254, corner_cl=0.0254):
+def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0.0254, corner_cl=0.0254,
+             blank=None):
     """Cut the pocket into the jaw bodies. Returns (reliefs made, notes)."""
     root = design.rootComponent
     notes = []
@@ -390,7 +391,7 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
         tbm = adsk.fusion.TemporaryBRepManager.get()
         for jb in jaw_list:
             try:
-                _cut_jaw(tbm, jb, cutters, cusps, fillet_r, r, notes)
+                _cut_jaw(tbm, jb, cutters, cusps, fillet_r, r, notes, blank)
             except Exception as ex:
                 notes.append('Pocket cut into a jaw failed: {}'.format(ex))
         for i, c in enumerate(cutters):
@@ -401,7 +402,7 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
                 pass
         jaw_list = _fresh_jaws(jaw_list)
     vol_after = _volume(jaw_list)
-    if vol_before is not None and vol_after is not None and vol_before - vol_after < 1e-6:
+    if blank is None and vol_before is not None and vol_after is not None and vol_before - vol_after < 1e-6:
         notes.append('The jaws did not lose any material (volume {:.4f} before and after). The cutters are '
                      'kept as hidden bodies named "QS softjaw cutter body".'.format(vol_before))
     if reliefs_made == 0 and not notes:
@@ -410,10 +411,11 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
     return reliefs_made, notes
 
 
-INPLACE_CUT = False     # 0.28.10 experiment, off: the freeze wasn't the jaws after all
+INPLACE_CUT = True      # cut into the same body (keeps every reference to it valid)
+_REPLACED = '__replaced__'
 
 
-def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=None):
+def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=None, blank=None):
     """Subtract the cutters from one jaw, working in the jaw's own component."""
     native = jaw_proxy.nativeObject or jaw_proxy
     comp = native.parentComponent
@@ -428,9 +430,18 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
             tool = t
         else:
             tbm.booleanOperation(tool, t, adsk.fusion.BooleanTypes.UnionBooleanType)
-    result = tbm.copy(native)
+    # Start from the uncut blank when we have it, so re-cutting doesn't cut into the old pocket.
+    if blank is not None and not _same_box(blank, native):
+        blank = None                                      # another body in the jaw file (a screw...)
+    result = tbm.copy(blank) if blank is not None else tbm.copy(native)
     tbm.booleanOperation(result, tool, adsk.fusion.BooleanTypes.DifferenceBooleanType)
     name = native.name
+    for f in list(comp.features.filletFeatures):          # the previous cut's fillets
+        if f.name.startswith(SK_PREFIX):
+            try:
+                f.deleteMe()
+            except Exception:
+                pass
     # Preferred: swap the geometry inside the base feature the jaw copy already lives in. Same
     # body, one feature, no Remove: the jaw stays a plain body CAM can use as a model.
     owner = None
@@ -456,6 +467,8 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
                 pass
             trail.step('soft jaws: in-place cut failed ({}), using a new body'.format(ex))
     if not swapped:
+        if notes is not None:
+            notes.append(_REPLACED)
         bf = comp.features.baseFeatures.add()
         bf.startEdit()
         comp.bRepBodies.add(result, bf)
@@ -533,6 +546,34 @@ def _fillet_cusps(comp, body, to_jaw, cusps, radius, tol):
     return edges.count
 
 
+def _same_box(a, b, tol=1e-3):
+    try:
+        ba, bb = a.boundingBox, b.boundingBox
+        return all(abs(x - y) < tol for x, y in zip(
+            (ba.minPoint.x, ba.minPoint.y, ba.minPoint.z, ba.maxPoint.x, ba.maxPoint.y, ba.maxPoint.z),
+            (bb.minPoint.x, bb.minPoint.y, bb.minPoint.z, bb.maxPoint.x, bb.maxPoint.y, bb.maxPoint.z)))
+    except Exception:
+        return False
+
+
+def _blank_jaw(lib, stack):
+    """The uncut soft jaw blank (largest body of the jaw's library file), from this computer's
+    offline copy or the file itself; None when it can't be had (then the jaw itself is cut)."""
+    from . import fusion_stack, fusion_fixcache as fc
+    try:
+        urn = stack['jaws']['urn']
+        entry = lib.item(urn) or {}
+        got = fc.load(urn)
+        if got is None:
+            df = fusion_stack._find_file(urn, entry.get('name', 'jaw'))
+            got = fusion_stack._fixture_copy(urn, entry.get('name', 'jaw'), df)
+        bodies = [tb for _, tb in got[0]]
+        return max(bodies, key=lambda b: b.volume) if bodies else None
+    except Exception as ex:
+        trail.step('soft jaws: no blank copy ({}), cutting the jaw as it is'.format(ex))
+        return None
+
+
 def _fresh_jaws(jaw_list):
     """Jaw bodies as they are now (the cut replaced each body), for the volume check."""
     out = []
@@ -607,14 +648,23 @@ class _Controller(object):
         trail.start('Soft Jaws')
         held = _measured_held(self.design, self.held)
         from . import fusion_setup
-        try:
-            # Op 2's setup points at the jaws about to be replaced: let go first (a setup left
-            # pointing at deleted bodies can take Fusion down).
-            fusion_setup.release_fixtures(adsk.core.Application.get(), [fusion_setup.OP2_NAME])
-        except Exception as ex:
-            trail.step('soft jaws: could not release Op 2 fixtures ({})'.format(ex))
         trail.step('soft jaws: placing Op 2 jaws at {:.4f} cm opening, depth {:.4f}'.format(opening, depth))
-        fusion_stack.place_stack(self.design, self.lib, self.stack, opening, depth, key='op2', held=held)
+        # Preferred: move the Op 2 stack that's already there and re-cut the same jaw bodies, so
+        # Op 2 (and OP2 Softjaws) keep pointing at bodies that exist. Rebuilding it left Op 2
+        # pointing at deleted jaws, which Fusion can't recover from.
+        moved = None
+        try:
+            moved = fusion_stack.reposition_stack(self.design, self.lib, self.stack, opening, depth,
+                                                  key='op2', held=held)
+        except Exception as ex:
+            trail.step('soft jaws: moving the stack failed ({}), rebuilding'.format(ex))
+        self.rebuilt = moved is None
+        if self.rebuilt:
+            try:
+                fusion_setup.release_fixtures(adsk.core.Application.get(), [fusion_setup.OP2_NAME])
+            except Exception as ex:
+                trail.step('soft jaws: could not release Op 2 fixtures ({})'.format(ex))
+            fusion_stack.place_stack(self.design, self.lib, self.stack, opening, depth, key='op2', held=held)
         self.held = held
 
         group = fusion_stack._group(self.design, create=False, key='op2')
@@ -636,16 +686,19 @@ class _Controller(object):
         trail.step('soft jaws: cutting the pocket')
         fillet = max(0.0, i.itemById('fillet').value)
         corner_cl = max(0.0, i.itemById('corner_cl').value)
-        made, notes = cut_jaws(self.design, jaws, self.held, depth, rest, tool, slices, fillet, corner_cl)
+        blank = _blank_jaw(self.lib, self.stack)
+        made, notes = cut_jaws(self.design, jaws, self.held, depth, rest, tool, slices, fillet, corner_cl,
+                               blank=blank)
+        replaced = any(n.startswith(_REPLACED) for n in notes)
+        notes = [n for n in notes if not n.startswith(_REPLACED)]
 
         job = _job(self.design)
         job['softjaw'] = {'depth_cm': depth, 'rest': rest, 'tool_cm': tool, 'opening_cm': opening,
                           'fillet_cm': fillet, 'corner_cl_cm': corner_cl,
                           'slices': slices}
         self.design.attributes.add(ATTR, 'job', json.dumps(job))
-        if fusion_setup.has_setups(adsk.core.Application.get()):
-            # Back to what 0.28.5 did (clicking setups worked then): Op 2 gets the new stack as its
-            # fixtures once this command has closed.
+        if fusion_setup.has_setups(adsk.core.Application.get()) and (self.rebuilt or replaced):
+            # New bodies: Op 2 needs them as its fixtures (after this command has closed).
             fusion_setup.queue_fixtures(fusion_setup.OP2_NAME, 'op2')
         try:
             # A NEW setup, made inside the command like Orient's new setups (which have always

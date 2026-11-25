@@ -856,7 +856,7 @@ def build_softjaw_setup(design):
     if cam is None:
         return ['OP2 Softjaws: could not open Manufacture.']
     if any(x.name == ft.SOFTJAW_SETUP for x in cam.setups):
-        return ['OP2 Softjaws setup kept as it was: re-pick its model (the new jaws) and regenerate.']
+        return ['OP2 Softjaws setup kept (same jaw bodies, re-cut): regenerate its toolpaths.']
     group = fusion_stack._group(design, create=False, key='op2')
     if group is None:
         return ['OP2 Softjaws: no Op 2 stack in this job.']

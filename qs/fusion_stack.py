@@ -414,3 +414,64 @@ def shift_stack(design, key, delta):
             pass
     _recompute(design)
     return True
+
+
+def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None):
+    """Move an already placed stack's pieces to where place_stack would put them for this
+    opening, keeping the very same occurrences and bodies (so setups using them stay valid).
+    Returns the layout, or None when the placed stack doesn't match (then rebuild instead)."""
+    group = _group(design, create=False, key=key)
+    if group is None:
+        return None
+    holder = lib.item(stack['fixture'])
+    plate = lib.item(stack['plate']['urn']) if stack.get('plate') else None
+    jaw = lib.item(stack['jaws']['urn']) if stack.get('jaws') else None
+    riser = lib.item(stack['riser']['urn']) if stack.get('riser') else None
+    if holder is None or stack.get('plate2'):
+        return None                                   # two-vise stacks: rebuild
+    occs = {}
+    for native in group.component.occurrences:
+        a = native.attributes.itemByName(ATTR, ROLE_ATTR)
+        if a:
+            occs[a.value] = native
+    want_roles = {'holder'} | ({'plate'} if plate else set()) | ({'riser'} if riser else set())
+    if holder['kind'] == nm.VISE:
+        want_roles |= {'jaw1', 'jaw2'}
+        carriage = lib.item(holder.get('carriage')) if holder.get('carriage') else None
+        if carriage is not None:
+            want_roles |= {'carriage' + n for n in (('1', '2') if holder.get('centering', True) else ('2',))}
+    if set(occs) != want_roles:
+        trail.step('stack {}: pieces differ ({} vs {}), rebuilding'.format(key, sorted(occs), sorted(want_roles)))
+        return None
+    px = {r: o.createForAssemblyContext(group) for r, o in occs.items()}
+    res = X.layout_stack(stack, frames_of(px['plate']) if plate else None, holder,
+                         frames_of(px['holder']), jaw, frames_of(px['jaw1']) if jaw else None,
+                         stock_w, drop, frames_of(px['riser']) if riser else None,
+                         frames_of(px['carriage2']) if 'carriage2' in px else None)
+    if held is not None:
+        res = X.place_held(res, held)
+    trail.step('stack {}: moving the placed pieces (no rebuild)'.format(key))
+    root = design.rootComponent
+    for j in list(root.joints):
+        if _belongs(j.name, JOINT, key):
+            j.deleteMe()
+    for jo in list(root.jointOrigins):
+        if _belongs(jo.name, TARGET, key):
+            jo.deleteMe()
+    for sk in list(root.sketches):
+        if _belongs(sk.name, TARGET, key):
+            sk.deleteMe()
+    G = group.transform2.copy()
+    G.invert()
+    for role, native in occs.items():
+        m = adsk.core.Matrix3D.create()
+        m.setWithArray([v for row in res['occ'][role] for v in row])
+        m.transformBy(G)                              # world -> the group's coordinates
+        _unground(native)
+        native.transform2 = m
+        try:
+            native.isGrounded = True
+        except Exception:
+            pass
+    _recompute(design)
+    return res
