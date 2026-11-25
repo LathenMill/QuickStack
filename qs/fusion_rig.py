@@ -16,36 +16,36 @@ from .fusion_register import active_design
 CMD_ID = 'QuickStack_Rig'
 _handlers = []
 
-KINDS = [(nm.PLATE, 'Zero point plate'), (nm.RISER, 'Riser'), (nm.VISE, 'Vise'), (nm.HARD_JAW, 'Jaw'),
-         (nm.CARRIAGE, 'Moving carriage'),
-         (nm.FIXTURE, 'Fixture (single mount)')]
+KINDS = [(nm.PLATE, 'Zero-point plate'), (nm.RISER, 'Riser'), (nm.VISE, 'Vise'), (nm.HARD_JAW, 'Jaw'),
+         (nm.CARRIAGE, 'Sliding carrier'),
+         (nm.FIXTURE, 'Fixture (one fixed spot)')]
 LOC_FILTERS = ('PlanarFaces', 'CircularEdges', 'LinearEdges', 'Vertices', 'SketchPoints',
                'ConstructionPoints')
 
 # id, label, prompt, kinds, min, max
 PICKS = [
-    ('mount', 'Mount (bottom)', 'Bottom face, or the locating bore/point it sits on', (nm.PLATE, nm.FIXTURE), 1, 1),
-    ('wcs', 'WCS (top center)', 'Top face of the plate', (nm.PLATE,), 1, 1),
+    ('mount', 'Mounting face (bottom)', 'Bottom face, or the locating bore/point it sits on', (nm.PLATE, nm.FIXTURE), 1, 1),
+    ('wcs', 'Top face', 'Top face of the plate', (nm.PLATE,), 1, 1),
     ('receivers', 'Receivers', 'Each receiver: its circular edge, top face or a point', (nm.PLATE, nm.RISER), 1, 10),
-    ('stud', 'Stud / bottom', 'The bottom face, or click each stud: their average is the pattern center',
+    ('stud', 'Bottom center (studs)', 'The bottom face, or click each stud: their average is the pattern center',
      (nm.VISE, nm.RISER), 1, 8),
-    ('center', 'Vise center', 'Top center of the vise (face, edge or point)', (nm.VISE,), 1, 1),
-    ('seat1', 'Jaw 1 seat', 'Where jaw 1 mounts: a face/edge/point, or both jaw screw holes (averaged)',
+    ('center', 'Vise center (between jaws)', 'Top center of the vise (face, edge or point)', (nm.VISE,), 1, 1),
+    ('seat1', 'Jaw 1 mount', 'Where jaw 1 mounts: a face/edge/point, or both jaw screw holes (averaged)',
      (nm.VISE,), 1, 4),
-    ('seat2', 'Jaw 2 seat', 'Where jaw 2 mounts: a face/edge/point, or both jaw screw holes (averaged)',
+    ('seat2', 'Jaw 2 mount', 'Where jaw 2 mounts: a face/edge/point, or both jaw screw holes (averaged)',
      (nm.VISE,), 1, 4),
-    ('bolt', 'Bolt (mount)', 'Where the jaw mounts: the same spot as the vise seat, e.g. both screw holes',
+    ('bolt', 'Mounting point', 'Where it bolts on: the same spot as the jaw mount on the vise, e.g. both screw holes',
      (nm.HARD_JAW, nm.CARRIAGE), 1, 4),
     ('jawface', 'Jaw face', 'The face the jaw bolts to (it faces the fixed jaw / the part)',
      (nm.CARRIAGE,), 1, 1),
-    ('slide', 'Slide (bottom)', 'The carriage\'s bottom face that sits on the vise ways',
+    ('slide', 'Bottom face (slides on vise)', 'The carrier\'s bottom face that sits on the vise\'s slide surface',
      (nm.CARRIAGE,), 1, 1),
-    ('ways', 'Ways', 'The top face the separate carriage slides on', (nm.VISE,), 1, 1),
-    ('grip', 'Grip', 'Where the part sits: an edge/point, or for a dovetail the 45° face + jaw top face',
+    ('ways', 'Slide surface', 'The top face the separate sliding carrier slides on', (nm.VISE,), 1, 1),
+    ('grip', 'Clamping edge', 'Where the part sits: an edge/point, or for a dovetail the 45° face + jaw top face',
      (nm.HARD_JAW,), 1, 2),
-    ('grip_rev', 'Reverse grip', 'Optional: the grip on the other side when the jaw is turned around',
+    ('grip_rev', 'Clamping edge (jaw reversed)', 'Optional: the clamping edge on the other side when the jaw is turned around',
      (nm.HARD_JAW,), 0, 2),
-    ('fstud', 'Stud (optional)', 'Optional: the bottom face or each stud, if it mounts on a plate',
+    ('fstud', 'Studs (optional)', 'Optional: the bottom face or each stud, if it mounts on a plate',
      (nm.FIXTURE,), 0, 8),
 ]
 
@@ -72,23 +72,23 @@ EXPLAIN = {
     'center': 'Click the top of the vise body in the middle, halfway between the jaws (a face, edge '
               'or point there). It marks the vise\'s center.',
     'seat1': 'Where JAW 1 bolts onto the vise: click both jaw screw holes (their average is used), or '
-             'an edge or point that sits in the middle of where the jaw mounts. On a Kurt-style vise, '
-             'jaw 1 is the FIXED jaw. You\'ll click the same spot on the jaw file as its Bolt. '
-             'Self-centering vise with no seats: click the end of the lead screw on jaw 1\'s side '
+             'an edge or point in the middle of where the jaw mounts. On a Kurt-style vise, jaw 1 is '
+             'the FIXED jaw. You\'ll click the same spot on the jaw file as its Mounting point. '
+             'Self-centering vise with no jaw mounts: click the end of the lead screw on jaw 1\'s side '
              '(its circular edge).',
-    'seat2': 'Where JAW 2 bolts onto the vise: same as Jaw 1 seat, on the other jaw carrier (or the '
+    'seat2': 'Where JAW 2 bolts onto the vise: same as Jaw 1 mount, on the other jaw carrier (or the '
              'other end of the lead screw on a self-centering vise).',
     'bolt': 'Where this bolts on: click both screw holes (averaged), or an edge or point in the '
-            'middle of the mounting face. It must be the SAME spot you clicked as the jaw seat on '
+            'middle of the mounting face. It must be the SAME spot you clicked as the jaw mount on '
             'the vise, seen from this side.',
     'jawface': 'Click the face the jaw bolts against (the face that points toward the fixed jaw and '
                'the part).',
-    'slide': 'Click the carrier\'s bottom face, the one that sits on the vise ways.',
-    'ways': 'Click the top face of the vise ways that the separate carrier slides on.',
+    'slide': 'Click the carrier\'s bottom face, the one that sits on the vise\'s slide surface.',
+    'ways': 'Click the top face of the vise that the separate sliding carrier slides on.',
     'grip': 'Where the part sits in the jaw: click the step edge the part sits on (inside corner of '
-            'the step). For a dovetail jaw, click the 45° face AND the jaw top face.',
-    'grip_rev': 'Optional, for jaws that can be turned around: the same as Grip, on the other side '
-                'of the jaw.',
+            'the step). For a dovetail jaw, click the 45\u00b0 face AND the jaw top face.',
+    'grip_rev': 'Optional, for jaws that can be turned around: the same as Clamping edge, on the '
+                'other side of the jaw.',
     'fstud': 'Optional: if it mounts on a zero-point plate, click the bottom face or each stud.',
 }
 
@@ -182,8 +182,8 @@ class _Controller(object):
             for f in LOC_FILTERS:
                 s.addSelectionFilter(f)
             s.setSelectionLimits(lo, hi)
-        i.addBoolValueInput('reversible', 'Jaws can be reversed (add R seats)', True, '', False)
-        i.addBoolValueInput('separate', 'Jaw 2 rides on a separate carriage file', True, '', False)
+        i.addBoolValueInput('reversible', 'Jaws can be reversed (adds reversed jaw mounts)', True, '', False)
+        i.addBoolValueInput('separate', 'Jaw 2 rides on a separate sliding carrier file', True, '', False)
         i.addTextBoxCommandInput('help', 'What to click', '', 14, True)
         self.cmd.setDialogInitialSize(460, 760)
         self._show()
@@ -226,20 +226,19 @@ class _Controller(object):
             nm.PLATE: 'Rig the plate as it sits on the table. Hide anything that isn\'t the plate so '
                       'clicks land on the right faces.',
             nm.RISER: 'Rig it as it sits on the plate. The top receiver is where the vise studs go.',
-            nm.VISE: 'Self-centering vise without jaw seats (e.g. Lang): use the two ends of the lead '
-                     'screw as Jaw 1 and Jaw 2 seats. Both jaws are slid to the opening, so where the '
-                     'seat sits along the screw doesn\'t matter, but its height and centerline do: check '
+            nm.VISE: 'Self-centering vise without jaw mounts (e.g. Lang): use the two ends of the lead '
+                     'screw as Jaw 1 and Jaw 2 mount. Both jaws are slid to the opening, so where the '
+                     'mount sits along the screw doesn\'t matter, but its height and centerline do: check '
                      'the jaws sit right with Library > Show in 3D. (Not for Kurt-style vises: there the '
-                     'fixed jaw stays exactly on its seat.) If the model has the jaws built in, hide or '
-                     'delete them first. '
-                     'If jaw 2 rides on a separate carrier file, tick that box and click the Ways '
-                     'instead of Jaw 2 seat.',
-            nm.HARD_JAW: 'Rig one jaw as it sits on the vise. Bolt here must be the same spot as the '
-                         'jaw seat you clicked on the vise.',
+                     'fixed jaw stays exactly on its mount.) If the model has the jaws built in, hide or '
+                     'delete them first. If jaw 2 rides on a separate sliding carrier file, tick that box '
+                     'and click the Slide surface instead of Jaw 2 mount.',
+            nm.HARD_JAW: 'Rig one jaw as it sits on the vise. Its Mounting point must be the same spot as '
+                         'the jaw mount you clicked on the vise.',
             nm.FIXTURE: 'A fixture holds the stock in one fixed spot (no moving jaws). If it sits on a '
                         'zero-point plate, also click its studs so it lands on the plate.',
-            nm.CARRIAGE: 'The carrier\'s Bolt must be the same spot as the jaw seat on the vise and '
-                         'the Bolt on the jaw.',
+            nm.CARRIAGE: 'The carrier\'s Mounting point must be the same spot as the jaw mount on the '
+                         'vise and the Mounting point on the jaw.',
         }[kind]
         i.itemById('help').formattedText = '<br><br>'.join(
             [_html(x) for x in steps] + ['<b>Tip:</b> ' + _html(tip)])
@@ -345,8 +344,13 @@ class _Controller(object):
         msg = 'Created {} joint origins:\n  {}'.format(len(made), '\n  '.join(made))
         if errors:
             msg += '\n\nNot created:\n  ' + '\n  '.join(errors)
-        msg += '\n\nCheck the triads (Z up, X as expected), save, then click Register.'
-        _ui().messageBox(msg, 'QuickStack Rig')
+        msg += ('\n\nCheck the triads (Z up, X as expected) and save the design.\n\n'
+                'Add it to the library now (Register)?')
+        if _ui().messageBox(msg, 'QuickStack Rig', adsk.core.MessageBoxButtonTypes.YesNoButtonType) == \
+                adsk.core.DialogResults.DialogYes:
+            cd = _ui().commandDefinitions.itemById('QuickStack_Register')
+            if cd is not None:
+                cd.execute()                       # opens once Rig has closed
 
 
 class _Created(adsk.core.CommandCreatedEventHandler):

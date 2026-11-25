@@ -30,14 +30,14 @@ JAWED = (VISE, CHUCK)
 JAWS = (HARD_JAW, SOFT_JAW)
 MOUNTABLE = (VISE, CHUCK, FIXTURE)
 KIND_LABELS = {
-    PLATE: 'Zero point plate',
+    PLATE: 'Zero-point plate',
     VISE: 'Vise (takes jaws)',
     CHUCK: 'Centering chuck',
     HARD_JAW: 'Hard jaw',
     SOFT_JAW: 'Soft jaw blank',
-    FIXTURE: 'Fixture (single mount point)',
-    RISER: 'Riser (zero point on a zero point)',
-    CARRIAGE: 'Moving carriage (jaw carrier)',
+    FIXTURE: 'Fixture (holds the stock in one fixed spot)',
+    RISER: 'Riser (zero-point on a zero-point)',
+    CARRIAGE: 'Sliding carrier (a jaw rides on it)',
 }
 
 PLATE_MOUNT = 'FM_PlateMount'

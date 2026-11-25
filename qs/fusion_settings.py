@@ -32,37 +32,43 @@ class _Controller(object):
 
     def build(self):
         i = self.inputs
-        g = i.addGroupCommandInput('g_jobs', 'Jobs folder (Fusion)').children
-        g.addTextBoxCommandInput('jobs', '', _folder_label(self.cfg), 2, True)
-        g.addBoolValueInput('use_active', 'Use the folder open in the Data Panel', False, '', False)
-        g = i.addGroupCommandInput('g_hub', 'Library in Fusion (stacks stored in your hub)').children
-        g.addBoolValueInput('hub_library', 'Keep the library in Fusion', True, '', bool(self.cfg.get('hub_library')))
-        g.addTextBoxCommandInput('hub', '', self.cfg.get('hub_library_folder_name') or 'No folder chosen', 2, True)
-        g.addBoolValueInput('hub_use_active', 'Use the folder open in the Data Panel', False, '', False)
-        g = i.addGroupCommandInput('g_local', 'Keep jobs local (never saved to the cloud)').children
-        g.addBoolValueInput('local_jobs', 'Keep jobs local', True, '', bool(self.cfg.get('local_jobs')))
-        g.addTextBoxCommandInput('local', '', self.cfg.get('local_folder') or 'No folder chosen', 2, True)
-        g.addBoolValueInput('local_browse', 'Choose local jobs folder…', False, '', False)
+        # 1. Where jobs go
+        g = i.addGroupCommandInput('g_jobs', 'Where jobs are saved').children
+        g.addBoolValueInput('local_jobs', 'On this computer (never the cloud)', True, '',
+                            bool(self.cfg.get('local_jobs')))
+        g.addTextBoxCommandInput('local', 'Folder', self.cfg.get('local_folder') or 'No folder chosen', 2, True)
+        g.addBoolValueInput('local_browse', 'Choose folder…', False, '', False)
         g.addTextBoxCommandInput('local_note', '', 'Fixtures are copied into each job and the job is exported '
-                                                   'as .f3d to this folder after every build step.', 2, True)
-        g = i.addGroupCommandInput('g_offline', 'Working offline').children
+                                                   'as .f3d to this folder after every step.', 2, True)
+        g.addTextBoxCommandInput('jobs', 'Cloud folder', _folder_label(self.cfg), 2, True)
+        g.addBoolValueInput('use_active', 'Use the folder open in the Data Panel', False, '', False)
+        # 2. Where the library lives
+        g = i.addGroupCommandInput('g_libwhere', 'Where the library is kept').children
+        g.addBoolValueInput('hub_library', 'In Fusion (a hub folder every computer can reach)', True, '',
+                            bool(self.cfg.get('hub_library')))
+        g.addTextBoxCommandInput('hub', 'Hub folder', self.cfg.get('hub_library_folder_name') or 'No folder chosen',
+                                 2, True)
+        g.addBoolValueInput('hub_use_active', 'Use the folder open in the Data Panel', False, '', False)
+        g.addTextBoxCommandInput('lib', 'Or on disk', library_path(), 2, True)
+        g.addBoolValueInput('browse', 'Choose disk folder…', False, '', False)
+        g.addTextBoxCommandInput('note', '', 'On disk: pick a folder every programming PC can see (OneDrive '
+                                             'or SharePoint). Your current library is copied there if that '
+                                             'folder has none yet.', 3, True)
+        # 3. Advanced
+        adv = i.addGroupCommandInput('g_adv', 'Advanced')
+        adv.isExpanded = False
+        g = adv.children
+        g.addTextBoxCommandInput('prep', 'Dovetail prep template', self.cfg.get('prep_template') or 'Not set',
+                                 2, True)
+        g.addBoolValueInput('prep_browse', 'Choose template file…', False, '', False)
+        g.addBoolValueInput('prep_generate', 'Generate template toolpaths (all setups)', True, '',
+                            self.cfg.get('prep_generate', True))
         g.addBoolValueInput('offline_sync', 'Save fixtures for offline', True, '', False)
         g.addTextBoxCommandInput('offline_note', '', 'Saves a copy of every library fixture on this computer '
                                                      'when you click OK (needs Fusion online). Offline, '
                                                      'stacks are built from these copies. Fixtures you use '
                                                      'online are saved automatically.', 3, True)
-        g = i.addGroupCommandInput('g_lib', 'Library (shared file on disk)').children
-        g.addTextBoxCommandInput('lib', '', library_path(), 2, True)
-        g.addBoolValueInput('browse', 'Choose library folder…', False, '', False)
-        g = i.addGroupCommandInput('g_prep', 'Dovetail prep template').children
-        g.addTextBoxCommandInput('prep', '', self.cfg.get('prep_template') or 'Not set', 2, True)
-        g.addBoolValueInput('prep_browse', 'Choose template file…', False, '', False)
-        g.addBoolValueInput('prep_generate', 'Generate template toolpaths (all setups)', True, '',
-                            self.cfg.get('prep_generate', True))
-        i.addTextBoxCommandInput('note', '', 'Pick a folder every programming PC can see (OneDrive or '
-                                             'SharePoint). Your current library is copied there if that '
-                                             'folder has none yet.', 3, True)
-        self.cmd.setDialogInitialSize(440, 720)
+        self.cmd.setDialogInitialSize(460, 640)
 
     def changed(self, inp):
         app = adsk.core.Application.get()
@@ -137,7 +143,7 @@ class _Controller(object):
         if self.cfg.get('hub_library'):
             if not self.cfg.get('hub_library_folder_id'):
                 self.cfg['hub_library'] = False
-                msgs.append('Library in Fusion is OFF: choose its Data Panel folder first.')
+                msgs.append('Library in Fusion is OFF: choose its hub folder first.')
             else:
                 from . import fusion_hublib
                 fold = fusion_hublib.folder(self.cfg)
@@ -154,9 +160,9 @@ class _Controller(object):
             if not self.cfg.get('local_folder'):
                 self.cfg['local_jobs'] = False
                 save_config(self.cfg)
-                msgs.append('Keep jobs local is OFF: choose a local jobs folder first.')
+                msgs.append('Jobs on this computer is OFF: choose its folder first.')
             else:
-                msgs.append('Jobs: kept local, exported to ' + self.cfg['local_folder'])
+                msgs.append('Jobs: on this computer, exported to ' + self.cfg['local_folder'])
         else:
             msgs.append('Jobs folder: ' + _folder_label(self.cfg))
         msgs.append('Library: ' + (self.cfg.get('library_path') or DEFAULT_PATH))

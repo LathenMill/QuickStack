@@ -273,6 +273,11 @@ class OrientController(object):
             return False
         units = self.um.defaultLengthUnits
         dd = adsk.core.DropDownStyles.TextListDropDownStyle
+        root_inputs = i
+        # The result first: it's what you check after every change.
+        i.addTextBoxCommandInput('readout', 'Result', '', 6, True)
+        go = i.addGroupCommandInput('g_orient', 'Orientation')
+        i = go.children
 
         face = i.addSelectionInput('face', 'Face', 'Pick a flat face of the part')
         face.addSelectionFilter('PlanarFaces')
@@ -290,6 +295,7 @@ class OrientController(object):
         i.addBoolValueInput('turn_r', 'Turn 90° right', False, os.path.join(res, 'turn_r'), False)
         i.addBoolValueInput('flip', 'Flip over', False, os.path.join(res, 'flip'), False)
 
+        i = root_inputs.addGroupCommandInput('g_hold', 'Machine, stacks and templates').children
         names = sorted(self.machines)
         last = self.design.attributes.itemByName(ATTR, 'job')
         self.saved_o = None
@@ -350,7 +356,10 @@ class OrientController(object):
         self._load_stacks()
         self._load_extra_stacks()
         self._tpl_visibility()
+        dv = i.addIntegerSpinnerCommandInput('dvpct', 'Dovetail width % of stock', 50, 100, 1, 75)
+        dv.tooltip = '5th Axis recommends at least 75%. Flats are kept at .250" minimum.'
 
+        i = root_inputs
         g = i.addGroupCommandInput('g_stock', 'Stock').children
         sm = g.addDropDownCommandInput('stock_mode', 'Stock mode', dd)
         for k, (key, label) in enumerate(om.MODE_LABELS):
@@ -367,10 +376,7 @@ class OrientController(object):
                                   'The stock body (its own component, not inside Part)')
         sol.addSelectionFilter('SolidBodies')
         sol.setSelectionLimits(0, 1)
-        dv = i.addIntegerSpinnerCommandInput('dvpct', 'Dovetail width % of stock', 50, 100, 1, 75)
-        dv.tooltip = '5th Axis recommends at least 75%. Flats are kept at .250" minimum.'
-        i.addTextBoxCommandInput('readout', 'Result', '', 6, True)
-        self.cmd.setDialogInitialSize(420, 600)
+        self.cmd.setDialogInitialSize(440, 720)
         trail.step('dialog: loading machine rule and saved stock')
         self._load_rule()
         self._load_job_stock(last)
@@ -381,7 +387,7 @@ class OrientController(object):
                 i.addTextBoxCommandInput('err2', '', 'This part hasn\'t been oriented yet. Use Orient Part first.',
                                          2, True)
                 self.cmd.isOKButtonVisible = False
-            for key in ('face', 'mode', 'xedge', 'turn_l', 'turn_r', 'flip'):
+            for key in ('face', 'mode', 'xedge', 'turn_l', 'turn_r', 'flip', 'g_orient'):
                 i.itemById(key).isVisible = False
         trail.step('dialog built')
         return True

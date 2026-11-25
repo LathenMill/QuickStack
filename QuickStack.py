@@ -20,11 +20,17 @@ from qs import fusion_rig, fusion_register, fusion_machines, fusion_job, fusion_
 WORKSPACE = 'FusionSolidEnvironment'
 EXTRA_WORKSPACES = ('CAMEnvironment',)   # same buttons in Manufacture (Orient ends there)
 TAB_ID = 'QuickStackTab'
-PANEL_ID = 'QuickStackPanel'
+PANEL_ID = 'QuickStackPanel'            # 0.28 and older: one panel (removed on start)
+JOB_PANEL = ('QuickStackJobPanel', 'Each job')
+SETUP_PANEL = ('QuickStackSetupPanel', 'Set up')
+# Set up tools shown as icons; the rest sit in the Set up panel's dropdown.
+SETUP_PROMOTED = ('QuickStack_Rig', 'QuickStack_Library')
 RESOURCES = os.path.join(_HERE, 'resources')
 
 
-def _panel(create, workspace=WORKSPACE):
+def _panel(create, workspace=WORKSPACE, which=None):
+    """(tab, panel) for one of the panels (JOB_PANEL / SETUP_PANEL; None = the old single panel)."""
+    pid, pname = which if which else (PANEL_ID, 'QuickStack')
     ui = adsk.core.Application.get().userInterface
     ws = ui.workspaces.itemById(workspace)
     if ws is None:
@@ -36,9 +42,9 @@ def _panel(create, workspace=WORKSPACE):
         tab = ws.toolbarTabs.add(TAB_ID + suffix, 'QUICKSTACK')
     if tab is None:
         return None, None
-    panel = tab.toolbarPanels.itemById(PANEL_ID + suffix)
+    panel = tab.toolbarPanels.itemById(pid + suffix)
     if panel is None and create:
-        panel = tab.toolbarPanels.add(PANEL_ID + suffix, 'QuickStack')
+        panel = tab.toolbarPanels.add(pid + suffix, pname)
     return tab, panel
 
 
@@ -68,32 +74,49 @@ def _build():
     fusion_setup.start()
     fusion_fixcache.start()
     fusion_preview.start()
-    _, panel = _panel(True)
-    fusion_rig.start(panel, RESOURCES)
-    fusion_register.start(panel, RESOURCES)
-    fusion_machines.start(panel, RESOURCES)
-    fusion_job.start(panel, RESOURCES)
-    fusion_softjaw.start(panel, RESOURCES)
-    fusion_manage.start(panel, RESOURCES)
-    fusion_settings.start(panel, RESOURCES)
-    fusion_help.start(panel, RESOURCES)
+    for ws_id in (WORKSPACE,) + EXTRA_WORKSPACES:      # the old single panel, if still there
+        try:
+            _, old = _panel(False, ws_id)
+            if old is not None:
+                old.deleteMe()
+        except Exception:
+            pass
+    _, job = _panel(True, which=JOB_PANEL)
+    _, setup = _panel(True, which=SETUP_PANEL)
+    # Each job, in the order you use them.
+    fusion_job.start(job, RESOURCES)
+    fusion_softjaw.start(job, RESOURCES)
+    fusion_help.start(job, RESOURCES)
+    # One-time set up.
+    fusion_rig.start(setup, RESOURCES)
+    fusion_register.start(setup, RESOURCES)
+    fusion_machines.start(setup, RESOURCES)
+    fusion_manage.start(setup, RESOURCES)
+    fusion_settings.start(setup, RESOURCES)
+    for k in range(setup.controls.count):
+        ctrl = setup.controls.item(k)
+        try:
+            ctrl.isPromoted = ctrl.id in SETUP_PROMOTED
+        except Exception:
+            pass
     # Mirror the buttons into the other workspaces (controls only: one set of handlers).
     for ws_id in EXTRA_WORKSPACES:
-        try:
-            _, extra = _panel(True, ws_id)
-            if extra is None:
-                continue
-            for k in range(panel.controls.count):
-                ctrl = panel.controls.item(k)
-                try:
-                    cd = ctrl.commandDefinition
-                except Exception:
+        for which, panel in ((JOB_PANEL, job), (SETUP_PANEL, setup)):
+            try:
+                _, extra = _panel(True, ws_id, which)
+                if extra is None:
                     continue
-                if extra.controls.itemById(cd.id) is None:
-                    extra.controls.addCommand(cd).isPromoted = ctrl.isPromoted
-        except Exception as ex:
-            _log('mirror to {} failed: {}'.format(ws_id, ex))
-    _log('tab built: {} buttons'.format(panel.controls.count))
+                for k in range(panel.controls.count):
+                    ctrl = panel.controls.item(k)
+                    try:
+                        cd = ctrl.commandDefinition
+                    except Exception:
+                        continue
+                    if extra.controls.itemById(cd.id) is None:
+                        extra.controls.addCommand(cd).isPromoted = ctrl.isPromoted
+            except Exception as ex:
+                _log('mirror to {} failed: {}'.format(ws_id, ex))
+    _log('tab built: {} + {} buttons'.format(job.controls.count, setup.controls.count))
 
 
 def _safe_build(where):
@@ -143,25 +166,29 @@ def stop(context):
         pass
     for ws_id in EXTRA_WORKSPACES:
         try:
-            tab, extra = _panel(False, ws_id)
-            if extra:
-                extra.deleteMe()
+            for which in (JOB_PANEL, SETUP_PANEL, None):
+                tab, extra = _panel(False, ws_id, which)
+                if extra:
+                    extra.deleteMe()
             if tab:
                 tab.deleteMe()
         except Exception:
             pass
     try:
-        tab, panel = _panel(False)
-        fusion_manage.stop(panel)
-        fusion_help.stop(panel)
-        fusion_settings.stop(panel)
-        fusion_softjaw.stop(panel)
-        fusion_job.stop(panel)
-        fusion_machines.stop(panel)
-        fusion_register.stop(panel)
-        fusion_rig.stop(panel)
-        if panel:
-            panel.deleteMe()
+        _, job = _panel(False, which=JOB_PANEL)
+        _, setup = _panel(False, which=SETUP_PANEL)
+        tab, old = _panel(False)
+        fusion_manage.stop(setup)
+        fusion_help.stop(job)
+        fusion_settings.stop(setup)
+        fusion_softjaw.stop(job)
+        fusion_job.stop(job)
+        fusion_machines.stop(setup)
+        fusion_register.stop(setup)
+        fusion_rig.stop(setup)
+        for p in (job, setup, old):
+            if p:
+                p.deleteMe()
         if tab:
             tab.deleteMe()
     except Exception:

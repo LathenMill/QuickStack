@@ -1,4 +1,4 @@
-# Installing QuickStack 0.28.15
+# Installing QuickStack 0.29.0
 
 ## 1. Install the add-in
 1. Unzip so the folder is at
@@ -11,10 +11,11 @@
 Updating later: unzip over the folder, then Stop and Run the add-in.
 
 ## 2. Settings (once)
-- Open the Fusion folder for jobs in the Data Panel, then **Settings > Use the folder open in
-  the Data Panel**.
-- **Choose library folder…**: a folder on disk. Pick a synced (OneDrive/SharePoint) folder if
-  several PCs should share one library.
+Settings is in the **Set up** dropdown on the QUICKSTACK tab.
+- **Where jobs are saved**: tick *On this computer* and choose a folder, or open your Fusion jobs
+  folder in the Data Panel and click *Use the folder open in the Data Panel*.
+- **Where the library is kept**: *In Fusion* (a hub folder every computer can reach), or on disk
+  with **Choose disk folder…** (pick a synced OneDrive/SharePoint folder to share it).
 
 ## 3. Build your library
 Every library entry points at a design in **your own** Fusion hub, so the library is built per
@@ -24,8 +25,8 @@ person/company.
 - If you were sent rigged `.f3d` files: upload them to your hub, open each, click **Register**.
 - From a vendor STEP: open it, delete the parts that aren't this piece, ground what's left,
   then click **Rig**: pick the type, a face pointing up, an edge along X, and the locations it
-  asks for. Save, then **Register**. (tools/RigFixture still does the known models in one click.)
-- Give a vise and its jaws the **same jaw interface** text. Set dovetail jaws' Grip to
+  asks for. Save, then say Yes when Rig offers **Register**. (tools/RigFixture still does the known models in one click.)
+- Give a vise and its jaws the **same jaw type** text. Set dovetail jaws' How it grips to
   *5th Axis vise dovetail*.
 
 **Machine.** Name, the plates on it, and stock sizing (per side, top, bottom, round-up).

@@ -11,7 +11,7 @@ reworked around machines, stacks and stock prep.
 | Rig | Click through a plate / vise / jaw / fixture to create its FM_ joint origins (no STEP needed) |
 | Register | Adds the open plate / vise / jaw / fixture design to the library |
 | Machine | A machine: its zero point plates and stock sizing rule |
-| Stack | A named workholding stack for a machine (plate, position, rotation, vise, jaws, seat), optionally with a second vise on the same plate holding one long stock |
+| Stack | A named stack of fixtures for a machine (plate, position, rotation, vise, jaws, where the stock sits), optionally with a second vise on the same plate holding one long stock |
 | New Job | Pick a STEP: new Z-up design, part imported, opens Orient |
 | Orient Part | Orient the part, size stock, place the stack, create/update the Prep (dovetail stacks), Op 1 and Op 2 setups, save |
 | Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
@@ -36,7 +36,7 @@ forward, R = reversed). Reversed jaws are turned 180° on their bolt and grip on
 (the 5th Axis V5 jaw has a dovetail on both sides of its rib). Orient keeps the clamp width inside it, cutting a dovetail down to the
 vise max when the stock is wide, and blocks stock the stack can't hold.
 
-Jaws match a vise by **jaw interface** text (case and spaces ignored). Jaws can be *flat* or
+Jaws match a vise by **jaw type** text (only letters and digits count, case ignored). Jaws can be *flat* or
 *5th Axis dovetail* (.080 deep, 75% of stock width, .250 min flats): dovetail stock is modeled
 and seats on the jaw tops at the shoulders.
 

@@ -65,10 +65,11 @@
   <p>From a customer STEP to a part held in real workholding, with Prep, Op&nbsp;1 and Op&nbsp;2 set up.</p>
 </header>
 
-<h2>Set up once: workholding, machines, stacks</h2>
+<h2>Set up once: fixtures, machines, stacks</h2>
+<p>The toolbar has two groups: <b>Each job</b> (New Job, Orient Part, Adjust Stock, Soft Jaws, Help) and <b>Set up</b> (Rig and Library as icons; Register, Machine, Stack and Settings in its dropdown). A <b>fixture</b> is one registered item (plate, riser, vise, jaw, sliding carrier); a <b>stack</b> is a saved combination of fixtures for one machine.</p>
 <ol class="flow">
   <li><details>
-    <summary><img src="../resources/rig/32x32.png" alt="">Rig the workholding <span class="why">Rig</span></summary>
+    <summary><img src="../resources/rig/32x32.png" alt="">Rig a fixture <span class="why">Rig</span></summary>
     <div class="body">
       <p>Open the vendor model of a plate, riser, vise or jaw. Delete anything that isn't that one piece and ground what's left. Then click <b>Rig</b>.</p>
       <ol>
@@ -79,10 +80,11 @@
       <ul>
         <li><b>Plate</b>: bottom face, top face, then all the receiver holes at their top edges. Every 4 holes on a 96 (or 52) square become one receiver, named Left / Center / Right by position.</li>
         <li><b>Riser</b>: bottom face (or each stud where it meets the face), then the top receiver's 4 holes at their top edges.</li>
-        <li><b>Vise</b>: bottom face, top center, and where jaw 1 and jaw 2 mount (a face, or both jaw screw holes). On a Kurt-style vise make jaw 1 the <b>fixed</b> jaw. Tick <i>Jaws can be reversed</i> if they can.</li>
-        <li><b>Moving carriage</b> (a Kurt's sliding carrier): its own file. Rig it: Up, the jaw screw holes (Bolt), the jaw face, and its bottom face (Slide). In the vise file (base only) tick <i>Jaw 2 rides on a separate carriage file</i> and pick the <b>Ways</b> it slides on instead of Jaw 2. Register the carriage, then pick it as the vise's <i>Moving carriage</i>.</li>
-        <li><b>Jaw</b>: where it mounts (must be the same spot you picked as the vise seat) and the grip. For a dovetail jaw, pick the 45° face and the jaw top face.</li>
+        <li><b>Vise</b>: bottom face, top center, and <b>Jaw 1 mount</b> / <b>Jaw 2 mount</b>: where each jaw bolts on (a face, or both jaw screw holes; on a self-centering vise with no jaw mounts, the two ends of the lead screw). On a Kurt-style vise make jaw 1 the <b>fixed</b> jaw. Tick <i>Jaws can be reversed</i> if they can.</li>
+        <li><b>Sliding carrier</b> (the part a Kurt's moving jaw rides on): its own file. Rig it: Up, the jaw screw holes (<b>Mounting point</b>), the jaw face, and its <b>Bottom face</b>. In the vise file (base only) tick <i>Jaw 2 rides on a separate sliding carrier file</i> and pick the <b>Slide surface</b> instead of Jaw 2 mount. Register the carrier, then pick it as the vise's <i>Sliding carrier</i>.</li>
+        <li><b>Jaw</b>: its <b>Mounting point</b> (the same spot you picked as the jaw mount on the vise) and its <b>Clamping edge</b>. For a dovetail jaw, pick the 45° face and the jaw top face.</li>
       </ul>
+      <p>The <b>What to click</b> box in Rig explains every pick. When you click OK, Rig offers to open Register.</p>
       <p class="tip">Check the triads, then save. Studs and receivers must sit flush on their faces: never pick stud tips or down inside a counterbore.</p>
     </div>
   </details></li>
@@ -91,10 +93,11 @@
     <div class="body">
       <ul>
         <li>Open the rigged file and click <b>Register</b>. The check at the bottom must show ✔.</li>
-        <li><b>Jaw interface</b>: the same text on a vise and the jaws that fit it, for example <code>Dovetail Jaws</code>.</li>
+        <li><b>Jaw type</b>: the same text on a vise and the jaws that fit it, for example <code>Makro-Grip 77</code> (only letters and numbers count).</li>
         <li><b>Clamping range</b> (vises): the vendor's numbers in mm per jaw position, for example <code>A 8.3-78, R 60.3-128</code>. A is jaws forward, R is reversed.</li>
-        <li><b>Grip</b> (jaws): <i>Flat / step</i>, or <i>5th Axis vise dovetail</i>.</li>
-        <li><b>Self-centering</b> (vises): off for a Kurt-style vise, where the part sits against the fixed jaw 1.</li>
+        <li><b>How it grips</b> (jaws): <i>Flat / step</i>, or <i>5th Axis vise dovetail</i>.</li>
+        <li><b>Both jaws move (self-centering)</b> (vises): off for a Kurt-style vise, where the part sits against the fixed jaw 1.</li>
+        <li><b>Jaw gap when cutting</b> (soft jaw blanks): how far apart the jaws sit when the pocket is cut.</li>
       </ul>
       <p>Changed the file later? Save it and click Register again; stacks keep working.</p>
     </div>
@@ -157,9 +160,9 @@
     <p>Needs an Op 2 stack whose jaws are registered as <i>Soft jaw blank</i>, and one Orient run with it. Then click <b>Soft Jaws</b>:</p>
     <ul>
       <li><b>Part depth in the jaws</b>, and whether the part <b>rests on the pocket floor</b> or <b>on parallels</b> (pocket cut through).</li>
-      <li><b>Corner relief end mill</b> (default .0625") and <b>cut opening</b> (from the blank).</li>
+      <li><b>Corner relief end mill</b> (default .0625") and <b>Jaw gap when cutting</b> (from the blank).</li>
     </ul>
-    <p>The jaws are placed at the cut opening and made local to the job, then the pocket is cut: the part's exact outline (zero clearance) down to its main resting face, with a dog-bone relief at every sharp corner (and any part corner tighter than the end mill) clearing the part's corner tip by .010" so the corner never touches the jaw, and a small fillet (.010" by default) where each relief meets the walls. Holes in the part are ignored (no bosses left in the jaw). A boss sticking down from the part's bottom gets a second, deeper pocket with .010" under it. <b>Part depth in the jaws</b> is measured to the resting face. Run it again to change anything.</p>
+    <p>The jaws are placed at the cutting gap and made local to the job, then the pocket is cut: the part's exact outline (zero clearance) down to its main resting face, with a dog-bone relief at every sharp corner (and any part corner tighter than the end mill) clearing the part's corner tip by .010" so the corner never touches the jaw, and a small fillet (.010" by default) where each relief meets the walls. Holes in the part are ignored (no bosses left in the jaw). A boss sticking down from the part's bottom gets a second, deeper pocket with .010" under it. <b>Part depth in the jaws</b> is measured to the resting face. Run it again to change anything.</p>
     <p>After the cut (the first time), an <b>OP2 Softjaws</b> setup is added at the end of the setup list for machining the jaws (not between Op 1 and Op 2: Op 2's stock comes from the setup just above it, which has to be Op 1): model = the two cut jaws, stock = a box around them, WCS = model box top center, fixtures = the rest of the Op 2 stack, Op 2's machine, and the Soft jaw template picked in Orient. If it already exists it's left as it is: re-pick its model and regenerate after re-cutting.</p>
   </div>
 </details>
@@ -177,20 +180,17 @@
 <details>
   <summary><img src="../resources/library/32x32.png" alt="">See, rename, duplicate, delete <span class="why">Library</span></summary>
   <div class="body">
-    <p>Tabs for stacks, machines and workholding. Pick an item, choose the action under <i>On OK</i>, click OK. OK applies the action on the tab that's showing; the default is <i>Nothing</i>.</p>
-    <p><b>Show in 3D</b> (Stacks tab): opens the stack in a new, unsaved design, placed exactly as a job would get it but with no part or stock. Set the <b>Jaw opening</b> (it starts at the middle of the clamping range). A joint origin named <i>Stock bottom center</i> marks where the stock would sit. Close the design without saving when you're done.</p>
+    <p>Tabs for <b>Stacks</b>, <b>Machines</b> and <b>Fixtures</b>. Pick an item and click a button: <b>Show in 3D</b>, <b>Rename</b> (to the name typed above), <b>Duplicate</b> or <b>Delete</b>. Buttons act straight away (deletes ask first); <b>Close</b> closes.</p>
+    <p><b>Show in 3D</b>: opens the stack in a new, unsaved design, placed exactly as a job would get it but with no part or stock. Set the <b>Jaw opening (3D view)</b> (it starts at the middle of the clamping range). A joint origin named <i>Stock bottom center</i> marks where the stock would sit. Close the design without saving when you're done.</p>
   </div>
 </details>
 <details>
-  <summary><img src="../resources/settings/32x32.png" alt="">Jobs folder, library, prep template <span class="why">Settings</span></summary>
+  <summary><img src="../resources/settings/32x32.png" alt="">Where jobs and the library are saved <span class="why">Settings</span></summary>
   <div class="body">
     <ul>
-      <li><b>Jobs folder</b>: open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>.</li>
-      <li><b>Library in Fusion</b>: open a folder in your hub in the Data Panel, click <i>Use the folder open in the Data Panel</i> and tick <i>Keep the library in Fusion</i>. Your stacks, machines and workholding are uploaded there as <code>QuickStack library.json</code>; every computer with access to that hub gets them by pointing Settings at the same folder. Offline, the last downloaded copy is used read-only.</li>
-      <li><b>Keep jobs local</b>: jobs are never saved to the cloud. Fixtures are copied into the job (not linked) and the job is exported as <code>.f3d</code> to the folder you choose after every build step. Reopen one with File → Open → Open from my computer.</li>
-      <li><b>Working offline</b>: tick <b>Save fixtures for offline</b> and click OK while Fusion is online, and a copy of every library fixture is saved on this computer. With Fusion offline, stacks are built from those copies. Any fixture you use while online is saved automatically. Re-save after you change a fixture.</li>
-      <li><b>Library</b>: a folder every programming PC syncs. Your current library is copied there.</li>
-      <li><b>Dovetail prep template</b>: your <code>.f3dhsm-template</code>. Ops are recognised by strategy and tool, so keep your own names.</li>
+      <li><b>Where jobs are saved</b>: tick <i>On this computer</i> and choose a folder to keep jobs off the cloud (fixtures are copied into the job and it's exported as <code>.f3d</code> after every step; reopen with File → Open → Open from my computer). Otherwise jobs are saved to the <b>Cloud folder</b>: open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>.</li>
+      <li><b>Where the library is kept</b>: tick <i>In Fusion</i> and pick a hub folder (open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>). It's uploaded there as <code>QuickStack library.json</code>, and every computer pointing at that folder shares it; offline, the last downloaded copy is used read-only. Or keep it <b>on disk</b> in a folder every programming PC syncs.</li>
+      <li><b>Advanced</b> (collapsed): the <b>Dovetail prep template</b> (<code>.f3dhsm-template</code>; ops are recognised by strategy and tool), <b>Generate template toolpaths</b>, and <b>Save fixtures for offline</b> (with Fusion online, saves a copy of every library fixture on this computer so stacks can be built offline).</li>
     </ul>
     <p>Settings are saved only when you click OK.</p>
   </div>
@@ -199,7 +199,7 @@
 <h2>When something's off</h2>
 <div class="table-wrap"><table>
   <tr><th>You see</th><th>Do this</th></tr>
-  <tr><td>Jaws list says (none)</td><td>The vise and jaw interface text differ. Fix it in Register.</td></tr>
+  <tr><td>Jaws list says (none)</td><td>The vise and jaws have different <b>Jaw type</b> text. The Stack check lists both; fix it in Register.</td></tr>
   <tr><td>✖ … stack's jaws close no smaller than …</td><td>Pick one of the stacks it lists, or change the stock.</td></tr>
   <tr><td>Setups need a look</td><td>The line says which setting didn't take; a <code>*_parameters.txt</code> is written next to the library.</td></tr>
   <tr><td>No QUICKSTACK tab after starting Fusion</td><td>The add-in must be in Fusion's AddIns folder.<br>Windows: <code>%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns</code><br>Mac: <code>~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns</code><br>Start log: <code>QuickStack_startup.log</code> in the temp folder (Windows <code>%TEMP%</code>, Mac <code>$TMPDIR</code>).</td></tr>

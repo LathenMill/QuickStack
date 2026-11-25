@@ -150,19 +150,19 @@ def _build(cmd):
     for k, label in KIND_ITEMS:
         kind.listItems.add(label, k == guess)
     inputs.addStringValueInput('name', 'Name', existing['name'] if existing else doc.name)
-    inputs.addStringValueInput('iface', 'Jaw interface',
+    inputs.addStringValueInput('iface', 'Jaw type',
                                existing.get('jaw_interface', '') if existing else '')
-    grip_dd = inputs.addDropDownCommandInput('grip', 'Grip', adsk.core.DropDownStyles.TextListDropDownStyle)
+    grip_dd = inputs.addDropDownCommandInput('grip', 'How it grips', adsk.core.DropDownStyles.TextListDropDownStyle)
     cur_grip = nm.grip_of(existing)['type'] if existing else nm.GRIP_FLAT
     for gk, glabel in nm.GRIP_LABELS.items():
         grip_dd.listItems.add(glabel, gk == cur_grip)
-    car = inputs.addDropDownCommandInput('carriage', 'Moving carriage', adsk.core.DropDownStyles.TextListDropDownStyle)
+    car = inputs.addDropDownCommandInput('carriage', 'Sliding carrier', adsk.core.DropDownStyles.TextListDropDownStyle)
     carriages = {c['name']: c['urn'] for c in lib.of_kind(nm.CARRIAGE)}
     cur_car = next((n for n, u in carriages.items() if existing and existing.get('carriage') == u), '(none)')
     for lab in ['(none)'] + sorted(carriages):
         car.listItems.add(lab, lab == cur_car)
     state_carriages = carriages
-    inputs.addBoolValueInput('centering', 'Self-centering (both jaws move)', True, '',
+    inputs.addBoolValueInput('centering', 'Both jaws move (self-centering)', True, '',
                              (existing or {}).get('centering', True))
     rng = inputs.addStringValueInput('ranges', 'Clamping range (mm)',
                                      nm.format_ranges((existing or {}).get('ranges_cm')))
@@ -170,7 +170,7 @@ def _build(cmd):
                    '(A = jaws forward, R = jaws reversed). For dovetail jaws this is the dovetail width.')
     inputs.addStringValueInput('counts', 'Jaw counts (chuck)',
                                ', '.join(str(c) for c in existing.get('jaw_counts', [])) if existing else '3')
-    inputs.addValueInput('opening', 'Cut opening (soft jaw)', 'mm',
+    inputs.addValueInput('opening', 'Jaw gap when cutting (soft jaw)', 'mm',
                          adsk.core.ValueInput.createByReal((existing or {}).get('cut_opening_cm', 2.54)))
     inputs.addStringValueInput('notes', 'Notes', existing.get('notes', '') if existing else '')
     inputs.addTextBoxCommandInput('found', 'Joint origins', '', 6, True)
@@ -218,7 +218,7 @@ def _problems(inputs, state):
         errs.append('This design has a configuration table: {}. Save it as an ordinary design '
                     '(no configurations) and register that.'.format(table))
     if kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW) and not inputs.itemById('iface').value.strip():
-        errs.append('Enter a jaw interface, the same text on the vise and its jaws (e.g. "Makro-Grip 125").')
+        errs.append('Enter a jaw type, the same text on the vise and the jaws that fit it (e.g. "Makro-Grip 125").')
     if kind == nm.CHUCK:
         try:
             nm.parse_jaw_counts(inputs.itemById('counts').value)

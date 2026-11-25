@@ -592,7 +592,7 @@ class _Controller(object):
         V('tool', 'Corner relief end mill', self.saved.get('tool_cm', 0.15875))
         V('corner_cl', 'Relief clearance past part corners', self.saved.get('corner_cl_cm', 0.0254))
         V('fillet', 'Fillet where reliefs meet walls', self.saved.get('fillet_cm', 0.0254))
-        V('opening', 'Cut opening', self.saved.get('opening_cm', self.jaw.get('cut_opening_cm') or 2.54))
+        V('opening', 'Jaw gap when cutting', self.saved.get('opening_cm', self.jaw.get('cut_opening_cm') or 2.54))
         i.addIntegerSpinnerCommandInput('slices', 'Sections through the depth', 1, 9, 1, self.saved.get('slices', 3))
         i.addTextBoxCommandInput('info', '', 'Stack: {} · jaws: {}. Zero clearance; reliefs only at the '
                                              'part\'s sharp corners.'.format(self.stack['name'], self.jaw['name']), 2, True)

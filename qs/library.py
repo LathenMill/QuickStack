@@ -106,7 +106,7 @@ class Library(object):
             raise LibraryError('Save the design before registering it (it has no URN yet).')
         errs = nm.validate(kind, joint_origins)
         if kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW) and not jaw_interface.strip():
-            errs.append('Enter a jaw interface (e.g. "6in Kurt") so jaws can be matched.')
+            errs.append('Enter a jaw type (e.g. "6in Kurt") so jaws can be matched to it.')
         if kind == nm.CHUCK and not jaw_counts:
             errs.append('Enter the jaw counts this chuck can run, e.g. 3, 6.')
         if kind == nm.SOFT_JAW and not cut_opening_cm:
@@ -114,13 +114,13 @@ class Library(object):
         if kind == nm.VISE and carriage:
             ce = self.item(carriage)
             if ce is None or ce['kind'] != nm.CARRIAGE:
-                errs.append('The moving carriage is not a registered carriage.')
+                errs.append('The sliding carrier is not a registered sliding carrier.')
             elif nm.has(joint_origins, nm.SLIDE) and not nm.has(ce['joint_origins'], nm.SLIDE):
                 errs.append('{} has no FM_Slide (its bottom on the ways). Rig it again with Slide picked.'.format(
                     ce['name']))
         if kind == nm.VISE and nm.has(joint_origins, nm.SLIDE) and not carriage \
                 and any(n == [1] for n in nm.jaw_seats(joint_origins).values()):
-            errs.append('This vise has ways but no jaw 2 seat: pick its Moving carriage.')
+            errs.append('This vise has a slide surface but no jaw 2 mount: pick its Sliding carrier.')
         if kind in nm.JAWED and ranges_cm:
             seats = nm.jaw_seats(joint_origins)
             for pos in ranges_cm:
@@ -172,7 +172,7 @@ class Library(object):
             raise LibraryError('Still listed as a plate on: ' + ', '.join(sorted(users)))
         users = [w['name'] for w in self.workholding.values() if w.get('carriage') == urn]
         if users:
-            raise LibraryError('Still the moving carriage of: ' + ', '.join(sorted(users)))
+            raise LibraryError('Still the sliding carrier of: ' + ', '.join(sorted(users)))
         return self.workholding.pop(urn, None) is not None
 
     # ------------------------------------------------------------ machines

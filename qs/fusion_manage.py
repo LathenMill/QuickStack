@@ -35,6 +35,12 @@ def _sel(inputs, key):
     return item.name if item else None
 
 
+def _buttons(t, items):
+    """A row of plain buttons (they act as soon as they're clicked)."""
+    for bid, label in items:
+        t.addBoolValueInput(bid, label, False, '', False)
+
+
 def _len(cm):
     return '{:.4f} in'.format(cm / 2.54)
 
@@ -76,25 +82,31 @@ class _Controller(object):
         _fill(t.addDropDownCommandInput('st_sel', 'Stack', dd), list(self.stack_map) or ['(none)'])
         t.addTextBoxCommandInput('st_info', '', '', 9, True)
         t.addStringValueInput('st_name', 'Name', '')
-        _fill(t.addDropDownCommandInput('st_act', 'On OK', dd), [NOTHING, ST_SHOW, ST_RENAME, ST_DUP, ST_DEL])
-        op = t.addValueInput('st_open', 'Jaw opening', self._units(), adsk.core.ValueInput.createByReal(0))
+        op = t.addValueInput('st_open', 'Jaw opening (3D view)', self._units(), adsk.core.ValueInput.createByReal(0))
         op.tooltip = 'How far apart the jaws are in the 3D view: the width they would be clamping.'
-        op.isVisible = False
+        _buttons(t, (('b_st_show', 'Show in 3D'), ('b_st_rename', 'Rename'), ('b_st_dup', 'Duplicate'),
+                     ('b_st_del', 'Delete')))
 
         t = i.addTabCommandInput('t_machines', 'Machines').children
         _fill(t.addDropDownCommandInput('m_sel', 'Machine', dd), list(self.machine_map) or ['(none)'])
         t.addTextBoxCommandInput('m_info', '', '', 7, True)
         t.addStringValueInput('m_name', 'Name', '')
-        _fill(t.addDropDownCommandInput('m_act', 'On OK', dd), [NOTHING, M_RENAME, M_DEL, M_DEL_ALL])
+        _buttons(t, (('b_m_rename', 'Rename'), ('b_m_del', 'Delete machine'),
+                     ('b_m_del_all', 'Delete machine and its stacks')))
 
-        t = i.addTabCommandInput('t_items', 'Workholding').children
+        t = i.addTabCommandInput('t_items', 'Fixtures').children
         _fill(t.addDropDownCommandInput('w_sel', 'Item', dd), list(self.item_map) or ['(none)'])
         t.addTextBoxCommandInput('w_info', '', '', 8, True)
         t.addStringValueInput('w_name', 'Name', '')
-        _fill(t.addDropDownCommandInput('w_act', 'On OK', dd), [NOTHING, W_RENAME, W_DEL])
+        _buttons(t, (('b_w_rename', 'Rename'), ('b_w_del', 'Remove from library')))
 
         i.addTextBoxCommandInput('lib', '', 'Library: ' + self.lib.path, 2, True)
-        self.cmd.setDialogInitialSize(460, 520)
+        self.cmd.setDialogInitialSize(460, 560)
+        try:
+            self.cmd.okButtonText = 'Close'
+            self.cmd.isCancelButtonVisible = False
+        except Exception:
+            pass
         self._show_stack()
         self._show_machine()
         self._show_item()
@@ -179,13 +191,13 @@ class _Controller(object):
         stacks, machines = self.lib.users_of(e['urn'])
         lines = ['Type: ' + nm.KIND_LABELS.get(e['kind'], e['kind'])]
         if e.get('jaw_interface'):
-            lines.append('Jaw interface: ' + e['jaw_interface'])
+            lines.append('Jaw type: ' + e['jaw_interface'])
         if e['kind'] == nm.HARD_JAW:
-            lines.append('Grip: ' + nm.GRIP_LABELS[nm.grip_of(e)['type']])
+            lines.append('Grips: ' + nm.GRIP_LABELS[nm.grip_of(e)['type']])
         if e['kind'] == nm.VISE:
             lines.append('Jaws: ' + ('self-centering' if e.get('centering', True) else 'fixed jaw 1 (Kurt-style)'))
             if e.get('carriage'):
-                lines.append('Moving carriage: ' + (self.lib.item(e['carriage']) or {}).get('name', 'missing!'))
+                lines.append('Sliding carrier: ' + (self.lib.item(e['carriage']) or {}).get('name', 'missing!'))
         if e.get('ranges_cm'):
             lines.append('Clamping range (mm): ' + nm.format_ranges(e['ranges_cm']))
         lines.append('Joint origins: ' + ', '.join(e.get('joint_origins', [])))
@@ -208,8 +220,11 @@ class _Controller(object):
     def changed(self, inp):
         if inp.id == 'st_sel':
             self._show_stack()
-        elif inp.id == 'st_act':
-            self.inputs.itemById('st_open').isVisible = _sel(self.inputs, 'st_act') == ST_SHOW
+        elif inp.id in ACTIONS:
+            try:
+                self._act(inp.id)
+            except LibraryError as ex:
+                _ui().messageBox(str(ex), 'QuickStack: not changed')
         elif inp.id == 'm_sel':
             self._show_machine()
         elif inp.id == 'w_sel':
@@ -224,52 +239,100 @@ class _Controller(object):
         return 't_stacks'
 
     def execute(self):
-        i, lib, tab = self.inputs, self.lib, self._active()
+        pass                                  # everything happens on the buttons; Close just closes
+
+    def _act(self, bid):
+        tab, act = ACTIONS[bid]
+        i, lib = self.inputs, self.lib
+        ui = _ui()
+
+        def sure(q):
+            return ui.messageBox(q, 'QuickStack library', adsk.core.MessageBoxButtonTypes.YesNoButtonType) == \
+                adsk.core.DialogResults.DialogYes
+
         msg = None
         if tab == 't_stacks':
-            act, sid = _sel(i, 'st_act'), self.stack_map.get(_sel(i, 'st_sel'))
+            sid = self.stack_map.get(_sel(i, 'st_sel'))
             name = i.itemById('st_name').value.strip()
-            if sid and act == ST_SHOW:
+            if not sid:
+                return
+            if act == ST_SHOW:
                 opening = i.itemById('st_open').value
                 if opening <= 0:
-                    _ui().messageBox('Enter a jaw opening bigger than 0.', 'QuickStack')
+                    ui.messageBox('Enter a jaw opening bigger than 0.', 'QuickStack')
                     return
                 self.pending_show = (sid, opening)      # opened once the dialog has closed
+                try:
+                    self.cmd.doExecute(True)
+                except Exception:
+                    ui.messageBox('Click Close to open the 3D view.', 'QuickStack')
                 return
-            if sid and act == ST_RENAME:
+            if act == ST_RENAME:
                 msg = 'Renamed to "{}".'.format(lib.rename_stack(sid, name)['name'])
-            elif sid and act == ST_DUP:
+            elif act == ST_DUP:
                 msg = 'Duplicated as "{}". Open it in Stack to change the position.'.format(
                     lib.duplicate_stack(sid, name)['name'])
-            elif sid and act == ST_DEL:
+            elif act == ST_DEL:
                 old = lib.stacks[sid]['name']
+                if not sure('Delete stack "{}"?'.format(old)):
+                    return
                 lib.remove_stack(sid)
                 msg = 'Deleted stack "{}".'.format(old)
         elif tab == 't_machines':
-            act, mid = _sel(i, 'm_act'), self.machine_map.get(_sel(i, 'm_sel'))
+            mid = self.machine_map.get(_sel(i, 'm_sel'))
             name = i.itemById('m_name').value.strip()
-            if mid and act == M_RENAME:
+            if not mid:
+                return
+            if act == M_RENAME:
                 msg = 'Renamed to "{}".'.format(lib.rename_machine(mid, name)['name'])
-            elif mid and act == M_DEL:
+            elif act == M_DEL:
                 old = lib.machines[mid]['name']
+                if not sure('Delete machine "{}"?'.format(old)):
+                    return
                 lib.remove_machine(mid)
                 msg = 'Deleted machine "{}".'.format(old)
-            elif mid and act == M_DEL_ALL:
+            elif act == M_DEL_ALL:
                 old, n = lib.machines[mid]['name'], len(lib.stacks_for(mid))
+                if not sure('Delete machine "{}" and its {} stack(s)?'.format(old, n)):
+                    return
                 lib.remove_machine_and_stacks(mid)
                 msg = 'Deleted machine "{}" and its {} stack(s).'.format(old, n)
         else:
-            act, urn = _sel(i, 'w_act'), self.item_map.get(_sel(i, 'w_sel'))
+            urn = self.item_map.get(_sel(i, 'w_sel'))
             name = i.itemById('w_name').value.strip()
-            if urn and act == W_RENAME:
+            if not urn:
+                return
+            if act == W_RENAME:
                 msg = 'Renamed to "{}".'.format(lib.rename_item(urn, name)['name'])
-            elif urn and act == W_DEL:
+            elif act == W_DEL:
                 old = lib.item(urn)['name']
+                if not sure('Remove "{}" from the library? Its Fusion design is kept.'.format(old)):
+                    return
                 lib.remove_item(urn)
                 msg = 'Removed "{}" from the library. Its Fusion design is untouched.'.format(old)
         if msg:
             lib.save()
-            _ui().messageBox(msg, 'QuickStack library')
+            self._refresh()
+            ui.messageBox(msg, 'QuickStack library')
+
+    def _refresh(self):
+        """Lists again after a rename or delete, keeping the current pick where it still exists."""
+        i = self.inputs
+        keep = {k: _sel(i, k) for k in ('st_sel', 'm_sel', 'w_sel')}
+        self.stack_map, self.machine_map, self.item_map = (
+            self._stack_labels(), self._machine_labels(), self._item_labels())
+        for key, m in (('st_sel', self.stack_map), ('m_sel', self.machine_map), ('w_sel', self.item_map)):
+            _fill(i.itemById(key), list(m) or ['(none)'], keep[key])
+        self._show_stack()
+        self._show_machine()
+        self._show_item()
+
+
+ACTIONS = {'b_st_show': ('t_stacks', ST_SHOW), 'b_st_rename': ('t_stacks', ST_RENAME),
+           'b_st_dup': ('t_stacks', ST_DUP), 'b_st_del': ('t_stacks', ST_DEL),
+           'b_m_rename': ('t_machines', M_RENAME), 'b_m_del': ('t_machines', M_DEL),
+           'b_m_del_all': ('t_machines', M_DEL_ALL),
+           'b_w_rename': ('t_items', W_RENAME), 'b_w_del': ('t_items', W_DEL)}
 
 
 class _Created(adsk.core.CommandCreatedEventHandler):

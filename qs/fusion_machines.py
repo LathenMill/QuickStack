@@ -131,7 +131,7 @@ class MachineController(object):
         dd = i.addDropDownCommandInput('machine', 'Machine', adsk.core.DropDownStyles.TextListDropDownStyle)
         _fill(dd, [m['name'] for m in machines] + [NEW])
         i.addStringValueInput('name', 'Name', '')
-        grp = i.addGroupCommandInput('plates', 'Zero point plates on this machine')
+        grp = i.addGroupCommandInput('plates', 'Zero-point plates on this machine')
         for n, p in enumerate(self.plates):
             grp.children.addBoolValueInput('plate_{}'.format(n), p['name'], True, '', False)
         if not self.plates:
@@ -233,7 +233,7 @@ class StackController(object):
         i.addDropDownCommandInput('stack', 'Stack', dd)
         i.addStringValueInput('name', 'Stack name', '')
 
-        g = i.addGroupCommandInput('g_plate', 'Zero point plate').children
+        g = i.addGroupCommandInput('g_plate', 'Zero-point plate').children
         g.addDropDownCommandInput('plate', 'Plate', dd)
         g.addDropDownCommandInput('position', 'Position', dd)
         _fill(g.addDropDownCommandInput('rotation', 'Rotation on plate', dd), ROT_LABELS)
@@ -244,11 +244,11 @@ class StackController(object):
         g.addDropDownCommandInput('position2', 'Second vise position', dd)
         _fill(g.addDropDownCommandInput('rotation2', 'Second vise rotation', dd), ROT_LABELS)
 
-        g = i.addGroupCommandInput('g_hold', 'Workholding').children
+        g = i.addGroupCommandInput('g_hold', 'Vise / fixture and jaws').children
         g.addDropDownCommandInput('holder', 'Vise / chuck / fixture', dd)
         g.addDropDownCommandInput('jaws', 'Jaws', dd)
         g.addDropDownCommandInput('jawpos', 'Jaw position', dd)
-        g.addDropDownCommandInput('seat', 'Seat part on', dd)
+        g.addDropDownCommandInput('seat', 'Stock sits on', dd)
         g.addBoolValueInput('reversed', 'Reversed jaws', True, '', False)
         g.addDropDownCommandInput('count', 'Number of jaws', dd)
 
@@ -496,7 +496,7 @@ class StackController(object):
         if h is not None and h['kind'] in nm.JAWED and not self.lib.jaws_for(h['urn']):
             others = ['{} ("{}")'.format(j['name'], j.get('jaw_interface') or 'blank')
                       for j in self.lib.of_kind(*nm.JAWS)]
-            errs.insert(0, 'No jaws fit {}: its jaw interface is "{}". Jaws in the library: {}. Make the '
+            errs.insert(0, 'No jaws fit {}: its jaw type is "{}". Jaws in the library: {}. Make the '
                            'text match in Register (on the vise or the jaws), then reopen Stack.'.format(
                                h['name'], h.get('jaw_interface') or 'blank', ', '.join(others) or 'none'))
         box.text = '\n'.join('✖ ' + e for e in errs) if errs else '✔ Ready to save.'
