@@ -688,13 +688,12 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
             _fixtures(op2, op2_fixtures, notes)
         elif op2_kept:
             trail.step('setups: Op 2 fixtures kept (stack unchanged)')
-        elif op2_soft:
-            # The cut soft jaws were just replaced by blanks; attaching to an existing Op 2 here
-            # has crashed Fusion. Soft Jaws re-cuts them and attaches them to Op 2.
-            trail.step('setups: Op 2 fixtures left for Soft Jaws')
-            notes.append('Run Soft Jaws again: the jaws are back to blanks, and it attaches the cut '
-                         'jaws to this setup.')
         else:
+            # Always give Op 2 its new stack: Fusion often keeps the old fixture list when asked to
+            # clear it (the log shows "left after release: 5"), and an Op 2 left pointing at the
+            # deleted jaws freezes Manufacture the moment any setup is clicked.
+            if op2_soft:
+                notes.append('Run Soft Jaws again: the jaws are back to blanks.')
             queue_fixtures(OP2_NAME, 'op2')
     trail.step('setups: Op 2 machine')
     _assign_machine(op2, op2_machine, notes)
