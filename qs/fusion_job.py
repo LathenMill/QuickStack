@@ -1,0 +1,1704 @@
+"""New Job and Orient Part commands.
+
+Stage 1: pick a STEP -> new Z-up design with the part in a `Part` component -> orient it on the
+Orient screen -> stock sized by the machine's rule (StockX/Y/Z, FM_Stock) -> job saved.
+"""
+
+import json
+import os
+import traceback
+
+import adsk.core
+import adsk.fusion
+
+from . import orient as om
+from . import names as nm
+from .library import Library
+from .fusion_register import library_path, open_library
+from . import trail
+
+NEWJOB_CMD = 'QuickStack_NewJob'
+ORIENT_CMD = 'QuickStack_Orient'
+ATTR = 'QuickStack'
+PART_NAME = 'Part'
+STOCK_NAME = 'Stock'
+_handlers = []
+
+AXIS_LABELS = {'x': 'Lying along X (across the jaws)', 'z': 'Standing on Z'}
+MODE_DOWN = 'Picked face sits down on the jaws'
+MODE_UP = 'Picked face points up at the spindle'
+
+
+def _app():
+    return adsk.core.Application.get()
+
+
+def _ui():
+    return _app().userInterface
+
+
+def _design():
+    from .fusion_register import active_design
+    return active_design()
+
+
+def _top_occ(design, comp_name):
+    for occ in design.rootComponent.occurrences:
+        if occ.component.name == comp_name:
+            return occ
+    return None
+
+
+def _vec(v):
+    return (v.x, v.y, v.z)
+
+
+# ================================================================== New Job
+
+SRC_FILE = 'A file on my computer'
+SRC_OPEN = 'The open design (a copy)'
+SRC_PANEL = 'A design in the Data Panel folder (a copy)'
+IMPORT_FILTER = ('CAD files (*.step;*.stp;*.STEP;*.STP;*.iges;*.igs;*.IGES;*.IGS;*.sat;*.SAT;*.smt;*.SMT;'
+                 '*.f3d;*.F3D);;All files (*.*)')
+
+
+class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        try:
+            cmd = args.command
+            i = cmd.commandInputs
+            dd = adsk.core.DropDownStyles.TextListDropDownStyle
+            src = i.addDropDownCommandInput('source', 'Part from', dd)
+            for k, lab in enumerate((SRC_FILE, SRC_OPEN, SRC_PANEL)):
+                src.listItems.add(lab, k == 0)
+            files = _panel_designs()
+            pick = i.addDropDownCommandInput('panel_file', 'Design', dd)
+            for k, (lab, _) in enumerate(files):
+                pick.listItems.add(lab, k == 0)
+            if not files:
+                pick.listItems.add('(no designs in the open Data Panel folder)', True)
+            pick.isVisible = False
+            i.addTextBoxCommandInput('note', '', 'The customer model is copied into a new job; the original '
+                                                 'is never changed.', 2, True)
+            state = {'files': dict(files)}
+
+            class Changed(adsk.core.InputChangedEventHandler):
+                def notify(self, a):
+                    if a.input.id == 'source':
+                        a.inputs.itemById('panel_file').isVisible = a.input.selectedItem.name == SRC_PANEL
+
+            class Execute(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    inp = a.command.commandInputs
+                    sel = inp.itemById('panel_file').selectedItem
+                    _new_job(inp.itemById('source').selectedItem.name,
+                             state['files'].get(sel.name) if sel else None)
+
+            hs = [Changed(), Execute()]
+            cmd.inputChanged.add(hs[0])
+            cmd.execute.add(hs[1])
+            _handlers.extend(hs)
+        except Exception:
+            _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+def _panel_designs():
+    """[(label, DataFile)] for the Fusion designs in the folder open in the Data Panel."""
+    out = []
+    try:
+        folder = _app().data.activeFolder
+        for k in range(folder.dataFiles.count):
+            df = folder.dataFiles.item(k)
+            if (df.fileExtension or '').lower() == 'f3d':
+                out.append((df.name, df))
+    except Exception:
+        pass
+    out.sort(key=lambda x: x[0].lower())
+    return out
+
+
+def _source_bodies(design):
+    """Temporary copies of every visible solid in a design, in its world coordinates."""
+    tbm = adsk.fusion.TemporaryBRepManager.get()
+    root = design.rootComponent
+    bodies = [b for b in root.bRepBodies]
+    for occ in root.allOccurrences:
+        if not occ.isLightBulbOn:
+            continue
+        bodies.extend(occ.bRepBodies)            # proxies: geometry in the root's frame
+    out = []
+    for b in bodies:
+        try:
+            if b.isSolid and b.isVisible:
+                out.append((b.name, tbm.copy(b)))
+        except Exception:
+            pass
+    return out
+
+
+def _new_job(source, panel_file, templates=None):
+    app, ui = _app(), _ui()
+    try:
+        lib = open_library()
+        if not lib.machines:
+            ui.messageBox('Set up a machine first (Machine button).', 'QuickStack')
+            return
+        trail.start('New Job: ' + source)
+        path, bodies, name = None, None, None
+        if source == SRC_FILE:
+            dlg = ui.createFileDialog()
+            dlg.title = 'QuickStack: part to program'
+            dlg.filter = IMPORT_FILTER
+            if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
+                return
+            path = dlg.filename
+            name = os.path.splitext(os.path.basename(path))[0]
+        elif source == SRC_OPEN:
+            design = adsk.fusion.Design.cast(app.activeDocument.products.itemByProductType('DesignProductType'))
+            if design is None:
+                ui.messageBox('Open the design to program first.', 'QuickStack')
+                return
+            if design.attributes.itemByName(ATTR, 'job'):
+                ui.messageBox('That is already a QuickStack job. Use Orient Part on it instead.', 'QuickStack')
+                return
+            bodies = _source_bodies(design)
+            name = app.activeDocument.name.split(' v')[0]
+        else:
+            if panel_file is None:
+                ui.messageBox('Open the folder with the design in the Data Panel first.', 'QuickStack')
+                return
+            trail.step('New Job: opening {} to copy it'.format(panel_file.name))
+            src_doc = app.documents.open(panel_file, False)
+            try:
+                design = adsk.fusion.Design.cast(src_doc.products.itemByProductType('DesignProductType'))
+                bodies = _source_bodies(design)
+            finally:
+                src_doc.close(False)
+            name = panel_file.name
+        if bodies is not None and not bodies:
+            ui.messageBox('No visible solid bodies found to copy.', 'QuickStack')
+            return
+
+        # New jobs are Z-up regardless of the user's default, then the default is restored.
+        prefs, old = None, None
+        try:
+            prefs = app.preferences.generalPreferences
+            old = prefs.defaultModelingOrientation
+            prefs.defaultModelingOrientation = adsk.core.DefaultModelingOrientations.ZUpModelingOrientation
+        except Exception:
+            prefs = None
+        try:
+            doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+        finally:
+            if prefs is not None and old is not None:
+                try:
+                    prefs.defaultModelingOrientation = old
+                except Exception:
+                    pass
+
+        design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+        design.designType = adsk.fusion.DesignTypes.ParametricDesignType
+        root = design.rootComponent
+        occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+        comp = occ.component
+        comp.name = PART_NAME
+        if path:
+            trail.step('New Job: importing ' + path)
+            _import_file(app, path, comp)
+            design.attributes.add(ATTR, 'source_step', path)
+        else:
+            trail.step('New Job: copying {} bodies'.format(len(bodies)))
+            bf = comp.features.baseFeatures.add()
+            bf.startEdit()
+            for bname, tb in bodies:
+                nb = comp.bRepBodies.add(tb, bf)
+                try:
+                    nb.name = bname
+                except Exception:
+                    pass
+            bf.finishEdit()
+            bf.name = 'Customer model'
+        design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
+        if templates:
+            from . import fusion_templates
+            fusion_templates.save_job_choices(design, templates)
+        app.activeViewport.fit()
+        ui.commandDefinitions.itemById(ORIENT_CMD).execute()
+    except Exception:
+        ui.messageBox('New Job failed:\n' + traceback.format_exc(), 'QuickStack')
+
+
+def _import_file(app, path, comp):
+    im = app.importManager
+    ext = os.path.splitext(path)[1].lower()
+    makers = {'.step': 'createSTEPImportOptions', '.stp': 'createSTEPImportOptions',
+              '.iges': 'createIGESImportOptions', '.igs': 'createIGESImportOptions',
+              '.sat': 'createSATImportOptions', '.smt': 'createSMTImportOptions',
+              '.f3d': 'createFusionArchiveImportOptions'}
+    maker = makers.get(ext)
+    if maker is None:
+        raise RuntimeError('Unsupported file type: ' + ext)
+    im.importToTarget(getattr(im, maker)(path), comp)
+
+
+# ================================================================== Orient
+
+class OrientController(object):
+    def __init__(self, cmd, adjust=False):
+        self.adjust = adjust                 # Adjust Stock: same command without the orientation picks
+        self.cmd = cmd
+        self.inputs = cmd.commandInputs
+        self.design = _design()
+        self.part = _top_occ(self.design, PART_NAME) if self.design else None
+        self.lib = open_library()
+        self.machines = {m['name']: m for m in self.lib.machine_list()}
+        self.turns = 0
+        self.flipped = False
+        self.cg = None
+        self.um = self.design.unitsManager if self.design else None
+
+    # ---------------------------------------------------------- dialog
+
+    def build(self):
+        trail.start('Orient opened')
+        i = self.inputs
+        if self.part is None:
+            i.addTextBoxCommandInput('err', '', 'No "Part" component here. Use New Job to start a job '
+                                                'from a STEP file.', 2, True)
+            self.cmd.isOKButtonVisible = False
+            return False
+        if not self.machines:
+            i.addTextBoxCommandInput('err', '', 'Set up a machine first (Machine button).', 2, True)
+            self.cmd.isOKButtonVisible = False
+            return False
+        units = self.um.defaultLengthUnits
+        dd = adsk.core.DropDownStyles.TextListDropDownStyle
+
+        face = i.addSelectionInput('face', 'Face', 'Pick a flat face of the part')
+        face.addSelectionFilter('PlanarFaces')
+        face.setSelectionLimits(0, 1)
+        mode = i.addDropDownCommandInput('mode', 'That face', dd)
+        mode.listItems.add(MODE_DOWN, True)
+        mode.listItems.add(MODE_UP, False)
+        edge = i.addSelectionInput('xedge', 'X along', 'Pick a straight edge to run along machine X')
+        edge.addSelectionFilter('LinearEdges')
+        edge.setSelectionLimits(0, 1)
+
+        res = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources')
+        # Plain buttons (not check boxes) fire inputChanged on every click.
+        i.addBoolValueInput('turn_l', 'Turn 90° left', False, os.path.join(res, 'turn_l'), False)
+        i.addBoolValueInput('turn_r', 'Turn 90° right', False, os.path.join(res, 'turn_r'), False)
+        i.addBoolValueInput('flip', 'Flip over', False, os.path.join(res, 'flip'), False)
+
+        names = sorted(self.machines)
+        last = self.design.attributes.itemByName(ATTR, 'job')
+        self.saved_o = None
+        if last:
+            try:
+                rows = json.loads(last.value).get('orientation')
+                if rows:
+                    self.saved_o = om.Orientation(*[tuple(r) for r in rows])
+            except (ValueError, TypeError):
+                pass
+        last_machine = None
+        if last:
+            try:
+                last_machine = json.loads(last.value).get('machine_name')
+            except ValueError:
+                pass
+        md = i.addDropDownCommandInput('machine', 'Machine', dd)
+        for n in names:
+            md.listItems.add(n, n == (last_machine if last_machine in names else names[0]))
+        self.last_stack = None
+        if last:
+            try:
+                self.last_stack = json.loads(last.value).get('stack_name')
+            except ValueError:
+                pass
+        # In setup order: Prep, Op 1, Op 2.
+        self.saved_extra = {}
+        if last:
+            try:
+                j = json.loads(last.value)
+                self.saved_extra = {'prep': j.get('stack_prep'), 'op2': j.get('stack_op2')}
+            except ValueError:
+                pass
+        from . import fusion_templates as ft
+        from .fusion_register import load_config
+        self.tpls = dict(ft.list_templates())                 # label -> url
+        want = dict(load_config().get('templates', {}))
+        want.update({k: v for k, v in ft.job_choices(self.design).items() if v})
+        prep_file = load_config().get('prep_template')
+
+        def tpl_dd(key, label):
+            d = i.addDropDownCommandInput('tpl_' + key, label, dd)
+            d.listItems.add(ft.NONE, not want.get(key) or want.get(key) not in self.tpls.values())
+            for lab, url in sorted(self.tpls.items(), key=lambda kv: kv[0].lower()):
+                d.listItems.add(lab, url == want.get(key))
+            d.tooltip = 'Toolpath template applied when QuickStack first creates this setup. ' \
+                        'Existing setups are not changed.'
+            return d
+
+        i.addDropDownCommandInput('stack_prep', 'Prep stack', dd)
+        i.addTextBoxCommandInput('tpl_prep', 'Prep template', os.path.basename(prep_file) if prep_file
+                                 else 'Not set (Settings > Dovetail prep template)', 1, True)
+        i.addDropDownCommandInput('stack', 'Op 1 stack', dd)
+        tpl_dd('op1', 'Op 1 template')
+        i.addDropDownCommandInput('stack_op2', 'Op 2 stack', dd)
+        tpl_dd('softjaw', 'Soft jaw template')
+        tpl_dd('op2', 'Op 2 template')
+        self._load_stacks()
+        self._load_extra_stacks()
+        self._tpl_visibility()
+
+        g = i.addGroupCommandInput('g_stock', 'Stock').children
+        sm = g.addDropDownCommandInput('stock_mode', 'Stock mode', dd)
+        for k, (key, label) in enumerate(om.MODE_LABELS):
+            sm.listItems.add(label, k == 0)
+        ax = g.addDropDownCommandInput('cyl_axis', 'Bar axis', dd)
+        ax.listItems.add(AXIS_LABELS[om.AXIS_X], True)
+        ax.listItems.add(AXIS_LABELS[om.AXIS_Z], False)
+        V = lambda key, label: g.addValueInput(key, label, units, adsk.core.ValueInput.createByReal(0.0))
+        V('fx', 'Stock X'); V('fy', 'Stock Y'); V('fz', 'Stock Z')
+        V('cdia', 'Diameter'); V('clen', 'Length')
+        V('xy', 'Per side X/Y'); V('radial', 'Radial stock'); V('ends', 'Each end')
+        V('top', 'Top'); V('bottom', 'Bottom'); V('round', 'Round up to')
+        sol = g.addSelectionInput('stock_solid', 'Stock body',
+                                  'The stock body (its own component, not inside Part)')
+        sol.addSelectionFilter('SolidBodies')
+        sol.setSelectionLimits(0, 1)
+        dv = i.addIntegerSpinnerCommandInput('dvpct', 'Dovetail width % of stock', 50, 100, 1, 75)
+        dv.tooltip = '5th Axis recommends at least 75%. Flats are kept at .250" minimum.'
+        i.addTextBoxCommandInput('readout', 'Result', '', 6, True)
+        self.cmd.setDialogInitialSize(420, 600)
+        trail.step('dialog: loading machine rule and saved stock')
+        self._load_rule()
+        self._load_job_stock(last)
+        self._stock_visibility()
+        self._dv_visibility()
+        if self.adjust:
+            if self.saved_o is None:
+                i.addTextBoxCommandInput('err2', '', 'This part hasn\'t been oriented yet. Use Orient Part first.',
+                                         2, True)
+                self.cmd.isOKButtonVisible = False
+            for key in ('face', 'mode', 'xedge', 'turn_l', 'turn_r', 'flip'):
+                i.itemById(key).isVisible = False
+        trail.step('dialog built')
+        return True
+
+    # ---------------------------------------------------------- stock mode
+
+    def _mode(self):
+        name = self.inputs.itemById('stock_mode').selectedItem.name
+        return next(k for k, label in om.MODE_LABELS if label == name)
+
+    def _axis(self):
+        name = self.inputs.itemById('cyl_axis').selectedItem.name
+        return next(k for k, label in AXIS_LABELS.items() if label == name)
+
+    def _stock_visibility(self):
+        i, mode = self.inputs, self._mode()
+        cyl = mode in (om.MODE_REL_CYL, om.MODE_FIX_CYL)
+        show = {
+            'cyl_axis': cyl,
+            'fx': mode == om.MODE_FIX_BOX, 'fy': mode == om.MODE_FIX_BOX, 'fz': mode == om.MODE_FIX_BOX,
+            'cdia': mode == om.MODE_FIX_CYL, 'clen': mode == om.MODE_FIX_CYL,
+            'xy': mode == om.MODE_REL_BOX,
+            'radial': mode == om.MODE_REL_CYL,
+            'ends': mode == om.MODE_REL_CYL and self._axis() == om.AXIS_X,
+            'top': mode in (om.MODE_REL_BOX, om.MODE_FIX_BOX) or (cyl and self._axis() == om.AXIS_Z),
+            'bottom': mode == om.MODE_REL_BOX or (mode == om.MODE_REL_CYL and self._axis() == om.AXIS_Z),
+            'round': mode in (om.MODE_REL_BOX, om.MODE_REL_CYL),
+            'stock_solid': mode == om.MODE_SOLID,
+        }
+        for key, vis in show.items():
+            i.itemById(key).isVisible = vis
+
+    def _load_job_stock(self, last):
+        """Re-orienting a job: start from the stock mode and sizes it was built with."""
+        if not last:
+            return
+        try:
+            spec = json.loads(last.value).get('stock_spec') or {}
+        except ValueError:
+            return
+        i = self.inputs
+        label = dict(om.MODE_LABELS).get(spec.get('mode'))
+        if label:
+            for k in range(i.itemById('stock_mode').listItems.count):
+                item = i.itemById('stock_mode').listItems.item(k)
+                item.isSelected = item.name == label
+        if spec.get('axis') in AXIS_LABELS:
+            for k in range(i.itemById('cyl_axis').listItems.count):
+                item = i.itemById('cyl_axis').listItems.item(k)
+                item.isSelected = item.name == AXIS_LABELS[spec['axis']]
+        for key, val in (spec.get('values') or {}).items():
+            if i.itemById(key) is not None:
+                i.itemById(key).value = val
+        if spec.get('solid_token'):
+            try:   # the original body is hidden after the first build, so pick it for the user
+                found = self.design.findEntityByToken(spec['solid_token'])
+                if found:
+                    i.itemById('stock_solid').addSelection(found[0])
+            except Exception:
+                pass
+
+    def _stock_spec(self):
+        i = self.inputs
+        keys = ('fx', 'fy', 'fz', 'cdia', 'clen', 'xy', 'radial', 'ends', 'top', 'bottom', 'round')
+        spec = {'mode': self._mode(), 'axis': self._axis(),
+                'values': {k: i.itemById(k).value for k in keys}}
+        solid = self._solid()
+        if solid is not None:
+            try:
+                spec['solid_token'] = solid.entityToken
+            except Exception:
+                pass
+        return spec
+
+    def _solid(self):
+        sel = self.inputs.itemById('stock_solid')
+        return adsk.fusion.BRepBody.cast(sel.selection(0).entity) if sel.selectionCount else None
+
+    def _grip(self):
+        """Grip dict of the selected stack's jaws (flat if no stack / no jaws)."""
+        st = self._stack()
+        jaw = self.lib.item(st['jaws']['urn']) if st and st.get('jaws') else None
+        return nm.grip_of(jaw)
+
+    def _dv_visibility(self):
+        dove = self._grip()['type'] == nm.GRIP_DOVETAIL
+        self.inputs.itemById('dvpct').isVisible = dove
+        sp = self.inputs.itemById('stack_prep')
+        if sp is not None:
+            sp.isVisible = dove
+        tp = self.inputs.itemById('tpl_prep')
+        if tp is not None:
+            tp.isVisible = dove
+
+    def _tpl_visibility(self):
+        """Soft jaw template only when the Op 2 stack has soft jaws; Op 2 ones only with an Op 2 stack."""
+        st = self._extra_stack('op2')
+        i = self.inputs
+        if i.itemById('tpl_op2') is None:
+            return
+        i.itemById('tpl_op2').isVisible = st is not None
+        i.itemById('tpl_softjaw').isVisible = _soft_stack(self.lib, st)
+
+    def _tpl_choices(self):
+        from . import fusion_templates as ft
+        out = {}
+        for key in ('op1', 'softjaw', 'op2'):
+            item = self.inputs.itemById('tpl_' + key).selectedItem
+            out[key] = self.tpls.get(item.name, '') if item else ''
+        return out
+
+    def _load_stacks(self):
+        m = self._machine()
+        self.stacks = {st['name']: st for st in self.lib.stacks_for(m['id'])}
+        dd = self.inputs.itemById('stack')
+        dd.listItems.clear()
+        labels = sorted(self.stacks) + ['(no stack)']
+        pick = self.last_stack if self.last_stack in self.stacks else labels[0]
+        for lab in labels:
+            dd.listItems.add(lab, lab == pick)
+
+    def _load_extra_stacks(self):
+        """Prep and Op 2 stacks: any machine's stack, this machine's first."""
+        m = self._machine()
+        self.all_stacks = {}
+        mine, other = [], []
+        for st in self.lib.stacks.values():
+            mach = self.lib.machines.get(st['machine'], {})
+            label = '{} › {}'.format(mach.get('name', '?'), st['name'])
+            self.all_stacks[label] = st
+            (mine if st['machine'] == m['id'] else other).append(label)
+        labels = ['(none)'] + sorted(mine) + sorted(other)
+        for key in ('prep', 'op2'):
+            dd = self.inputs.itemById('stack_' + key)
+            want = next((lab for lab, st in self.all_stacks.items()
+                         if st['id'] == self.saved_extra.get(key)), '(none)')
+            dd.listItems.clear()
+            for lab in labels:
+                dd.listItems.add(lab, lab == want)
+
+    def _extra_stack(self, key):
+        item = self.inputs.itemById('stack_' + key).selectedItem
+        return self.all_stacks.get(item.name) if item else None
+
+    def _stack(self):
+        item = self.inputs.itemById('stack').selectedItem
+        return self.stacks.get(item.name) if item else None
+
+    def _machine(self):
+        item = self.inputs.itemById('machine').selectedItem
+        return self.machines.get(item.name) if item else None
+
+    def _load_rule(self):
+        rule = om.StockRule.from_dict(self._machine().get('stock'))
+        for key, val in (('xy', rule.xy), ('top', rule.top), ('bottom', rule.bottom),
+                         ('round', rule.round_to)):
+            self.inputs.itemById(key).value = val
+
+    def _rule(self):
+        g = lambda k: max(0.0, self.inputs.itemById(k).value)
+        return om.StockRule(g('xy'), g('top'), g('bottom'), g('round'))
+
+    # ---------------------------------------------------------- geometry
+
+    def _to_part_space(self):
+        """Inverse of the Part occurrence's current transform (preview may have moved it)."""
+        inv = self.part.transform2.copy()
+        inv.invert()
+        return inv
+
+    def _picks(self):
+        """(orientation, message) from the current selections, in part (as-imported) space."""
+        i, inv = self.inputs, self._to_part_space()
+        down = up = x_dir = None
+        msg = ''
+        fsel = i.itemById('face')
+        if fsel.selectionCount:
+            f = adsk.fusion.BRepFace.cast(fsel.selection(0).entity)
+            ok, n = f.evaluator.getNormalAtPoint(f.pointOnFace)
+            n = n.copy()
+            n.transformBy(inv)
+            if i.itemById('mode').selectedItem.name == MODE_DOWN:
+                down = _vec(n)
+            else:
+                up = _vec(n)
+        esel = i.itemById('xedge')
+        if esel.selectionCount:
+            e = adsk.fusion.BRepEdge.cast(esel.selection(0).entity)
+            a, b = e.startVertex.geometry.copy(), e.endVertex.geometry.copy()
+            a.transformBy(inv)
+            b.transformBy(inv)
+            x_dir = om.sub(_vec(b), _vec(a))
+        if down is None and up is None:
+            base = getattr(self, 'saved_o', None)
+            if base is not None:
+                # Re-orienting a job: start from how it sits now; an edge pick only changes X.
+                o = base
+                if x_dir is not None:
+                    try:
+                        o = om.from_picks(up=base.z_p, x_dir=x_dir)
+                    except om.OrientationError as ex:
+                        msg = str(ex)
+                if not getattr(self, 'adjust', False):
+                    msg = msg or 'Using the job\'s current orientation. Pick a face to change it.'
+            else:
+                o = om.IDENTITY
+                if x_dir is not None:
+                    o = om.from_picks(up=(0, 0, 1), x_dir=x_dir)
+                msg = 'No face picked: part kept upright as imported.'
+        else:
+            try:
+                o = om.from_picks(down=down, up=up, x_dir=x_dir)
+            except om.OrientationError as ex:
+                o, msg = om.from_picks(down=down, up=up), str(ex)
+        o = o.turned(self.turns)
+        if self.flipped:
+            o = o.flipped()
+        return o, msg
+
+    def _bodies(self):
+        out = list(self.part.bRepBodies)
+        stack = list(self.part.childOccurrences)
+        while stack:
+            occ = stack.pop()
+            out.extend(occ.bRepBodies)
+            stack.extend(occ.childOccurrences)
+        return [b for b in out if b.isSolid]
+
+    def _extents(self, o, bodies=None, in_part=True):
+        """Tight extents of bodies rotated by o (cm). Part bodies by default; in_part=False for a
+        body outside the Part (its world coordinates are already part space)."""
+        cur = self.part.transform2 if in_part else adsk.core.Matrix3D.create()
+        inv = self._to_part_space() if in_part else adsk.core.Matrix3D.create()
+        corners = []
+        mm = _app().measureManager
+        for body in (bodies if bodies is not None else self._bodies()):
+            try:
+                lx = adsk.core.Vector3D.create(*o.x_p)
+                wy = adsk.core.Vector3D.create(*o.y_p)
+                lx.transformBy(cur)   # directions in the body's current world frame
+                wy.transformBy(cur)
+                obb = mm.getOrientedBoundingBox(body, lx, wy)
+                c = obb.centerPoint
+                dirs = [(obb.lengthDirection, obb.length), (obb.widthDirection, obb.width),
+                        (obb.heightDirection, obb.height)]
+                for sx in (-0.5, 0.5):
+                    for sy in (-0.5, 0.5):
+                        for sz in (-0.5, 0.5):
+                            p = c.copy()
+                            for (d, size), s in zip(dirs, (sx, sy, sz)):
+                                v = d.copy()
+                                v.normalize()
+                                v.scaleBy(size * s)
+                                p.translateBy(v)
+                            p.transformBy(inv)
+                            corners.append(_vec(p))
+            except Exception:
+                bb = body.boundingBox
+                for cpt in om.box_corners(_vec(bb.minPoint), _vec(bb.maxPoint)):
+                    p = adsk.core.Point3D.create(*cpt)
+                    p.transformBy(inv)
+                    corners.append(_vec(p))
+        if not corners:
+            raise ValueError('The part has no solid bodies.')
+        return om.extents(o.apply(c) for c in corners)
+
+    def _plan(self, lo, hi, grip):
+        """Stock plan for the chosen stock mode. Raises ValueError when the part doesn't fit."""
+        mode, i = self._mode(), self.inputs
+        val = lambda k: max(0.0, i.itemById(k).value)
+        dovetail = grip['type'] == nm.GRIP_DOVETAIL
+        if mode == om.MODE_REL_BOX:
+            rule = self._rule()
+            if dovetail:   # the dovetail is cut below the material under the part
+                rule = om.StockRule(rule.xy, rule.top, rule.bottom + grip['depth_cm'], rule.round_to)
+            return om.plan_stock(lo, hi, rule)
+        if mode == om.MODE_FIX_BOX:
+            plan = om.plan_fixed_box(lo, hi, (val('fx'), val('fy'), val('fz')), val('top'))
+            if dovetail and plan.face_bottom < grip['depth_cm'] - 1e-9:
+                raise ValueError('Not enough stock under the part for the .080 dovetail.')
+            return plan
+        if mode in (om.MODE_REL_CYL, om.MODE_FIX_CYL):
+            fixed = mode == om.MODE_FIX_CYL
+            return om.plan_cylinder(lo, hi, self._axis(), radial=val('radial'), ends=val('ends'),
+                                    top=val('top'), bottom=val('bottom'), round_to=val('round'),
+                                    diameter=val('cdia') if fixed else None,
+                                    length=val('clen') if fixed else None)
+        body = self._solid()
+        if body is None:
+            raise ValueError('Pick the stock body.')
+        ctx = body.assemblyContext.name if body.assemblyContext is not None else ''
+        if ctx.startswith(PART_NAME):
+            raise ValueError('Put the stock body in its own component, not inside Part.')
+        if ctx.startswith(STOCK_NAME):
+            raise ValueError('Pick your original stock body, not QuickStack\'s Stock copy.')
+        slo, shi = self._extents(self._last_o, [body], in_part=False)
+        return om.plan_solid(lo, hi, slo, shi)
+
+    def compute(self, strict=True):
+        """Orientation, stock plan, translation, extents, message, dovetail.
+
+        strict=False never fails on the stack's clamping range: the preview and readout keep
+        showing the orientation and stock, and the fit problem is kept in self.fit_error."""
+        o, msg = self._picks()
+        self._last_o = o
+        lo, hi = self._extents(o)
+        self._last_extents = (lo, hi)
+        grip, dv = self._grip(), None
+        plan = self._plan(lo, hi, grip)
+        st = self._stack()
+        clamp = self.lib.clamp_range(st) if st else None
+        ratio = self.inputs.itemById('dvpct').value / 100.0
+        self.fit_error = None
+        try:
+            if grip['type'] == nm.GRIP_DOVETAIL and getattr(plan, 'shape', 'box') != 'box':
+                raise ValueError('Dovetail jaws need box stock (Relative or Fixed size box).')
+            if grip['type'] == nm.GRIP_DOVETAIL:
+                dv = om.size_dovetail(plan.size[1], grip, ratio, clamp)
+            elif st and st.get('jaws'):
+                om.check_flat_clamp(plan.size[1], clamp)
+        except ValueError as ex:
+            pos = (st.get('jaws') or {}).get('position') if st else None
+            where = ' (jaws reversed)' if pos == 'R' else ''
+            self.fit_error = '{}{} {}'.format(ex, where, self._fits_hint(plan.size[1], ratio))
+            if strict:
+                raise ValueError(self.fit_error)
+            if grip['type'] == nm.GRIP_DOVETAIL and getattr(plan, 'shape', 'box') == 'box':
+                try:
+                    dv = om.size_dovetail(plan.size[1], grip, ratio)   # unclamped, for the preview
+                except ValueError:
+                    dv = None
+        t = om.seat_translation(lo, plan)
+        return o, plan, t, (lo, hi), msg, dv
+
+    def _place_extra_stacks(self, design, plan, dv):
+        """Prep stack around the raw block and Op 2 stack around the part, each turned left over
+        right where the block / part already sits. Returns a line for the message."""
+        from . import fusion_stack
+        from . import xform as X
+        S = getattr(self, '_op1_stock_frame', None) or X.ident()
+        lo, hi = self._last_extents
+        dims = [hi[k] - lo[k] for k in range(3)]
+        ox, oy, oz = plan.part_offset
+        jobs = []
+        if dv is not None and self._extra_stack('prep'):
+            # The raw block: full stock box, held on what is the top of the stock in Op 1.
+            jobs.append(('prep', self._extra_stack('prep'), plan.size[1], (0.0, 0.0, plan.size[2])))
+        if self._extra_stack('op2'):
+            jobs.append(('op2', self._extra_stack('op2'), dims[1],
+                         (ox + dims[0] / 2.0, oy + dims[1] / 2.0, oz + dims[2])))
+        self.extra_placed = {}
+        self.held_frames = {}
+        self.op2_kept = False
+        notes = []
+        try:
+            old_held = json.loads(design.attributes.itemByName(ATTR, 'held_frames').value)
+        except Exception:
+            old_held = {}
+        try:
+            old_ids = json.loads(design.attributes.itemByName(ATTR, 'extra_stacks').value)
+        except Exception:
+            old_ids = {}
+        if not self._extra_stack('op2') and fusion_stack._group(design, create=False, key='op2'):
+            self._drop_op2(design)                     # Op 2 stack no longer wanted
+        for key, st, width, top in jobs:
+            if key == 'op2':
+                held = X.flipped_frame(S, top)
+                if (fusion_stack._group(design, create=False, key='op2') is not None
+                        and old_ids.get('op2') == st.get('id') and old_held.get('op2')
+                        and X.close(old_held['op2'], held, 1e-3)):
+                    # Same stack, part in the same place: keep it (and any cut soft jaws).
+                    trail.step('OK: op2 stack kept (part did not move)')
+                    self.extra_placed[key] = st
+                    self.held_frames[key] = held
+                    self.op2_kept = True
+                    notes.append('Op 2 stack "{}" kept as it was (the part didn\'t move), soft jaws '
+                                 'included.'.format(st['name']))
+                    continue
+                self._drop_op2(design)
+            label = 'Prep' if key == 'prep' else 'Op 2'
+            jaw = self.lib.item(st['jaws']['urn']) if st.get('jaws') else None
+            if nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
+                notes.append('{} stack "{}" has dovetail jaws; pick a flat or soft-jaw stack.'.format(
+                    label, st['name']))
+                continue
+            if jaw is not None and jaw['kind'] == nm.SOFT_JAW:
+                # Soft jaws sit at their cut opening; the pocket (Soft Jaws button) holds the part.
+                width = jaw.get('cut_opening_cm') or width
+            try:
+                om.check_flat_clamp(width, self.lib.clamp_range(st))
+            except ValueError as ex:
+                notes.append('{} stack "{}": {}'.format(label, st['name'], ex))
+                continue
+            try:
+                trail.step('OK: placing {} stack {}'.format(key, st['name']))
+                held = X.flipped_frame(S, top)
+                fusion_stack.place_stack(design, self.lib, st, width, 0.0, key=key, held=held)
+                self.extra_placed[key] = st
+                self.held_frames[key] = held
+                notes.append('{} stack "{}" placed.'.format(label, st['name']))
+            except Exception as ex:
+                notes.append('{} stack "{}" not placed: {}'.format(label, st['name'], ex))
+        if self.extra_placed:
+            # Remember where Prep / Op 2 hold their piece, for the Soft Jaws command.
+            design.attributes.add(ATTR, 'held_frames', json.dumps(self.held_frames))
+            design.attributes.add(ATTR, 'extra_stacks', json.dumps(
+                {k: v.get('id') for k, v in self.extra_placed.items()}))
+            _save(design, 'QuickStack: Prep / Op 2 stacks')
+        return ('\n' + '\n'.join(notes)) if notes else ''
+
+    def _drop_op2(self, design):
+        """Remove the Op 2 stack, letting go of the Op 2 setup's fixtures first."""
+        from . import fusion_stack, fusion_setup
+        try:
+            fusion_setup.release_fixtures(_app(), [fusion_setup.OP2_NAME])
+        except Exception as ex:
+            trail.step('setups: could not release Op 2 fixtures ({})'.format(ex))
+        fusion_stack.remove_stack(design, 'op2')
+
+    def _fits_hint(self, stock_w, ratio):
+        """Which stacks on this machine could hold a stock this wide."""
+        fits = []
+        for st in self.lib.stacks_for(self._machine()['id']):
+            if not st.get('jaws'):
+                fits.append(st['name'])
+                continue
+            g = nm.grip_of(self.lib.item(st['jaws']['urn']))
+            try:
+                if g['type'] == nm.GRIP_DOVETAIL:
+                    om.size_dovetail(stock_w, g, ratio, self.lib.clamp_range(st))
+                else:
+                    om.check_flat_clamp(stock_w, self.lib.clamp_range(st))
+                fits.append(st['name'])
+            except ValueError:
+                pass
+        return ('Stacks that fit: ' + ', '.join(fits) + '.') if fits else 'No stack on this machine fits.'
+
+    def _fmt(self, cm):
+        txt = self.um.formatInternalValue(cm, self.um.defaultLengthUnits, True)
+        try:                                     # 0.602874 in -> 0.6029 in
+            num, unit = txt.split(' ', 1)
+            return '{} {}'.format(('{:.4f}'.format(float(num))).rstrip('0').rstrip('.'), unit)
+        except ValueError:
+            return txt
+
+    def _readout(self, res):
+        o, plan, t, (lo, hi), msg, dv = res
+        sx, sy, sz = plan.size
+        shape = getattr(plan, 'shape', 'box')
+        if shape == 'cyl':
+            first = 'Bar  Ø{} × {} ({})'.format(self._fmt(plan.diameter), self._fmt(plan.length),
+                                                'lying along X' if plan.axis == 'x' else 'standing')
+        elif shape == 'solid':
+            first = 'Stock from solid  {} × {} × {}'.format(self._fmt(sx), self._fmt(sy), self._fmt(sz))
+        else:
+            first = 'Stock  {} × {} × {}'.format(self._fmt(sx), self._fmt(sy), self._fmt(sz))
+        lines = [first,
+                 'Part   {} × {} × {}'.format(self._fmt(hi[0] - lo[0]), self._fmt(hi[1] - lo[1]),
+                                              self._fmt(hi[2] - lo[2]))]
+        if dv:
+            lines.append('Top stock {}   Under part (above flats) {}'.format(
+                self._fmt(plan.face_top), self._fmt(plan.face_bottom - dv.depth)))
+            lines.append('Dovetail {} wide ({:.0%}), flats {}, {} deep'.format(
+                self._fmt(dv.width), dv.width / sy, self._fmt(dv.flat), self._fmt(dv.depth)))
+            lines.extend('⚠ ' + w for w in dv.warnings)
+        else:
+            lines.append('Top stock {}   Bottom stock {}'.format(self._fmt(plan.face_top),
+                                                                self._fmt(plan.face_bottom)))
+        st = self._stack()
+        clamp = self.lib.clamp_range(st) if st else None
+        if clamp:
+            lines.append('Jaws close on {} (vise range {:.1f}-{:.1f} mm, jaw position {})'.format(
+                self._fmt(dv.width if dv else sy), clamp[0] * 10, clamp[1] * 10, st['jaws']['position']))
+        if msg:
+            lines.append('⚠ ' + msg)
+        if getattr(self, 'fit_error', None):
+            lines.append('✖ ' + self.fit_error)
+        self.inputs.itemById('readout').text = '\n'.join(lines)
+
+    # ---------------------------------------------------------- events
+
+    def changed(self, inp):
+        if inp.id == 'turn_l':
+            self.turns += 1
+        elif inp.id == 'turn_r':
+            self.turns -= 1
+        elif inp.id == 'flip':
+            self.flipped = not self.flipped
+        elif inp.id in ('stock_mode', 'cyl_axis'):
+            self._stock_visibility()
+        elif inp.id == 'machine':
+            self._load_rule()
+            self._load_stacks()
+            self._dv_visibility()
+        elif inp.id == 'stack':
+            self._dv_visibility()
+        elif inp.id in ('stack_prep', 'stack_op2'):
+            self._tpl_visibility()
+        elif inp.id in ('face', 'xedge', 'mode'):
+            self.turns, self.flipped = 0, False   # new picks start a fresh orientation
+        try:
+            self._readout(self.compute(strict=False))
+        except Exception as ex:
+            self.inputs.itemById('readout').text = '✖ {}'.format(ex)
+
+    def _clear_cg(self):
+        if self.cg is not None:
+            try:
+                self.cg.deleteMe()
+            except Exception:
+                pass
+            self.cg = None
+
+    def preview(self, args):
+        trail.step('preview: compute')
+        o, plan, t, _, _, _ = self.compute(strict=False)
+        m = adsk.core.Matrix3D.create()
+        m.setWithArray(o.matrix16(t))
+        trail.step('preview: moving part')
+        _unground(self.part)
+        self.part.transform2 = m
+        self._clear_cg()
+        try:
+            trail.step('preview: stock graphics ({})'.format(getattr(plan, 'shape', 'box')))
+            body = _temp_stock(plan, self._solid(), m)
+            self.cg = self.design.rootComponent.customGraphicsGroups.add()
+            cgb = self.cg.addBRepBody(body)
+            try:
+                cgb.color = adsk.fusion.CustomGraphicsSolidColorEffect.create(
+                    adsk.core.Color.create(201, 162, 39, 255))
+                cgb.setOpacity(0.25, True)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def destroy(self):
+        self._clear_cg()
+
+    def execute(self):
+        try:
+            res = self.compute()
+        except ValueError as ex:
+            if getattr(self, 'fit_error', None):
+                self._clear_cg()
+                _ui().messageBox('Nothing was built: the selected stack can\'t hold this stock.\n\n{}\n\n'
+                                 'Run Orient Part again and pick a stack that fits.'.format(ex), 'QuickStack')
+                return
+            raise
+        o, plan, t, _, _, dv = res
+        design, root = self.design, self.design.rootComponent
+        self._clear_cg()
+
+        from . import fusion_stack
+        try:
+            from . import fusion_setup
+            # Op 2 is left alone here: its stack holds the part, not the stock, so it is only
+            # rebuilt (and released) later if the part actually moved or its stack changed.
+            fusion_setup.release_fixtures(_app(), [fusion_setup.PREP_NAME, fusion_setup.OP1_NAME])
+        except Exception as ex:
+            trail.step('setups: could not release fixtures ({})'.format(ex))
+        trail.step('OK: removing old stack')
+        fusion_stack.remove_stack(design, 'op1')   # stack joints point at the stock being rebuilt
+        fusion_stack.remove_stack(design, 'prep')
+        trail.step('OK: removing old part seat')
+        _remove_seat(design, self.part)     # old joint goes before the stock it points at
+        m_part = adsk.core.Matrix3D.create()
+        m_part.setWithArray(o.matrix16(t))
+        resized = False
+        if _top_occ(design, STOCK_NAME) is not None and getattr(plan, 'shape', 'box') != 'solid':
+            trail.step('OK: resizing stock in place ({})'.format(getattr(plan, 'shape', 'box')))
+            try:
+                resized = _resize_stock(design, plan, dv)
+            except Exception:
+                resized = False
+        if not resized:
+            trail.step('OK: building stock ({})'.format(getattr(plan, 'shape', 'box')))
+            _build_stock(design, plan, dv, self._solid(), m_part)
+        self._stock_how = ('\nStock resized in place: toolpath picks on it are kept.' if resized else '')
+
+        # Place the part with a rigid joint (timeline feature) instead of moving the occurrence:
+        # an occurrence move only sticks if Fusion captures it, and here it didn't.
+        m = adsk.core.Matrix3D.create()
+        m.setWithArray(o.matrix16(t))
+        trail.step('OK: seating part in stock')
+        err = _seat_part(design, self.part, o, t, m)
+        _recompute(design)
+        moved = err is None and _matrix_close(self.part.transform2, m)
+
+        machine = self._machine()
+        rule = self._rule()
+        stack = self._stack()
+        job = {'machine': machine['id'], 'machine_name': machine['name'], 'stock_rule': rule.to_dict(),
+               'orientation': [list(r) for r in o.rows], 'stock_cm': list(plan.size),
+               'face_top_cm': plan.face_top, 'face_bottom_cm': plan.face_bottom,
+               'stack': stack['id'] if stack else None, 'stack_name': stack['name'] if stack else None,
+               'stack_prep': (self._extra_stack('prep') or {}).get('id'),
+               'stack_op2': (self._extra_stack('op2') or {}).get('id'),
+               'dovetail': {'width_cm': dv.width, 'depth_cm': dv.depth, 'flat_cm': dv.flat} if dv else None,
+               'stock_spec': self._stock_spec()}
+        design.attributes.add(ATTR, 'job', json.dumps(job))
+        try:
+            from . import fusion_templates as ft
+            from .fusion_register import load_config, save_config
+            choices = self._tpl_choices()
+            ft.save_job_choices(design, choices)
+            cfg = load_config()
+            cfg['templates'] = choices
+            save_config(cfg)
+        except Exception as ex:
+            trail.step('templates: choices not saved ({})'.format(ex))
+
+        trail.step('OK: saving')
+        saved_where = _save(design, 'QuickStack: oriented')
+        stack_note, stack_err = '', None
+        if stack and moved:
+            try:
+                trail.step('OK: placing stack {}'.format(stack['name']))
+                res = fusion_stack.place_stack(design, self.lib, stack,
+                                               dv.width if dv else plan.size[1],
+                                               dv.depth if dv else 0.0)
+                stack_note = '\nStack "{}": jaws {} {}.'.format(
+                    stack['name'], 'opened' if res['slide'] < 0 else 'closed', self._fmt(abs(res['slide'])))
+                if res.get('span'):
+                    stack_note += ' Two vises {} apart{}.'.format(
+                        self._fmt(res['span']),
+                        '; stock only {} long, check it reaches both'.format(self._fmt(plan.size[0]))
+                        if plan.size[0] < res['span'] else '')
+                self._op1_stock_frame = res['occ']['stock']
+                trail.step('OK: saving after the stack')
+                _save(design, 'QuickStack: stack placed')
+            except Exception as ex:
+                from . import __version__
+                stack_err = '{}\n\nQuickStack {}, last step: {}'.format(ex, __version__, trail.LAST[0])
+        sx, sy, sz = plan.size
+        if not moved:
+            _ui().messageBox(
+                'The stock was built, but the part did not end up where the preview put it.\n'
+                'Send Claude this:\n\n{}\nwanted  {}\nactual  {}'.format(
+                    err or '', _fmt_matrix(m), _fmt_matrix(self.part.transform2)),
+                'QuickStack')
+            return
+        if stack_err:
+            _ui().messageBox('Part and stock are placed and saved, but the stack failed. Send Claude this:\n\n'
+                             + stack_err, 'QuickStack')
+            return
+
+        extra_note = self._place_extra_stacks(design, plan, dv) if moved and not stack_err else ''
+
+        def finish():
+            setup_note = ''
+            try:
+                from . import fusion_setup
+                fixtures = fusion_stack.workholding_occurrences(design)
+                placed = getattr(self, 'extra_placed', {})
+                mach_url = lambda st: (self.lib.machines.get(st['machine'], {}) or {}).get('fusion_machine', '')
+                trail.step('OK: building setups')
+                res = fusion_setup.build_setups(_app(), self.part, _top_occ(design, STOCK_NAME), fixtures,
+                                                dovetail=dv is not None,
+                                                machine_url=machine.get('fusion_machine', ''),
+                                                prep_fixtures=fusion_stack.workholding_occurrences(design, 'prep'),
+                                                op2_fixtures=fusion_stack.workholding_occurrences(design, 'op2'),
+                                                prep_machine_url=mach_url(placed['prep']) if 'prep' in placed else None,
+                                                op2_machine_url=mach_url(placed['op2']) if 'op2' in placed else None,
+                                                op2_soft=_soft_stack(self.lib, placed.get('op2')),
+                                                op2_kept=getattr(self, 'op2_kept', False))
+                if dv is not None and 'Prep' in res:
+                    try:
+                        from . import fusion_prep
+                        from .fusion_register import load_config
+                        cfg = load_config()
+                        cam = fusion_setup._cam(_app())
+                        prep = next((x for x in cam.setups if x.name == fusion_setup.PREP_NAME), None)
+                        if prep is not None:
+                            trail.step('OK: filling prep template')
+                            res['Prep'] = res['Prep'] + fusion_prep.fill_prep(
+                                cam, prep, _top_occ(design, STOCK_NAME), dv,
+                                cfg.get('prep_template'), cfg.get('prep_generate', True),
+                                stock_kept=resized,
+                                template_url=None)
+                    except Exception as ex:
+                        res['Prep'] = res['Prep'] + ['Prep toolpaths not filled: {}'.format(ex)]
+                setup_note = '\nSetups: ' + ', '.join(res)
+                todo = [n for v in res.values() for n in v if n.startswith(('Run Soft Jaws', 'Prep toolpaths updated'))]
+                res = {k: [n for n in v if n not in todo] for k, v in res.items()}
+                if todo:
+                    setup_note += '\n\nNext:\n' + '\n'.join(todo)
+                bad = {k: v for k, v in res.items() if v}
+                if bad:
+                    setup_note += '\n\nSetups need a look:\n' + '\n'.join(
+                        '{}: {}'.format(k, n) for k, v in bad.items() for n in v)
+                trail.step('OK: hiding rigging, saving')
+                _hide_rigging(design)
+                _save(design, 'QuickStack: setups')
+                trail.step('OK: done')
+            except Exception as ex:
+                setup_note = '\n\nSetups were not created: {}'.format(ex)
+            _ui().messageBox('Stock {} × {} × {} on {}.{}{}{}'.format(
+                self._fmt(sx), self._fmt(sy), self._fmt(sz), machine['name'],
+                getattr(self, '_stock_how', '') + stack_note + extra_note, setup_note,
+                saved_where), 'QuickStack')
+
+        from . import fusion_setup as _fs
+        if _fs.has_setups(_app()):
+            # Existing setups (with toolpaths): changing them inside this command has crashed
+            # Fusion, so they're updated right after it closes.
+            trail.step('OK: setups will be updated after the dialog closes')
+            _fs.queue_call(finish)
+        else:
+            finish()
+
+
+def _job_tpl(design, key):
+    try:
+        from . import fusion_templates
+        return fusion_templates.job_choices(design).get(key) or None
+    except Exception:
+        return None
+
+
+def _soft_stack(lib, stack):
+    try:
+        return (lib.item(stack['jaws']['urn']) or {}).get('kind') == nm.SOFT_JAW
+    except Exception:
+        return False
+
+
+SEAT_JO = 'FM_PartSeat'
+SEAT_JOINT = 'QS Part to Stock'
+SEAT_SKETCH = 'QS part seat'
+
+
+def _remove_seat(design, part):
+    root = design.rootComponent
+    for j in list(root.joints):
+        if j.name.startswith(SEAT_JOINT):
+            j.deleteMe()
+    comp = part.component
+    for jo in list(comp.jointOrigins):
+        if jo.name == SEAT_JO:
+            jo.deleteMe()
+    for sk in list(comp.sketches):
+        if sk.name == SEAT_SKETCH:
+            sk.deleteMe()
+
+
+def _jo_axes(jo):
+    """(x, z) of a joint origin after flip/angle, or None."""
+    try:
+        tr = jo.transform
+        return ((tr.getCell(0, 0), tr.getCell(1, 0), tr.getCell(2, 0)),
+                (tr.getCell(0, 2), tr.getCell(1, 2), tr.getCell(2, 2)))
+    except Exception:
+        return None
+
+
+def _seat_origin(comp, p0, x_dir, z_dir, sketch_name=SEAT_SKETCH, jo_name=SEAT_JO):
+    """Joint origin in `comp` at p0 (component cm) with the given X and Z, verified."""
+    import math
+    sk = comp.sketches.add(comp.xYConstructionPlane)
+    sk.name = sketch_name
+    lines = sk.sketchCurves.sketchLines
+    P = lambda v: adsk.core.Point3D.create(*v)
+    zl = lines.addByTwoPoints(P(p0), P(om.sub(p0, om.neg(z_dir))))
+    xl = lines.addByTwoPoints(zl.startSketchPoint, P(om.sub(p0, om.neg(x_dir))))
+    zl.isConstruction = xl.isConstruction = True
+    sk.isVisible = False
+
+    def add(flip, ang):
+        inp = comp.jointOrigins.createInput(adsk.fusion.JointGeometry.createByPoint(zl.startSketchPoint))
+        inp.zAxisEntity = zl
+        inp.xAxisEntity = xl
+        inp.isFlipped = flip
+        inp.angle = adsk.core.ValueInput.createByString('{} deg'.format(ang))
+        return comp.jointOrigins.add(inp)
+
+    ok = lambda ax: ax and om.dot(ax[1], z_dir) > 0.999 and om.dot(ax[0], x_dir) > 0.999
+    probe = add(False, 0)
+    ax = _jo_axes(probe)
+    if ax is None or ok(ax):
+        probe.name = jo_name
+        return probe, None
+    bx, bz = ax
+    probe.deleteMe()
+    flip = om.dot(bz, z_dir) < 0
+    by = om.cross(bz, bx)
+    if flip:
+        by = om.neg(by)
+    ang = round(math.degrees(math.atan2(om.dot(x_dir, by), om.dot(x_dir, bx)))) % 360
+    seen = []
+    for a in (ang, (-ang) % 360):
+        jo = add(flip, a)
+        ax = _jo_axes(jo)
+        if ok(ax):
+            jo.name = jo_name
+            return jo, None
+        seen.append('flip={} angle={} gave {}'.format(flip, a, ax))
+        jo.deleteMe()
+    return None, 'Seat origin: base X={} Z={}; '.format(bx, bz) + '; '.join(seen)
+
+
+def _seat_part(design, part, o, t, want):
+    """Joint the part to FM_Stock so that its transform becomes `want`. Returns error or None."""
+    root = design.rootComponent
+    _remove_seat(design, part)
+    stock = _top_occ(design, STOCK_NAME)
+    stock_jo = next((j for j in stock.component.jointOrigins if j.name == nm.STOCK), None)
+    # The part-space point and axes that must land on FM_Stock (world origin, X+, Z+):
+    # p0 = R^T(-t); X and Z are the part directions that map to world X and Z.
+    p0 = tuple(-(t[0] * o.x_p[k] + t[1] * o.y_p[k] + t[2] * o.z_p[k]) for k in range(3))
+    seat, err = _seat_origin(part.component, p0, o.x_p, o.z_p)
+    if seat is None:
+        return err
+    _unground(part)
+    _recompute(design)
+    one = seat.createForAssemblyContext(part)
+    two = stock_jo.createForAssemblyContext(stock)
+
+    def add(flip, ang):
+        ji = root.joints.createInput(one, two)
+        ji.setAsRigidJointMotion()
+        ji.isFlipped = flip
+        ji.angle = adsk.core.ValueInput.createByString('{} deg'.format(ang))
+        joint = root.joints.add(ji)
+        _recompute(design)
+        return joint
+
+    tried = []
+    for flip in (False, True):
+        for ang in (0, 180, 90, 270):
+            try:
+                joint = add(flip, ang)
+            except Exception as ex:
+                tried.append('flip={} angle={} failed: {}'.format(flip, ang, ex))
+                continue
+            got = part.transform2
+            if _matrix_close(got, want):
+                joint.name = SEAT_JOINT
+                return None
+            tried.append('flip={} angle={} [{}] gave {}'.format(flip, ang, _health(joint), _fmt_matrix(got)))
+            joint.deleteMe()          # one joint at a time, or Fusion refuses the next
+            _recompute(design)
+            if 'conflict' in tried[-1].lower():
+                break                 # same conflict every time; no point trying the rest
+        else:
+            continue
+        break
+    # Nothing matched: leave one joint so the result can be seen on screen.
+    try:
+        add(False, 0).name = SEAT_JOINT + ' (check)'
+    except Exception:
+        pass
+    return 'No joint setting matched. {}\n'.format(_ground_state(part)) + '\n'.join(tried[:8])
+
+
+def _unground(occ):
+    for attr in ('isGrounded', 'isGroundToParent'):
+        try:
+            if getattr(occ, attr):
+                setattr(occ, attr, False)
+        except Exception:
+            pass
+
+
+def _ground_state(occ):
+    out = []
+    for attr in ('isGrounded', 'isGroundToParent'):
+        try:
+            out.append('{}={}'.format(attr, getattr(occ, attr)))
+        except Exception as ex:
+            out.append('{}=? ({})'.format(attr, ex))
+    return 'Part: ' + ', '.join(out)
+
+
+def _recompute(design):
+    try:
+        design.computeAll()
+    except Exception:
+        pass
+    try:
+        adsk.doEvents()
+    except Exception:
+        pass
+
+
+def _health(joint):
+    try:
+        state = {0: 'healthy', 1: 'warning', 2: 'error'}.get(joint.healthState, str(joint.healthState))
+        msg = joint.errorOrWarningMessage
+        return state + (': ' + msg if msg else '')
+    except Exception:
+        return '?'
+
+
+def _matrix_close(a, b, tol=1e-4):
+    return all(abs(a.getCell(r, c) - b.getCell(r, c)) < tol for r in range(3) for c in range(4))
+
+
+def _fmt_matrix(mx):
+    return ' | '.join(' '.join('{:.4f}'.format(mx.getCell(r, c)) for c in range(4)) for r in range(3))
+
+
+def _hide_rigging(design):
+    """Turn off the lightbulb on every joint origin in the job (root, Part, Stock and inside each
+    inserted fixture) and on QuickStack's joints. Returns how many were hidden."""
+    root = design.rootComponent
+    hidden = 0
+
+    def off(entity):
+        nonlocal hidden
+        try:
+            if entity.isLightBulbOn:
+                entity.isLightBulbOn = False
+                hidden += 1
+        except Exception:
+            pass
+
+    for jo in root.jointOrigins:
+        off(jo)
+    for occ in root.allOccurrences:
+        for jo in occ.component.jointOrigins:
+            try:
+                off(jo.createForAssemblyContext(occ))
+            except Exception:
+                off(jo)
+    for j in root.joints:
+        if j.name.startswith('QS '):
+            off(j)
+    return hidden
+
+
+def _jobs_folder(app):
+    """The jobs folder chosen in Settings, or None."""
+    from .fusion_register import load_config
+    fid = load_config().get('jobs_folder_id')
+    if not fid:
+        return None
+    try:
+        return app.data.findFolderById(fid)
+    except Exception:
+        return None
+
+
+def local_jobs():
+    """Local folder for jobs when 'Keep jobs local' is on in Settings, else None."""
+    from .fusion_register import load_config
+    cfg = load_config()
+    return cfg.get('local_folder') if cfg.get('local_jobs') and cfg.get('local_folder') else None
+
+
+def _job_name(design):
+    named = design.attributes.itemByName(ATTR, 'source_name')
+    src = design.attributes.itemByName(ATTR, 'source_step')
+    if named:
+        return named.value
+    return os.path.splitext(os.path.basename(src.value))[0] if src else 'QuickStack Job'
+
+
+def _save(design, note):
+    app = _app()
+    doc = app.activeDocument
+    folder = local_jobs()
+    if folder:
+        # Never saved to the cloud: export the whole job as .f3d to the local folder.
+        name = ''.join(c if c not in '\\/:*?"<>|' else '_' for c in _job_name(design))
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name + '.f3d')
+        em = design.exportManager
+        em.execute(em.createFusionArchiveExportOptions(path))
+        return '\nExported to {} (not saved to the cloud).'.format(path)
+    if doc.dataFile is None:
+        name = _job_name(design)
+        folder = _jobs_folder(app) or app.data.activeFolder or app.data.activeProject.rootFolder
+        doc.saveAs(name, folder, 'QuickStack job', '')
+        return '\nSaved as "{}" in {}.'.format(name, folder.name)
+    doc.save(note)
+    return '\nSaved.'
+
+
+def _set_param(design, name, cm, comment):
+    params = design.userParameters
+    p = params.itemByName(name)
+    if p is None:
+        params.add(name, adsk.core.ValueInput.createByReal(cm), design.unitsManager.defaultLengthUnits,
+                   comment)
+    else:
+        p.value = cm
+
+
+def _temp_stock(plan, solid, m_part):
+    """A temporary body of the planned stock in job coordinates (for the preview)."""
+    tbm = adsk.fusion.TemporaryBRepManager.get()
+    P = adsk.core.Point3D.create
+    sx, sy, sz = plan.size
+    shape = getattr(plan, 'shape', 'box')
+    if shape == 'cyl':
+        r = plan.diameter / 2.0
+        if plan.axis == 'x':
+            return tbm.createCylinderOrCone(P(-sx / 2, 0, r), r, P(sx / 2, 0, r), r)
+        return tbm.createCylinderOrCone(P(0, 0, 0), r, P(0, 0, sz), r)
+    if shape == 'solid' and solid is not None:
+        body = tbm.copy(solid)
+        tbm.transform(body, m_part)          # the solid is rigid with the part
+        return body
+    box = adsk.core.OrientedBoundingBox3D.create(P(0, 0, sz / 2.0), adsk.core.Vector3D.create(1, 0, 0),
+                                                 adsk.core.Vector3D.create(0, 1, 0), sx, sy, sz)
+    return tbm.createBox(box)
+
+
+def _resize_stock(design, plan, dv):
+    """Resize the existing Stock body in place: same body, so setups and toolpath picks on the
+    stock survive. Returns False (caller rebuilds) when the shape changed, the stock isn't
+    sitting at the origin, or the new size didn't take."""
+    occ = _top_occ(design, STOCK_NAME)
+    if occ is None or not _matrix_close(occ.transform2, adsk.core.Matrix3D.create()):
+        return False
+    comp = occ.component
+    sketches = {sk.name: sk for sk in comp.sketches}
+    shape = getattr(plan, 'shape', 'box')
+    sx, sy, sz = plan.size
+    if shape == 'box':
+        sk = sketches.get('Stock section (dovetail)' if dv is not None else 'Stock outline')
+        if sk is None or ('Stock section (dovetail)' in sketches) != (dv is not None):
+            return False
+    elif shape == 'cyl':
+        sk = sketches.get('Stock bar')
+        if sk is None:
+            return False
+        normal_x = abs(sk.transform.getCell(0, 2)) > 0.9       # bar sketch on YZ = lying along X
+        if normal_x != (plan.axis == 'x'):
+            return False
+    else:
+        return False                                            # solids are always re-copied
+    design.isComputeDeferred = True
+    try:
+        _set_param(design, 'StockX', sx, 'QuickStack stock length (machine X)')
+        _set_param(design, 'StockY', sy, 'QuickStack stock width (across the jaws)')
+        _set_param(design, 'StockZ', sz, 'QuickStack stock height')
+        if shape == 'box' and dv is not None:
+            _set_param(design, 'DovetailWidth', dv.width, 'QuickStack dovetail width at the shoulders')
+            _set_param(design, 'DovetailDepth', dv.depth, 'QuickStack dovetail depth')
+            lines = sk.sketchCurves.sketchLines
+            pts = dv.profile(sz)
+            if lines.count != len(pts):
+                return False
+            for k in range(lines.count):                        # line k starts at profile vertex k
+                spt = lines.item(k).startSketchPoint
+                tgt = sk.modelToSketchSpace(adsk.core.Point3D.create(0, pts[k][0], pts[k][1]))
+                cur = spt.geometry
+                spt.move(adsk.core.Vector3D.create(tgt.x - cur.x, tgt.y - cur.y, 0))
+        elif shape == 'cyl':
+            _set_param(design, 'StockDiameter', plan.diameter, 'QuickStack bar diameter')
+            circle = sk.sketchCurves.sketchCircles.item(0)
+            r = plan.diameter / 2.0
+            circle.radius = r
+            if plan.axis == 'x':
+                tgt = sk.modelToSketchSpace(adsk.core.Point3D.create(0, 0, r))
+                cur = circle.centerSketchPoint.geometry
+                circle.centerSketchPoint.move(adsk.core.Vector3D.create(tgt.x - cur.x, tgt.y - cur.y, 0))
+    except Exception:
+        return False
+    finally:
+        design.isComputeDeferred = False
+    _recompute(design)
+    try:
+        bb = comp.bRepBodies.item(0).boundingBox
+        got = (bb.maxPoint.x - bb.minPoint.x, bb.maxPoint.y - bb.minPoint.y, bb.maxPoint.z - bb.minPoint.z)
+    except Exception:
+        return False
+    if any(abs(g - w) > 1e-3 for g, w in zip(got, (sx, sy, sz))):
+        return False
+    occ.isGrounded = True
+    return True
+
+
+def _build_stock(design, plan, dv=None, solid=None, m_part=None):
+    """(Re)build the Stock for any stock mode: box (with the dovetail when there is one),
+    cylinder, or a copy of a picked solid. FM_Stock sits at the bottom centre either way."""
+    shape = getattr(plan, 'shape', 'box')
+    if shape == 'box':
+        return _build_box_stock(design, plan.size, dv)
+    root = design.rootComponent
+    sx, sy, sz = plan.size
+    _set_param(design, 'StockX', sx, 'QuickStack stock length (machine X)')
+    _set_param(design, 'StockY', sy, 'QuickStack stock width (across the jaws)')
+    _set_param(design, 'StockZ', sz, 'QuickStack stock height')
+    old = _top_occ(design, STOCK_NAME)
+    if old is not None:
+        old.deleteMe()
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = STOCK_NAME
+    if shape == 'cyl':
+        _set_param(design, 'StockDiameter', plan.diameter, 'QuickStack bar diameter')
+        r = plan.diameter / 2.0
+        if plan.axis == 'x':
+            sk = comp.sketches.add(comp.yZConstructionPlane)
+            centre = sk.modelToSketchSpace(adsk.core.Point3D.create(0, 0, r))
+            sk.sketchCurves.sketchCircles.addByCenterRadius(centre, r)
+            ext_in = comp.features.extrudeFeatures.createInput(
+                sk.profiles.item(0), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+            ext_in.setSymmetricExtent(adsk.core.ValueInput.createByString('StockX'), True)
+            body = comp.features.extrudeFeatures.add(ext_in).bodies.item(0)
+        else:
+            sk = comp.sketches.add(comp.xYConstructionPlane)
+            sk.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(0, 0, 0), r)
+            body = comp.features.extrudeFeatures.addSimple(
+                sk.profiles.item(0), adsk.core.ValueInput.createByString('StockZ'),
+                adsk.fusion.FeatureOperations.NewBodyFeatureOperation).bodies.item(0)
+        sk.name = 'Stock bar'
+    else:
+        tbm = adsk.fusion.TemporaryBRepManager.get()
+        tb = tbm.copy(solid)
+        tbm.transform(tb, m_part)
+        bf = comp.features.baseFeatures.add()
+        bf.startEdit()
+        body = comp.bRepBodies.add(tb, bf)
+        bf.finishEdit()
+        body = comp.bRepBodies.item(comp.bRepBodies.count - 1)
+        try:
+            solid.isLightBulbOn = False      # the original stays, hidden; Stock is the copy
+        except Exception:
+            pass
+    _finish_stock(comp, occ, body)
+    return occ
+
+
+def _build_box_stock(design, size, dv=None):
+    """(Re)build the Stock component: box centred on the origin, bottom at Z 0, FM_Stock at
+    its bottom centre. With a dovetail (dv), the cross-section includes the dovetail cut and
+    is extruded along X; Z 0 is then the bottom of the dovetail."""
+    root = design.rootComponent
+    sx, sy, sz = size
+    _set_param(design, 'StockX', sx, 'QuickStack stock length (machine X)')
+    _set_param(design, 'StockY', sy, 'QuickStack stock width (across the jaws)')
+    _set_param(design, 'StockZ', sz, 'QuickStack stock height')
+
+    old = _top_occ(design, STOCK_NAME)
+    if old is not None:
+        old.deleteMe()
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = occ.component
+    comp.name = STOCK_NAME
+
+    if dv is not None:
+        _set_param(design, 'DovetailWidth', dv.width, 'QuickStack dovetail width at the shoulders')
+        _set_param(design, 'DovetailDepth', dv.depth, 'QuickStack dovetail depth')
+        body = _extrude_profile(comp, dv.profile(sz))
+        _finish_stock(comp, occ, body)
+        return occ
+
+    sk = comp.sketches.add(comp.xYConstructionPlane)
+    sk.name = 'Stock outline'
+    lines = sk.sketchCurves.sketchLines
+    rect = lines.addTwoPointRectangle(adsk.core.Point3D.create(-sx / 2, -sy / 2, 0),
+                                      adsk.core.Point3D.create(sx / 2, sy / 2, 0))
+    rect = [rect.item(k) for k in range(rect.count)]
+    horiz = next(l for l in rect if abs(l.startSketchPoint.geometry.y - l.endSketchPoint.geometry.y) < 1e-9)
+    vert = next(l for l in rect if abs(l.startSketchPoint.geometry.x - l.endSketchPoint.geometry.x) < 1e-9)
+    dims = sk.sketchDimensions
+    dx = dims.addDistanceDimension(horiz.startSketchPoint, horiz.endSketchPoint,
+                                   adsk.fusion.DimensionOrientations.HorizontalDimensionOrientation,
+                                   adsk.core.Point3D.create(0, -sy / 2 - 1, 0))
+    dx.parameter.expression = 'StockX'
+    dy = dims.addDistanceDimension(vert.startSketchPoint, vert.endSketchPoint,
+                                   adsk.fusion.DimensionOrientations.VerticalDimensionOrientation,
+                                   adsk.core.Point3D.create(sx / 2 + 1, 0, 0))
+    dy.parameter.expression = 'StockY'
+    pts = {}
+    for l in rect:
+        for sp in (l.startSketchPoint, l.endSketchPoint):
+            pts[(round(sp.geometry.x, 6), round(sp.geometry.y, 6))] = sp
+    lo = pts[min(pts)]
+    hi = pts[max(pts)]
+    diag = lines.addByTwoPoints(lo, hi)
+    diag.isConstruction = True
+    sk.geometricConstraints.addMidPoint(sk.originPoint, diag)
+
+    ext = comp.features.extrudeFeatures.addSimple(
+        sk.profiles.item(0), adsk.core.ValueInput.createByString('StockZ'),
+        adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+    _finish_stock(comp, occ, ext.bodies.item(0))
+    return occ
+
+
+def _extrude_profile(comp, pts):
+    """Closed (y, z) cross-section on the YZ plane, extruded symmetrically by StockX along X."""
+    sk = comp.sketches.add(comp.yZConstructionPlane)
+    sk.name = 'Stock section (dovetail)'
+    lines = sk.sketchCurves.sketchLines
+    sp = [sk.modelToSketchSpace(adsk.core.Point3D.create(0, y, z)) for y, z in pts]
+    first = prev = None
+    for k in range(len(sp)):
+        a = prev.endSketchPoint if prev else sp[k]
+        b = first.startSketchPoint if (k == len(sp) - 1 and first) else sp[(k + 1) % len(sp)]
+        prev = lines.addByTwoPoints(a, b)
+        if first is None:
+            first = prev
+    ext_in = comp.features.extrudeFeatures.createInput(
+        sk.profiles.item(0), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+    ext_in.setSymmetricExtent(adsk.core.ValueInput.createByString('StockX'), True)
+    return comp.features.extrudeFeatures.add(ext_in).bodies.item(0)
+
+
+def _finish_stock(comp, occ, body):
+    body.name = 'Stock'
+    try:
+        body.opacity = 0.35
+    except Exception:
+        pass
+    jg = adsk.fusion.JointGeometry.createByPoint(comp.originConstructionPoint)
+    jo = comp.jointOrigins.add(comp.jointOrigins.createInput(jg))
+    jo.name = nm.STOCK
+    occ.isGrounded = True
+
+
+# ================================================================== wiring
+
+class _OrientCreated(adsk.core.CommandCreatedEventHandler):
+    adjust = False
+
+    def notify(self, args):
+        try:
+            cmd = args.command
+            ctl = OrientController(cmd, adjust=self.adjust)
+            if not ctl.build():
+                return
+
+            class Changed(adsk.core.InputChangedEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.changed(a.input)
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc())
+
+            class Preview(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.preview(a)
+                    except Exception:
+                        pass
+
+            class Execute(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.execute()
+                    except Exception:
+                        _ui().messageBox('Orient failed:\n' + traceback.format_exc(), 'QuickStack')
+
+            class Destroy(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    ctl.destroy()
+
+            class Validate(adsk.core.ValidateInputsEventHandler):
+                def notify(self, a):
+                    # Invalid inputs make Fusion stop and undo the preview (the part snaps back
+                    # to its imported orientation), so a stack that can't hold the stock does NOT
+                    # invalidate here: the readout shows it and OK refuses to build.
+                    try:
+                        ctl.compute(strict=False)
+                        a.areInputsValid = True
+                    except Exception:
+                        a.areInputsValid = False
+
+            hs = [Changed(), Preview(), Execute(), Destroy(), Validate()]
+            cmd.validateInputs.add(hs[4])
+            cmd.inputChanged.add(hs[0])
+            cmd.executePreview.add(hs[1])
+            cmd.execute.add(hs[2])
+            cmd.destroy.add(hs[3])
+            _handlers.extend(hs)
+            try:
+                ctl._readout(ctl.compute(strict=False))
+            except Exception as ex:
+                ctl.inputs.itemById('readout').text = '✖ {}'.format(ex)
+        except Exception:
+            _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+class _AdjustCreated(_OrientCreated):
+    adjust = True
+
+
+ADJUST_CMD = 'QuickStack_AdjustStock'
+
+_DEFS = [
+    (NEWJOB_CMD, 'New Job', 'Start a job from a file, the open design or a Data Panel design (always a copy).', 'newjob',
+     _NewJobCreated),
+    (ORIENT_CMD, 'Orient Part', 'Orient the part on the machine and size the stock.', 'orient',
+     _OrientCreated),
+    (ADJUST_CMD, 'Adjust Stock', 'Change the stock size or stack of an oriented job, keeping its orientation '
+                                 'and toolpaths.', 'adjuststock', _AdjustCreated),
+]
+
+
+def start(panel, resources):
+    ui = _ui()
+    for cmd_id, name, tip, folder, created_cls in _DEFS:
+        cd = ui.commandDefinitions.itemById(cmd_id)
+        if cd is None:
+            cd = ui.commandDefinitions.addButtonDefinition(cmd_id, name, tip,
+                                                           os.path.join(resources, folder))
+        h = created_cls()
+        cd.commandCreated.add(h)
+        _handlers.append(h)
+        ctrl = panel.controls.itemById(cmd_id) or panel.controls.addCommand(cd)
+        ctrl.isPromoted = True
+
+
+def stop(panel):
+    ui = _ui()
+    for cmd_id, *_ in _DEFS:
+        if panel:
+            c = panel.controls.itemById(cmd_id)
+            if c:
+                c.deleteMe()
+        cd = ui.commandDefinitions.itemById(cmd_id)
+        if cd:
+            cd.deleteMe()
+    _handlers.clear()

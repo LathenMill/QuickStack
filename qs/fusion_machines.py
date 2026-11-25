@@ -1,0 +1,553 @@
+"""Machine and Stack commands: set up machines and save named workholding stacks per machine."""
+
+import math
+import os
+import traceback
+
+import adsk.core
+import adsk.fusion
+
+from . import names as nm
+from .library import Library, LibraryError
+from .orient import StockRule
+from .fusion_register import library_path, open_library
+
+MACHINE_CMD = 'QuickStack_Machine'
+STACK_CMD = 'QuickStack_Stack'
+NEW = '(new)'
+NONE = '(none)'
+_handlers = []
+
+
+# ------------------------------------------------------------------ helpers
+
+def _ui():
+    return adsk.core.Application.get().userInterface
+
+
+def _length_units():
+    from .fusion_register import active_design
+    design = active_design()
+    try:
+        return design.unitsManager.defaultLengthUnits
+    except Exception:
+        return 'mm'
+
+
+def _fill(dd, labels, selected=None):
+    """Replace a dropdown's items; keep `selected` if present, else the first."""
+    dd.listItems.clear()
+    if not labels:
+        return
+    pick = selected if selected in labels else labels[0]
+    for lab in labels:
+        dd.listItems.add(lab, lab == pick)
+
+
+def _sel(inputs, input_id):
+    item = inputs.itemById(input_id).selectedItem
+    return item.name if item else None
+
+
+def _length(inputs, input_id, cm):
+    inputs.itemById(input_id).value = cm
+
+
+def _cmd_def(cmd_id, name, tip, resources, folder):
+    ui = _ui()
+    cd = ui.commandDefinitions.itemById(cmd_id)
+    if cd is None:
+        cd = ui.commandDefinitions.addButtonDefinition(
+            cmd_id, name, tip, os.path.join(resources, folder))
+    return cd
+
+
+class _Handler(object):
+    """Wires one command's events to a controller object with build/changed/validate/execute."""
+
+    def __init__(self, controller_cls):
+        self.controller_cls = controller_cls
+
+    def created(self):
+        outer = self
+
+        class Created(adsk.core.CommandCreatedEventHandler):
+            def notify(self, args):
+                try:
+                    ctl = outer.controller_cls(args.command)
+                    ctl.build()
+
+                    class Changed(adsk.core.InputChangedEventHandler):
+                        def notify(self, a):
+                            try:
+                                ctl.changed(a.input)
+                            except Exception:
+                                _ui().messageBox(traceback.format_exc())
+
+                    class Validate(adsk.core.ValidateInputsEventHandler):
+                        def notify(self, a):
+                            try:
+                                a.areInputsValid = ctl.valid()
+                            except Exception:
+                                a.areInputsValid = False
+
+                    class Execute(adsk.core.CommandEventHandler):
+                        def notify(self, a):
+                            try:
+                                ctl.execute()
+                            except LibraryError as ex:
+                                _ui().messageBox(str(ex), 'QuickStack: not saved')
+                            except Exception:
+                                _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+                    hs = [Changed(), Validate(), Execute()]
+                    args.command.inputChanged.add(hs[0])
+                    args.command.validateInputs.add(hs[1])
+                    args.command.execute.add(hs[2])
+                    _handlers.extend(hs)
+                except Exception:
+                    _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+        h = Created()
+        _handlers.append(h)
+        return h
+
+
+# ------------------------------------------------------------------ Machine command
+
+class MachineController(object):
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.inputs = cmd.commandInputs
+        self.lib = open_library()
+        self.units = _length_units()
+        self.plates = self.lib.of_kind(nm.PLATE)
+        self.by_label = {}
+
+    def build(self):
+        i = self.inputs
+        machines = self.lib.machine_list()
+        self.by_label = {m['name']: m for m in machines}
+        dd = i.addDropDownCommandInput('machine', 'Machine', adsk.core.DropDownStyles.TextListDropDownStyle)
+        _fill(dd, [m['name'] for m in machines] + [NEW])
+        i.addStringValueInput('name', 'Name', '')
+        grp = i.addGroupCommandInput('plates', 'Zero point plates on this machine')
+        for n, p in enumerate(self.plates):
+            grp.children.addBoolValueInput('plate_{}'.format(n), p['name'], True, '', False)
+        if not self.plates:
+            grp.children.addTextBoxCommandInput('noplates', '', 'No plates registered.', 1, True)
+        st = i.addGroupCommandInput('stock', 'Stock sizing for new jobs')
+        c = st.children
+        for key, label in (('xy', 'Per side X/Y'), ('top', 'Top (Op 1 facing)'),
+                           ('bottom', 'Bottom (under part)'), ('round', 'Round stock up to')):
+            c.addValueInput(key, label, self.units, adsk.core.ValueInput.createByReal(0.0))
+        fm = i.addDropDownCommandInput('fusion_machine', 'Fusion machine', adsk.core.DropDownStyles.TextListDropDownStyle)
+        fm.tooltip = 'The machine from your Fusion machine library. Assigned to Prep, Op 1 and Op 2.'
+        try:
+            from . import fusion_machinelib
+            self.fusion_machines = fusion_machinelib.list_machines()
+        except Exception:
+            self.fusion_machines = []
+        i.addStringValueInput('notes', 'Notes', '')
+        i.addBoolValueInput('delete', 'Delete this machine', True, '', False)
+        self.cmd.setDialogInitialSize(400, 480)
+        self._load()
+
+    def _current(self):
+        return self.by_label.get(_sel(self.inputs, 'machine'))
+
+    def _load(self):
+        i, m = self.inputs, self._current()
+        i.itemById('name').value = m['name'] if m else ''
+        on = set(m.get('plates', [])) if m else set()
+        for n, p in enumerate(self.plates):
+            i.itemById('plate_{}'.format(n)).value = p['urn'] in on
+        rule = StockRule.from_dict(m.get('stock') if m else
+                                  {'xy_cm': 0.127, 'top_cm': 0.0508, 'bottom_cm': 0.635, 'round_cm': 0.3175})
+        for key, val in (('xy', rule.xy), ('top', rule.top), ('bottom', rule.bottom), ('round', rule.round_to)):
+            _length(i, key, val)
+        labels = [NONE] + [lab for lab, url in self.fusion_machines]
+        cur = next((lab for lab, url in self.fusion_machines if m and url == m.get('fusion_machine')), NONE)
+        _fill(i.itemById('fusion_machine'), labels, cur)
+        i.itemById('notes').value = m.get('notes', '') if m else ''
+        i.itemById('delete').value = False
+        i.itemById('delete').isVisible = m is not None
+
+    def _fusion_machine_url(self):
+        lab = _sel(self.inputs, 'fusion_machine')
+        return next((url for l, url in self.fusion_machines if l == lab), '')
+
+    def changed(self, inp):
+        if inp.id == 'machine':
+            self._load()
+
+    def valid(self):
+        return bool(self.inputs.itemById('name').value.strip())
+
+    def execute(self):
+        i, m = self.inputs, self._current()
+        if m and i.itemById('delete').value:
+            self.lib.remove_machine(m['id'])
+            self.lib.save()
+            _ui().messageBox('Deleted machine "{}".'.format(m['name']), 'QuickStack')
+            return
+        plates = [p['urn'] for n, p in enumerate(self.plates) if i.itemById('plate_{}'.format(n)).value]
+        rule = StockRule(i.itemById('xy').value, i.itemById('top').value,
+                         i.itemById('bottom').value, i.itemById('round').value)
+        saved = self.lib.save_machine(i.itemById('name').value, plates, rule,
+                                      self._fusion_machine_url(), i.itemById('notes').value,
+                                      machine_id=m['id'] if m else None)
+        self.lib.save()
+        _ui().messageBox('Saved machine "{}" with {} plate(s).'.format(saved['name'], len(plates)),
+                         'QuickStack')
+
+
+# ------------------------------------------------------------------ Stack command
+
+ROT_LABELS = ['0°', '90°', '180°', '270°']
+
+
+class StackController(object):
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.inputs = cmd.commandInputs
+        self.lib = open_library()
+        self.units = _length_units()
+        self.machines = {m['name']: m for m in self.lib.machine_list()}
+        self.stacks = {}
+        self.plates = {}
+        self.positions = {}
+        self.holders = {}
+        self.jaws = {}
+
+    # --- build
+
+    def build(self):
+        i = self.inputs
+        dd = adsk.core.DropDownStyles.TextListDropDownStyle
+        if not self.machines:
+            i.addTextBoxCommandInput('err', '', 'Set up a machine first (Machine button).', 2, True)
+            self.cmd.isOKButtonVisible = False
+            return
+        _fill(i.addDropDownCommandInput('machine', 'Machine', dd), sorted(self.machines))
+        i.addDropDownCommandInput('stack', 'Stack', dd)
+        i.addStringValueInput('name', 'Stack name', '')
+
+        g = i.addGroupCommandInput('g_plate', 'Zero point plate').children
+        g.addDropDownCommandInput('plate', 'Plate', dd)
+        g.addDropDownCommandInput('position', 'Position', dd)
+        _fill(g.addDropDownCommandInput('rotation', 'Rotation on plate', dd), ROT_LABELS)
+        g.addDropDownCommandInput('riser', 'Riser', dd)
+        g.addDropDownCommandInput('riser_pos', 'Vise on riser receiver', dd)
+        _fill(g.addDropDownCommandInput('riser_rot', 'Vise rotation on riser', dd), ROT_LABELS)
+        g.addBoolValueInput('dual', 'Second vise on this plate', True, '', False)
+        g.addDropDownCommandInput('position2', 'Second vise position', dd)
+        _fill(g.addDropDownCommandInput('rotation2', 'Second vise rotation', dd), ROT_LABELS)
+
+        g = i.addGroupCommandInput('g_hold', 'Workholding').children
+        g.addDropDownCommandInput('holder', 'Vise / chuck / fixture', dd)
+        g.addDropDownCommandInput('jaws', 'Jaws', dd)
+        g.addDropDownCommandInput('jawpos', 'Jaw position', dd)
+        g.addDropDownCommandInput('seat', 'Seat part on', dd)
+        g.addBoolValueInput('reversed', 'Reversed jaws', True, '', False)
+        g.addDropDownCommandInput('count', 'Number of jaws', dd)
+
+        g = i.addGroupCommandInput('g_off', 'Adjustment').children
+        g.isExpanded = False
+        for key in ('ox', 'oy', 'oz'):
+            g.addValueInput(key, key[1].upper() + ' offset', self.units, adsk.core.ValueInput.createByReal(0))
+        g.addValueInput('orot', 'Rotation', 'deg', adsk.core.ValueInput.createByReal(0))
+
+        i.addStringValueInput('notes', 'Notes', '')
+        i.addBoolValueInput('delete', 'Delete this stack', True, '', False)
+        i.addTextBoxCommandInput('check', 'Check', '', 4, True)
+        self.cmd.setDialogInitialSize(420, 640)
+        self._machine_changed()
+        self._check()
+
+    # --- cascading refresh
+
+    def _machine(self):
+        return self.machines.get(_sel(self.inputs, 'machine'))
+
+    def _machine_changed(self):
+        m = self._machine()
+        self.stacks = {s['name']: s for s in self.lib.stacks_for(m['id'])}
+        _fill(self.inputs.itemById('stack'), sorted(self.stacks) + [NEW])
+        plates = [self.lib.item(u) for u in m.get('plates', []) if self.lib.item(u)] \
+            or self.lib.of_kind(nm.PLATE)
+        self.plates = {p['name']: p for p in plates}
+        self.holders = {h['name']: h for h in self.lib.of_kind(*nm.MOUNTABLE)}
+        _fill(self.inputs.itemById('holder'), sorted(self.holders))
+        self._stack_changed()
+
+    def _stack_changed(self):
+        i, s = self.inputs, self.stacks.get(_sel(self.inputs, 'stack'))
+        i.itemById('delete').value = False
+        i.itemById('delete').isVisible = s is not None
+        i.itemById('name').value = s['name'] if s else ''
+        i.itemById('notes').value = s.get('notes', '') if s else ''
+        plate = (s or {}).get('plate') or {}
+        pe = self.lib.item(plate.get('urn')) if plate else None
+        _fill(i.itemById('plate'), [NONE] + sorted(self.plates), pe['name'] if pe else
+              (sorted(self.plates)[0] if self.plates and not s else NONE))
+        if s:
+            h = self.lib.item(s['fixture'])
+            _fill(i.itemById('holder'), sorted(self.holders), h['name'] if h else None)
+            i.itemById('rotation').listItems.item(
+                nm.ROTATIONS.index(plate.get('rotation', 0)) if plate else 0).isSelected = True
+            off = s.get('offsets', {})
+            i.itemById('ox').value = off.get('x_cm', 0.0)
+            i.itemById('oy').value = off.get('y_cm', 0.0)
+            i.itemById('oz').value = off.get('z_cm', 0.0)
+            i.itemById('orot').value = math.radians(off.get('rot_deg', 0.0))
+        self._holder_changed(s)
+        self._plate_changed(plate)
+        self._riser_changed((s or {}).get('riser'))
+        p2 = (s or {}).get('plate2')
+        i.itemById('dual').value = bool(p2)
+        if p2:
+            i.itemById('rotation2').listItems.item(nm.ROTATIONS.index(p2.get('rotation', 0))).isSelected = True
+        self._dual_changed(p2)
+
+    def _holder_changed(self, s=None):
+        i = self.inputs
+        h = self.holders.get(_sel(i, 'holder'))
+        jawed = h is not None and h['kind'] in nm.JAWED
+        jaws = (s or {}).get('jaws') or {}
+        for key in ('jaws', 'jawpos', 'seat', 'reversed', 'count'):
+            i.itemById(key).isVisible = jawed
+        if jawed:
+            self.jaws = {j['name']: j for j in self.lib.jaws_for(h['urn'])}
+            je = self.lib.item(jaws.get('urn')) if jaws else None
+            _fill(i.itemById('jaws'), sorted(self.jaws) or [NONE], je['name'] if je else None)
+            _fill(i.itemById('jawpos'), sorted(nm.jaw_seats(h['joint_origins'])), jaws.get('position'))
+            i.itemById('count').isVisible = h['kind'] == nm.CHUCK
+            _fill(i.itemById('count'), [str(c) for c in h.get('jaw_counts', [2])],
+                  str(jaws.get('count')) if jaws.get('count') else None)
+        self._jaws_changed(jaws)
+        self._plate_changed()
+
+    def _jaws_changed(self, jaws=None):
+        i = self.inputs
+        h = self.holders.get(_sel(i, 'holder'))
+        je = self.jaws.get(_sel(i, 'jaws')) if h and h['kind'] in nm.JAWED else None
+        if je is None:
+            return
+        seats = list(nm.jaw_seat_options(je['joint_origins']))
+        if h['kind'] == nm.VISE and nm.has(h['joint_origins'], nm.BASE_TOP):
+            seats.append(nm.SEAT_BASE_TOP)
+        cur = (jaws or {}).get('seat', nm.SEAT_STEP)
+        _fill(i.itemById('seat'), [nm.SEAT_LABELS[x] for x in seats], nm.SEAT_LABELS.get(cur))
+        rev = i.itemById('reversed')
+        rev.isVisible = nm.is_reversible(je['joint_origins'])
+        rev.value = bool((jaws or {}).get('reversed')) and rev.isVisible
+
+    def _plate_changed(self, plate=None):
+        """Positions on the chosen plate whose pattern the chosen holder has a stud for."""
+        i = self.inputs
+        pe = self.plates.get(_sel(i, 'plate'))
+        i.itemById('position').isVisible = pe is not None
+        i.itemById('rotation').isVisible = pe is not None
+        if pe is None:
+            return
+        h = self.holders.get(_sel(i, 'holder'))
+        studs = set(nm.studs(h['joint_origins'])) if h else set()
+        self.positions = {}
+        for pos, pats in sorted(nm.plate_receivers(pe['joint_origins']).items()):
+            for pat in pats:
+                if not studs or pat in studs:
+                    self.positions['{} · {}'.format(pos, pat)] = (pos, pat)
+        cur = None
+        if plate:
+            cur = '{} · {}'.format(plate.get('position'), plate.get('pattern'))
+        else:
+            cur = next((k for k in self.positions if k.lower().startswith('center')), None)
+        _fill(i.itemById('position'), list(self.positions) or [NONE], cur)
+
+    def _riser_changed(self, riser=None, keep=False):
+        """Riser choices (only with a plate) and which riser receiver the vise goes on."""
+        i = self.inputs
+        pe = self.plates.get(_sel(i, 'plate'))
+        self.risers = {r['name']: r for r in self.lib.of_kind(nm.RISER)}
+        dd = i.itemById('riser')
+        dd.isVisible = pe is not None and bool(self.risers)
+        if not dd.isVisible:
+            i.itemById('riser_pos').isVisible = False
+            i.itemById('riser_rot').isVisible = False
+            return
+        if not keep:
+            cur = self.lib.item(riser['urn'])['name'] if riser and self.lib.item(riser['urn']) else NONE
+            _fill(dd, [NONE] + sorted(self.risers), cur)
+        re_ = self.risers.get(_sel(i, 'riser'))
+        pos = i.itemById('riser_pos')
+        pos.isVisible = re_ is not None
+        rot = i.itemById('riser_rot')
+        rot.isVisible = re_ is not None
+        # With a riser, the plate rotation turns the riser; the vise has its own rotation on it.
+        try:   # relabel when the API allows it; harmless if the name is read-only
+            i.itemById('rotation').name = 'Riser rotation on plate' if re_ is not None else 'Rotation on plate'
+        except Exception:
+            pass
+        if re_ is not None and riser and not keep:
+            rot.listItems.item(nm.ROTATIONS.index(riser.get('rotation', 0))).isSelected = True
+        if re_ is not None:
+            self.riser_positions = {}
+            for p, pats in sorted(nm.plate_receivers(re_['joint_origins']).items()):
+                for pat in pats:
+                    self.riser_positions['{} · {}'.format(p, pat)] = (p, pat)
+            want = '{} · {}'.format(riser['position'], riser['pattern']) if riser else None
+            if want not in self.riser_positions:
+                want = next((k for k in self.riser_positions if k.lower().startswith('center')), None)
+            _fill(pos, list(self.riser_positions) or [NONE], want)
+
+    def _dual_changed(self, p2=None):
+        """Second-vise inputs: shown for a vise on a plate; positions other than the first."""
+        i = self.inputs
+        h = self.holders.get(_sel(i, 'holder'))
+        pe = self.plates.get(_sel(i, 'plate'))
+        allowed = pe is not None and h is not None and h['kind'] == nm.VISE
+        i.itemById('dual').isVisible = allowed
+        if not allowed:
+            i.itemById('dual').value = False
+        on = allowed and i.itemById('dual').value
+        i.itemById('position2').isVisible = on
+        i.itemById('rotation2').isVisible = on
+        if on:
+            first = _sel(i, 'position')
+            labels = [k for k in self.positions if k != first]
+            cur = '{} · {}'.format(p2.get('position'), self.positions.get(first, (None, ''))[1]) if p2 else None
+            if cur not in labels:
+                cur = next((k for k in labels if k.lower().startswith(('right', 'left'))), None)
+            _fill(i.itemById('position2'), labels or [NONE], cur)
+            if not p2:   # default the second vise to the first vise's rotation
+                r = _sel(i, 'rotation')
+                if r in ROT_LABELS:
+                    i.itemById('rotation2').listItems.item(ROT_LABELS.index(r)).isSelected = True
+
+    def changed(self, inp):
+        if inp.id == 'machine':
+            self._machine_changed()
+        elif inp.id == 'stack':
+            self._stack_changed()
+        elif inp.id == 'holder':
+            self._holder_changed()
+        elif inp.id == 'jaws':
+            self._jaws_changed()
+        elif inp.id == 'plate':
+            self._plate_changed()
+        if inp.id == 'riser':
+            self._riser_changed(keep=True)
+        elif inp.id == 'plate':
+            self._riser_changed()
+        if inp.id in ('machine', 'stack', 'holder', 'plate', 'position', 'dual'):
+            if inp.id != 'stack':
+                self._dual_changed()
+        self._check()
+
+    # --- result
+
+    def _stack_dict(self):
+        i = self.inputs
+        h = self.holders.get(_sel(i, 'holder'))
+        s = {'name': i.itemById('name').value.strip(), 'machine': self._machine()['id'],
+             'fixture': h['urn'] if h else None, 'notes': i.itemById('notes').value,
+             'offsets': {'x_cm': i.itemById('ox').value, 'y_cm': i.itemById('oy').value,
+                         'z_cm': i.itemById('oz').value,
+                         'rot_deg': round(math.degrees(i.itemById('orot').value), 6)}}
+        cur = self.stacks.get(_sel(i, 'stack'))
+        if cur:
+            s['id'] = cur['id']
+        pe = self.plates.get(_sel(i, 'plate'))
+        pos = self.positions.get(_sel(i, 'position')) if pe else None
+        s['plate'] = {'urn': pe['urn'], 'position': pos[0] if pos else None,
+                      'pattern': pos[1] if pos else None,
+                      'rotation': nm.ROTATIONS[ROT_LABELS.index(_sel(i, 'rotation'))]} if pe else None
+        re_ = getattr(self, 'risers', {}).get(_sel(i, 'riser')) if pe and i.itemById('riser').isVisible else None
+        if re_ is not None:
+            rp = getattr(self, 'riser_positions', {}).get(_sel(i, 'riser_pos'))
+            s['riser'] = {'urn': re_['urn'], 'position': rp[0] if rp else None,
+                          'pattern': rp[1] if rp else None,
+                          'rotation': nm.ROTATIONS[ROT_LABELS.index(_sel(i, 'riser_rot'))]}
+        if pe and i.itemById('dual').value and i.itemById('dual').isVisible:
+            pos2 = self.positions.get(_sel(i, 'position2'))
+            s['plate2'] = {'position': pos2[0] if pos2 else None,
+                           'rotation': nm.ROTATIONS[ROT_LABELS.index(_sel(i, 'rotation2'))]}
+        if h and h['kind'] in nm.JAWED:
+            je = self.jaws.get(_sel(i, 'jaws'))
+            seat_label = _sel(i, 'seat')
+            seat = next((k for k, v in nm.SEAT_LABELS.items() if v == seat_label), nm.SEAT_STEP)
+            s['jaws'] = {'urn': je['urn'] if je else None, 'position': _sel(i, 'jawpos'),
+                         'reversed': bool(i.itemById('reversed').value and i.itemById('reversed').isVisible),
+                         'seat': seat}
+            if h['kind'] == nm.CHUCK:
+                s['jaws']['count'] = int(_sel(i, 'count'))
+        else:
+            s['jaws'] = None
+            s['mount'] = nm.MOUNT
+        return s
+
+    def _check(self):
+        box = self.inputs.itemById('check')
+        if box is None:
+            return []
+        errs = self.lib.check_stack(self._stack_dict())
+        h = self.holders.get(_sel(self.inputs, 'holder'))
+        if h is not None and h['kind'] in nm.JAWED and not self.lib.jaws_for(h['urn']):
+            others = ['{} ("{}")'.format(j['name'], j.get('jaw_interface') or 'blank')
+                      for j in self.lib.of_kind(*nm.JAWS)]
+            errs.insert(0, 'No jaws fit {}: its jaw interface is "{}". Jaws in the library: {}. Make the '
+                           'text match in Register (on the vise or the jaws), then reopen Stack.'.format(
+                               h['name'], h.get('jaw_interface') or 'blank', ', '.join(others) or 'none'))
+        box.text = '\n'.join('✖ ' + e for e in errs) if errs else '✔ Ready to save.'
+        return errs
+
+    def valid(self):
+        # No writes here: changing inputs during validation can re-trigger it.
+        if self.inputs.itemById('delete') and self.inputs.itemById('delete').value:
+            return True
+        return not self.lib.check_stack(self._stack_dict())
+
+    def execute(self):
+        i = self.inputs
+        cur = self.stacks.get(_sel(i, 'stack'))
+        if cur and i.itemById('delete').value:
+            self.lib.remove_stack(cur['id'])
+            self.lib.save()
+            _ui().messageBox('Deleted stack "{}".'.format(cur['name']), 'QuickStack')
+            return
+        saved = self.lib.save_stack(self._stack_dict())
+        self.lib.save()
+        _ui().messageBox('Saved stack "{}" on {}.'.format(saved['name'], self._machine()['name']),
+                         'QuickStack')
+
+
+# ------------------------------------------------------------------ start / stop
+
+_DEFS = [
+    (MACHINE_CMD, 'Machine', 'Set up a machine: its zero point plates and stock sizing.',
+     'machine', MachineController),
+    (STACK_CMD, 'Stack', 'Save a named workholding stack (plate, vise, jaws) for a machine.',
+     'stack', StackController),
+]
+
+
+def start(panel, resources):
+    for cmd_id, name, tip, folder, ctl in _DEFS:
+        cd = _cmd_def(cmd_id, name, tip, resources, folder)
+        cd.commandCreated.add(_Handler(ctl).created())
+        ctrl = panel.controls.itemById(cmd_id) or panel.controls.addCommand(cd)
+        ctrl.isPromoted = True
+
+
+def stop(panel):
+    ui = _ui()
+    for cmd_id, *_ in _DEFS:
+        if panel:
+            c = panel.controls.itemById(cmd_id)
+            if c:
+                c.deleteMe()
+        cd = ui.commandDefinitions.itemById(cmd_id)
+        if cd:
+            cd.deleteMe()
+    _handlers.clear()

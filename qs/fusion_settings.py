@@ -1,0 +1,215 @@
+"""Settings: where jobs are saved (a Fusion folder) and where the library lives (a disk folder)."""
+
+import os
+import shutil
+import traceback
+
+import adsk.core
+
+from .fusion_register import load_config, save_config, library_path
+from .library import DEFAULT_PATH
+
+CMD_ID = 'QuickStack_Settings'
+_handlers = []
+
+
+def _ui():
+    return adsk.core.Application.get().userInterface
+
+
+def _folder_label(cfg):
+    if not cfg.get('jobs_folder_id'):
+        return 'Not set: jobs save to whatever folder is open in the Data Panel.'
+    return '{} / {}'.format(cfg.get('jobs_project_name', '?'), cfg.get('jobs_folder_name', '?'))
+
+
+class _Controller(object):
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.inputs = cmd.commandInputs
+        self.cfg = load_config()
+        self.new_lib_dir = None
+
+    def build(self):
+        i = self.inputs
+        g = i.addGroupCommandInput('g_jobs', 'Jobs folder (Fusion)').children
+        g.addTextBoxCommandInput('jobs', '', _folder_label(self.cfg), 2, True)
+        g.addBoolValueInput('use_active', 'Use the folder open in the Data Panel', False, '', False)
+        g = i.addGroupCommandInput('g_hub', 'Library in Fusion (stacks stored in your hub)').children
+        g.addBoolValueInput('hub_library', 'Keep the library in Fusion', True, '', bool(self.cfg.get('hub_library')))
+        g.addTextBoxCommandInput('hub', '', self.cfg.get('hub_library_folder_name') or 'No folder chosen', 2, True)
+        g.addBoolValueInput('hub_use_active', 'Use the folder open in the Data Panel', False, '', False)
+        g = i.addGroupCommandInput('g_local', 'Keep jobs local (never saved to the cloud)').children
+        g.addBoolValueInput('local_jobs', 'Keep jobs local', True, '', bool(self.cfg.get('local_jobs')))
+        g.addTextBoxCommandInput('local', '', self.cfg.get('local_folder') or 'No folder chosen', 2, True)
+        g.addBoolValueInput('local_browse', 'Choose local jobs folder…', False, '', False)
+        g.addTextBoxCommandInput('local_note', '', 'Fixtures are copied into each job and the job is exported '
+                                                   'as .f3d to this folder after every build step.', 2, True)
+        g = i.addGroupCommandInput('g_offline', 'Working offline').children
+        g.addBoolValueInput('offline_sync', 'Save fixtures for offline', True, '', False)
+        g.addTextBoxCommandInput('offline_note', '', 'Saves a copy of every library fixture on this computer '
+                                                     'when you click OK (needs Fusion online). Offline, '
+                                                     'stacks are built from these copies. Fixtures you use '
+                                                     'online are saved automatically.', 3, True)
+        g = i.addGroupCommandInput('g_lib', 'Library (shared file on disk)').children
+        g.addTextBoxCommandInput('lib', '', library_path(), 2, True)
+        g.addBoolValueInput('browse', 'Choose library folder…', False, '', False)
+        g = i.addGroupCommandInput('g_prep', 'Dovetail prep template').children
+        g.addTextBoxCommandInput('prep', '', self.cfg.get('prep_template') or 'Not set', 2, True)
+        g.addBoolValueInput('prep_browse', 'Choose template file…', False, '', False)
+        g.addBoolValueInput('prep_generate', 'Generate template toolpaths (all setups)', True, '',
+                            self.cfg.get('prep_generate', True))
+        i.addTextBoxCommandInput('note', '', 'Pick a folder every programming PC can see (OneDrive or '
+                                             'SharePoint). Your current library is copied there if that '
+                                             'folder has none yet.', 3, True)
+        self.cmd.setDialogInitialSize(440, 720)
+
+    def changed(self, inp):
+        app = adsk.core.Application.get()
+        if inp.id == 'use_active':
+            folder = app.data.activeFolder
+            if folder is None:
+                _ui().messageBox('Open the jobs folder in the Data Panel first.', 'QuickStack')
+                return
+            self.cfg['jobs_folder_id'] = folder.id
+            self.cfg['jobs_folder_name'] = folder.name
+            try:
+                self.cfg['jobs_project_name'] = app.data.activeProject.name
+            except Exception:
+                self.cfg['jobs_project_name'] = '?'
+            self.inputs.itemById('jobs').text = _folder_label(self.cfg)
+        elif inp.id == 'prep_browse':
+            dlg = _ui().createFileDialog()
+            dlg.title = 'Dovetail prep template'
+            dlg.filter = 'CAM templates (*.f3dhsm-template;*.F3DHSM-TEMPLATE);;All files (*.*)'
+            if dlg.showOpen() == adsk.core.DialogResults.DialogOK:
+                self.cfg['prep_template'] = dlg.filename
+                self.inputs.itemById('prep').text = dlg.filename
+        elif inp.id == 'prep_generate':
+            self.cfg['prep_generate'] = inp.value
+        elif inp.id == 'hub_library':
+            self.cfg['hub_library'] = inp.value
+        elif inp.id == 'hub_use_active':
+            app = adsk.core.Application.get()
+            fold = app.data.activeFolder
+            if fold is None:
+                _ui().messageBox('Open the folder for the library in the Data Panel first.', 'QuickStack')
+                return
+            self.cfg['hub_library_folder_id'] = fold.id
+            try:
+                proj = app.data.activeProject.name
+            except Exception:
+                proj = '?'
+            self.cfg['hub_library_folder_name'] = '{} / {}'.format(proj, fold.name)
+            self.inputs.itemById('hub').text = self.cfg['hub_library_folder_name']
+        elif inp.id == 'local_jobs':
+            self.cfg['local_jobs'] = inp.value
+        elif inp.id == 'local_browse':
+            dlg = _ui().createFolderDialog()
+            dlg.title = 'Local jobs folder'
+            if dlg.showDialog() == adsk.core.DialogResults.DialogOK:
+                self.cfg['local_folder'] = dlg.folder
+                self.inputs.itemById('local').text = dlg.folder
+        elif inp.id == 'browse':
+            dlg = _ui().createFolderDialog()
+            dlg.title = 'QuickStack library folder'
+            if dlg.showDialog() == adsk.core.DialogResults.DialogOK:
+                self.new_lib_dir = dlg.folder
+                self.inputs.itemById('lib').text = os.path.join(dlg.folder, 'library.json')
+
+    def execute(self):
+        msgs = []
+        if self.new_lib_dir:
+            target = os.path.join(self.new_lib_dir, 'library.json')
+            current = library_path()
+            if not os.path.exists(target) and os.path.exists(current) and \
+                    os.path.normcase(current) != os.path.normcase(target):
+                shutil.copy2(current, target)
+                msgs.append('Copied your library to {}.'.format(target))
+            elif os.path.exists(target):
+                msgs.append('Using the library already in {}.'.format(self.new_lib_dir))
+            self.cfg['library_path'] = target
+        save_config(self.cfg)
+        if self.inputs.itemById('offline_sync').value:
+            from . import fusion_fixcache
+            fusion_fixcache.queue_sync()
+            msgs.append('Saving fixtures for offline after this closes …')
+        if self.cfg.get('hub_library'):
+            if not self.cfg.get('hub_library_folder_id'):
+                self.cfg['hub_library'] = False
+                msgs.append('Library in Fusion is OFF: choose its Data Panel folder first.')
+            else:
+                from . import fusion_hublib
+                fold = fusion_hublib.folder(self.cfg)
+                if fold is not None and not fusion_hublib._files(fold):
+                    # First time: upload the library this computer has been using.
+                    src = self.cfg.get('library_path') or DEFAULT_PATH
+                    if os.path.exists(src):
+                        fusion_hublib.queue_upload(src)
+                        msgs.append('Uploading your library to {} …'.format(self.cfg['hub_library_folder_name']))
+                else:
+                    msgs.append('Library: in Fusion, ' + self.cfg['hub_library_folder_name'])
+            save_config(self.cfg)
+        if self.cfg.get('local_jobs'):
+            if not self.cfg.get('local_folder'):
+                self.cfg['local_jobs'] = False
+                save_config(self.cfg)
+                msgs.append('Keep jobs local is OFF: choose a local jobs folder first.')
+            else:
+                msgs.append('Jobs: kept local, exported to ' + self.cfg['local_folder'])
+        else:
+            msgs.append('Jobs folder: ' + _folder_label(self.cfg))
+        msgs.append('Library: ' + (self.cfg.get('library_path') or DEFAULT_PATH))
+        msgs.append('Prep template: ' + (self.cfg.get('prep_template') or 'not set'))
+        _ui().messageBox('\n'.join(msgs), 'QuickStack settings')
+
+
+class _Created(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        try:
+            ctl = _Controller(args.command)
+            ctl.build()
+
+            class Changed(adsk.core.InputChangedEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.changed(a.input)
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc())
+
+            class Execute(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.execute()
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+            hs = [Changed(), Execute()]
+            args.command.inputChanged.add(hs[0])
+            args.command.execute.add(hs[1])
+            _handlers.extend(hs)
+        except Exception:
+            _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+def start(panel, resources):
+    ui = _ui()
+    cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
+        CMD_ID, 'Settings', 'Jobs folder and shared library location.', os.path.join(resources, 'settings'))
+    h = _Created()
+    cd.commandCreated.add(h)
+    _handlers.append(h)
+    ctrl = panel.controls.itemById(CMD_ID) or panel.controls.addCommand(cd)
+    ctrl.isPromoted = True
+
+
+def stop(panel):
+    ui = _ui()
+    if panel:
+        c = panel.controls.itemById(CMD_ID)
+        if c:
+            c.deleteMe()
+    cd = ui.commandDefinitions.itemById(CMD_ID)
+    if cd:
+        cd.deleteMe()
+    _handlers.clear()

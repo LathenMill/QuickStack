@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "script",
+	"author": "QuickStack",
+	"description": {
+		"": "Rigs FM_ joint origins on known workholding files (RockLock base, Makro-Grip 125 vise and jaw)."
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}

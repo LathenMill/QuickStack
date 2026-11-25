@@ -1,0 +1,936 @@
+"""Create or update the Op 1 milling setup for a job.
+
+Model = the Part, stock = the Stock body (dovetail included), fixtures = the stack, WCS = model
+box point, top centre of the part. An existing 'Op 1' is updated in place so toolpaths survive a
+re-orient.
+
+Setup parameter names and choice values are looked up by keyword from the choices Fusion
+reports, and anything that can't be set is returned as a note instead of failing the job.
+"""
+
+import adsk.core
+import adsk.fusion
+import adsk.cam
+
+from . import trail
+
+SETUP_NAME = 'Op 1'
+
+
+def _cam_product(doc):
+    try:
+        return adsk.cam.CAM.cast(doc.products.itemByProductType('CAMProductType'))
+    except Exception:
+        return None   # Fusion raises "failed to find product" until Manufacture has been opened
+
+
+def _cam(app):
+    doc = app.activeDocument
+    cam = _cam_product(doc)
+    if cam is None:
+        # The CAM product only exists once Manufacture has been opened in this document.
+        app.userInterface.workspaces.itemById('CAMEnvironment').activate()
+        for _ in range(20):
+            adsk.doEvents()
+            cam = _cam_product(doc)
+            if cam is not None:
+                break
+    return cam
+
+
+def _choices(value):
+    """(names, values) of a ChoiceParameterValue, across API return shapes."""
+    res = value.getChoices()
+    lists = [x for x in (res if isinstance(res, (tuple, list)) else [res]) if isinstance(x, (tuple, list))]
+    if len(lists) >= 2:
+        return list(lists[-2]), list(lists[-1])
+    return [], list(lists[0]) if lists else []
+
+
+def _unquote(v):
+    return str(v).strip().strip("'\"")
+
+
+def _current(p):
+    try:
+        return _unquote(p.value.value)
+    except Exception:
+        return _unquote(p.expression or '')
+
+
+def _set_choice(setup, param_names, words, exclude=()):
+    """Set the first existing parameter in param_names to the choice matching all `words` and
+    none of `exclude`, then read it back (Fusion can accept a value and keep the old one)."""
+    for pname in param_names:
+        p = setup.parameters.itemByName(pname)
+        if p is None:
+            continue
+        names, values = _choices(p.value)
+        values = [_unquote(v) for v in values]   # Fusion lists choices with their quotes
+        names = [_unquote(n) for n in names]
+        pick = None
+        for n, v in zip(names if len(names) == len(values) else values, values):
+            text = '{} {}'.format(n, v).lower()
+            if all(w in text for w in words) and not any(x in text for x in exclude):
+                pick = v
+                break
+        if pick is None:
+            return '{}: no choice matching {} (choices: {})'.format(pname, words, ', '.join(values))
+        if _current(p) == pick:
+            return None                        # already set: touching it only rebuilds toolpaths
+        trail.step('setups: {} {} -> {}'.format(setup.name, pname, pick))
+        tried = []
+        for how in ('expression', 'value'):
+            try:
+                if how == 'expression':
+                    p.expression = "'{}'".format(pick)
+                else:
+                    p.value.value = pick
+            except Exception as ex:
+                tried.append('{}: {}'.format(how, ex))
+                continue
+            if _current(p) == pick:
+                return None
+            tried.append('{}: kept {}'.format(how, _current(p)))
+        return '{} wanted {} ({}); choices: {}'.format(pname, pick, '; '.join(tried), ', '.join(values))
+    near = [p.name for p in setup.parameters if any(w in p.name.lower() for w in ('origin', 'wcs'))]
+    return 'none of {} exist (WCS-like parameters: {})'.format(param_names, ', '.join(near[:12]))
+
+
+def _count(value):
+    try:
+        return len(value)
+    except TypeError:
+        try:
+            return value.count
+        except Exception:
+            return 0
+
+
+def _tokens(items):
+    out = set()
+    for b in items:
+        try:
+            out.add(b.entityToken)
+        except Exception:
+            return None
+    return out
+
+
+def _same_bodies(setup, prop, bodies):
+    """True when the setup already holds exactly these bodies (compared by entity token)."""
+    try:
+        cur = getattr(setup, prop)
+        cur = [cur.item(k) for k in range(cur.count)] if hasattr(cur, 'count') else list(cur)
+    except Exception:
+        return False
+    a, b = _tokens(cur), _tokens(bodies)
+    return bool(a) and a == b
+
+
+def _current_valid(setup, prop):
+    """(count, all valid) of what the setup holds now; (0, False) when it can't be read."""
+    try:
+        cur = getattr(setup, prop)
+        items = [cur.item(k) for k in range(cur.count)] if hasattr(cur, 'count') else list(cur)
+    except Exception:
+        return 0, False
+    try:
+        return len(items), all(getattr(x, 'isValid', True) for x in items)
+    except Exception:
+        return len(items), False
+
+
+def _assign(setup, prop, param_names, bodies, keep_valid=False):
+    """Set a setup's body list and read it back: Fusion can accept a value and keep nothing.
+
+    Tries the property with a list, then with an ObjectCollection, then the CAM parameter."""
+    if not bodies:
+        return 'nothing to assign'
+    if keep_valid:
+        n, valid = _current_valid(setup, prop)
+        trail.step('setups: {} {} now holds {} item(s), {}'.format(
+            setup.name, prop, n, 'all valid' if valid else 'some missing'))
+        if n and valid:
+            # Re-orient / Adjust Stock: same part (and stock resized in place). Setting it again
+            # only makes Fusion rebuild the setup, which has crashed it.
+            return None
+    if _same_bodies(setup, prop, bodies):
+        trail.step('setups: {} {} unchanged, left alone'.format(setup.name, prop))
+        return None          # re-assigning the same bodies only makes Fusion rebuild (and can crash it)
+    tried = []
+
+    def ok():
+        try:
+            return _count(getattr(setup, prop)) > 0
+        except Exception:
+            for pname in param_names:
+                p = setup.parameters.itemByName(pname)
+                if p is not None:
+                    try:
+                        return _count(p.value.value) > 0
+                    except Exception:
+                        pass
+            return False
+
+    def coll():
+        c = adsk.core.ObjectCollection.create()
+        for b in bodies:
+            c.add(b)
+        return c
+
+    for label, fn in (('list', lambda: setattr(setup, prop, list(bodies))),
+                      ('collection', lambda: setattr(setup, prop, coll()))):
+        try:
+            trail.step('setups: {} {} as a {}'.format(setup.name, prop, label))
+            fn()
+            if ok():
+                return None
+            tried.append('{} {}: accepted but empty'.format(prop, label))
+        except Exception as ex:
+            tried.append('{} {}: {}'.format(prop, label, ex))
+    for pname in param_names:
+        p = setup.parameters.itemByName(pname)
+        if p is None:
+            continue
+        try:
+            trail.step('setups: {} {} via parameter {}'.format(setup.name, prop, pname))
+            p.value.value = list(bodies)
+            if ok():
+                return None
+            tried.append('{}: accepted but empty'.format(pname))
+        except Exception as ex:
+            tried.append('{}: {}'.format(pname, ex))
+    return '; '.join(tried)
+
+
+def _set_bool(setup, param_names, value):
+    for pname in param_names:
+        p = setup.parameters.itemByName(pname)
+        if p is not None:
+            try:
+                p.value.value = value
+                return True
+            except Exception:
+                pass
+    return False
+
+
+def _bodies(occ):
+    out = list(occ.bRepBodies)
+    stack = list(occ.childOccurrences)
+    while stack:
+        o = stack.pop()
+        out.extend(o.bRepBodies)
+        stack.extend(o.childOccurrences)
+    return [b for b in out if b.isSolid]
+
+
+def dump_parameters(setup, path):
+    """Write every setup parameter (name, title, expression, choices) to a text file."""
+    import os
+    lines = []
+    for p in setup.parameters:
+        try:
+            title = p.title
+        except Exception:
+            title = ''
+        try:
+            expr = p.expression
+        except Exception:
+            expr = '?'
+        line = '{} | {} | {}'.format(p.name, title, expr)
+        try:
+            names, values = _choices(p.value)
+            if values:
+                line += ' | choices: ' + ', '.join(
+                    '{}={}'.format(n, v) for n, v in zip(names or values, values))
+        except Exception:
+            pass
+        lines.append(line)
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(sorted(lines)))
+    return path
+
+
+PREP_NAME, OP1_NAME, OP2_NAME = 'Prep', 'Op 1', 'Op 2'
+
+
+def _find_or_create(cam, name, models, notes):
+    setup = next((x for x in cam.setups if x.name == name), None)
+    if setup is None:
+        inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+        inp.models = models
+        inp.name = name
+        return cam.setups.add(inp), True
+    err = _assign(setup, 'models', ['job_model'], models, keep_valid=True)
+    if err:
+        notes.append('Model not updated: ' + err)
+    return setup, False
+
+
+def _bool_now(setup, pname):
+    """Current value of a boolean CAM parameter, read fresh (an old handle can be stale)."""
+    p = setup.parameters.itemByName(pname)
+    if p is None:
+        return None
+    try:
+        expr = (p.expression or '').strip().strip("'\"").lower()
+        if expr in ('true', 'false'):
+            return expr == 'true'
+    except Exception:
+        pass
+    try:
+        return bool(p.value.value)
+    except Exception:
+        return None
+
+
+def _set_bool_checked(setup, names, value, label, notes):
+    for pname in names:
+        p = setup.parameters.itemByName(pname)
+        if p is None:
+            continue
+        if _bool_now(setup, pname) == value:
+            return                                  # already right: leave it
+        trail.step('setups: {} {} -> {}'.format(setup.name, pname, value))
+        for how in ('expression', 'value'):
+            try:
+                if how == 'expression':
+                    p.expression = 'true' if value else 'false'
+                else:
+                    p.value.value = value
+            except Exception:
+                continue
+            if _bool_now(setup, pname) == value:
+                return
+        notes.append('{}: {} did not take'.format(label, pname))
+        return
+    near = [p.name for p in setup.parameters if 'flip' in p.name.lower()]
+    notes.append('{}: none of {} exist (flip parameters: {})'.format(label, names, ', '.join(near[:10])))
+
+
+def _set_value(setup, names, expr, label, notes):
+    for pname in names:
+        p = setup.parameters.itemByName(pname)
+        if p is None:
+            continue
+        try:
+            p.expression = expr
+            return
+        except Exception as ex:
+            notes.append('{}: {} rejected {} ({})'.format(label, pname, expr, ex))
+            return
+    notes.append('{}: none of {} exist'.format(label, names))
+
+
+def _assign_param(setup, pname, entities):
+    """Set a geometry (CAD object) parameter and read it back fresh. Returns an error or None."""
+    p = setup.parameters.itemByName(pname)
+    if p is None:
+        return '{} not found'.format(pname)
+    try:
+        cur = p.value.value
+        if _count(cur) > 0 and _tokens(cur) == _tokens(entities):
+            return None                             # already these: leave it
+    except Exception:
+        pass
+    trail.step('setups: {} {}'.format(setup.name, pname))
+    tried = []
+    for label, val in (('list', list(entities)), ('collection', None)):
+        try:
+            if val is None:
+                val = adsk.core.ObjectCollection.create()
+                for e in entities:
+                    val.add(e)
+            p.value.value = val
+        except Exception as ex:
+            tried.append('{}: {}'.format(label, ex))
+            continue
+        try:
+            if _count(setup.parameters.itemByName(pname).value.value) > 0:
+                return None
+        except Exception:
+            pass
+        tried.append('{}: accepted but empty'.format(label))
+    return '{}: {}'.format(pname, '; '.join(tried))
+
+
+def _wcs(setup, origin, flip_z, notes, root=None, flip_x=False):
+    """origin 'model' (model box point) or 'stock' (stock box point), at the face toward the spindle.
+
+    flip_z: the part turned left over right (about Y): Z down, X reversed, Y unchanged, which is
+    how parts get flipped in the vise for Prep and Op 2. Model orientation ignores Flip Z, so this
+    switches to 'Z axis/plane & X axis' with the job's own Z and X construction axes.
+
+    Fusion picks the box point in the model's frame, so a flipped setup asks for the model
+    'bottom' to land on the face that points at the spindle."""
+    if origin == 'model':
+        err = _set_choice(setup, ['wcs_origin_mode'], ['model'], exclude=('stock', 'origin', 'select'))
+    else:
+        err = _set_choice(setup, ['wcs_origin_mode'], ['stock'], exclude=('model', 'origin', 'select'))
+    if err:
+        notes.append('WCS origin mode: ' + err)
+    else:
+        side, other = ('bottom', 'top') if flip_z else ('top', 'bottom')
+        err = _set_choice(setup, ['wcs_origin_boxPoint', 'wcs_origin_box_point'], [side, 'center'],
+                          exclude=(other,))
+        if err:
+            notes.append('WCS box point: ' + err)
+    if not flip_z:
+        return
+    if root is None:
+        notes.append('WCS flip: no design to take the Z and X axes from.')
+        return
+    err = _set_choice(setup, ['wcs_orientation_mode'], ['axeszx'])
+    if err:
+        notes.append('WCS orientation mode: ' + err)
+        return
+    for pname, axis in (('wcs_orientation_axisZ', root.zConstructionAxis),
+                        ('wcs_orientation_axisX', root.xConstructionAxis)):
+        err = _assign_param(setup, pname, [axis])
+        if err:
+            notes.append('WCS axis: ' + err)
+    _set_bool_checked(setup, ['wcs_orientation_flipZ'], True, 'WCS flip Z', notes)
+    _set_bool_checked(setup, ['wcs_orientation_flipX'], flip_x, 'WCS flip X', notes)
+
+
+def _solid_stock(setup, bodies, notes):
+    try:
+        if setup.stockMode != adsk.cam.SetupStockModes.SolidStock:
+            setup.stockMode = adsk.cam.SetupStockModes.SolidStock
+    except Exception as ex:
+        notes.append('Stock mode not set to From solid: {}'.format(ex))
+    err = _assign(setup, 'stockSolids', ['job_stockSolid', 'job_stock_solid'], bodies, keep_valid=True)
+    if err:
+        notes.append('Stock body not attached (Stock > pick the stock body): ' + err)
+
+
+def _box_stock(setup, notes):
+    """Relative box with zero offsets: exactly the model's box (the raw block for Prep)."""
+    try:
+        if setup.stockMode != adsk.cam.SetupStockModes.RelativeBoxStock:
+            setup.stockMode = adsk.cam.SetupStockModes.RelativeBoxStock
+    except Exception:
+        err = _set_choice(setup, ['job_stockMode'], ['relative'], exclude=('cylinder', 'tube'))
+        if err:
+            notes.append('Stock mode (relative box): ' + err)
+    _set_choice(setup, ['job_stockOffsetMode'], ['simple'])        # one value for sides, top, bottom
+    for pname in ('job_stockOffsetSides', 'job_stockOffsetTop', 'job_stockOffsetBottom'):
+        p = setup.parameters.itemByName(pname)
+        if p is None:
+            notes.append('Stock offset parameter {} not found; set Prep stock offsets to 0.'.format(pname))
+            continue
+        try:
+            if abs(p.value.value) > 1e-9:
+                p.expression = '0 mm'
+        except Exception as ex:
+            notes.append('{}: {}'.format(pname, ex))
+
+
+def _previous_stock(setup, notes):
+    """Stock = what the preceding setup leaves."""
+    mode = next((getattr(adsk.cam.SetupStockModes, n) for n in dir(adsk.cam.SetupStockModes)
+                 if 'previous' in n.lower() or 'preceding' in n.lower()), None)
+    if mode is not None:
+        try:
+            if setup.stockMode != mode:
+                setup.stockMode = mode
+            return
+        except Exception:
+            pass
+    err = _set_choice(setup, ['job_stockMode'], ['previous'])
+    if err:
+        notes.append('Stock from preceding setup: ' + err)
+
+
+def _fixtures(setup, fixtures, notes):
+    bodies = [b for occ in fixtures for b in _bodies(occ)]
+    trail.step('setups: {} fixture bodies found: {}'.format(setup.name, len(bodies)))
+    try:
+        on = setup.fixtureEnabled
+    except Exception:
+        on = None
+    if on is not True:
+        trail.step('setups: {} turning fixtures on'.format(setup.name))
+        try:
+            setup.fixtureEnabled = True
+        except Exception:
+            _set_bool(setup, ['job_fixture', 'job_useFixture'], True)
+    err = _assign(setup, 'fixtures', ['job_fixtures', 'job_fixture_solids'], bodies)
+    if err:
+        notes.append('Fixtures not attached: ' + err)
+
+
+def _dump_if(setup, notes, label):
+    if notes:
+        try:
+            import os
+            from .fusion_register import library_path
+            path = os.path.join(os.path.dirname(library_path()),
+                                '{}_parameters.txt'.format(label.lower().replace(' ', '')))
+            notes.append('Parameters written to ' + dump_parameters(setup, path))
+        except Exception as ex:
+            notes.append('Could not write the parameter list: {}'.format(ex))
+
+
+def _move_first(cam, setup, notes):
+    """Put Prep above Op 1 when it was added to an existing job."""
+    first = cam.setups.item(0)
+    if first is None or first.name == setup.name:
+        return
+    for how in ('moveBefore',):
+        try:
+            getattr(setup, how)(first)
+            return
+        except Exception:
+            pass
+    notes.append('Prep was added after the other setups: drag it above Op 1 in the browser.')
+
+
+def _assign_machine(setup, machine, notes):
+    """Put the Fusion machine on a setup and confirm it took."""
+    if machine is None:
+        return
+    try:
+        cur = setup.machine
+        if cur is not None and (cur.model or '') == (machine.model or '') and \
+                (getattr(cur, 'vendor', '') or '') == (getattr(machine, 'vendor', '') or ''):
+            trail.step('setups: {} machine already {}, left alone'.format(setup.name, cur.model))
+            return
+    except Exception:
+        pass
+    trail.step('setups: {} machine -> {}'.format(setup.name, machine.model))
+    try:
+        setup.machine = machine
+    except Exception as ex:
+        notes.append('Machine not assigned: {}'.format(ex))
+        return
+    try:
+        got = setup.machine
+        if got is None or (got.model or '') != (machine.model or ''):
+            notes.append('Machine set but the setup shows {}'.format(got.model if got else 'none'))
+    except Exception:
+        pass
+
+
+def _fixture_count(setup):
+    try:
+        return _count(setup.fixtures)
+    except Exception:
+        pass
+    for pname in ('job_fixtures', 'job_fixture_solids'):
+        p = setup.parameters.itemByName(pname)
+        if p is not None:
+            try:
+                return _count(p.value.value)
+            except Exception:
+                pass
+    return -1
+
+
+def release_fixtures(app, names=None):
+    """Before the old stacks are deleted: take their bodies out of every setup's fixture list,
+    so no setup is left pointing at deleted bodies (that can take Fusion down). Doesn't open
+    Manufacture; a job that never had setups is left alone."""
+    cam = _cam_product(app.activeDocument)
+    if cam is None:
+        return
+    for setup in list(cam.setups):
+        if names is not None and setup.name not in names:
+            continue
+        trail.step('setups: releasing fixtures of ' + setup.name)
+        try:
+            setup.fixtures = []
+        except Exception:
+            pass
+        left = _fixture_count(setup)
+        if left:
+            # Fusion can accept [] and keep the old list: those bodies are about to be deleted,
+            # and a setup pointing at deleted bodies freezes Manufacture. Clear the parameter too.
+            for pname in ('job_fixtures', 'job_fixture_solids'):
+                p = setup.parameters.itemByName(pname)
+                if p is None:
+                    continue
+                try:
+                    p.value.value = []
+                except Exception:
+                    pass
+            left = _fixture_count(setup)
+        trail.step('setups: {} fixtures left after release: {}'.format(setup.name, left))
+        # Also switch "use fixtures" off: a setup with fixtures on but none picked is a state the
+        # Fusion dialog never allows, and clicking any setup then froze Fusion.
+        try:
+            setup.fixtureEnabled = False
+        except Exception:
+            _set_bool(setup, ['job_fixture', 'job_useFixture'], False)
+
+
+def attach_fixtures(app, name, fixtures):
+    """Give an existing setup its new fixtures (after a stack was rebuilt outside Orient).
+    Returns a note, or '' when fine / there is no such setup."""
+    cam = _cam_product(app.activeDocument)
+    setup = next((x for x in cam.setups if x.name == name), None) if cam else None
+    if setup is None or not fixtures:
+        return ''
+    trail.step('setups: attaching fixtures to ' + name)
+    notes = []
+    _fixtures(setup, fixtures, notes)
+    return '\n'.join(notes)
+
+
+def _job_template(cam, setup, key, notes):
+    """Apply the template picked for this setup in New Job (new setups only)."""
+    try:
+        from . import fusion_templates as ft
+        from .fusion_register import active_design, load_config
+        url = ft.job_choices(active_design()).get(key)
+        if url:
+            ft.apply(cam, setup, url, load_config().get('prep_generate', True), notes)
+    except Exception as ex:
+        notes.append('Template not applied: {}'.format(ex))
+
+
+def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
+                 op2_fixtures=None, prep_machine_url=None, op2_machine_url=None, op2_soft=False,
+                 op2_kept=False):
+    """Create or update Prep (dovetail jobs), Op 1 and Op 2. Returns {name: notes}."""
+    trail.step('setups: opening Manufacture')
+    cam = _cam(app)
+    if cam is None:
+        return {'Setups': ['Could not open the Manufacture workspace; create the setups by hand.']}
+    out = {}
+    part_bodies, stock_bodies = _bodies(part), _bodies(stock)
+    from .fusion_register import active_design
+    design = active_design()
+    root = design.rootComponent if design else None
+    from . import fusion_machinelib
+
+    def _mach(url):
+        return fusion_machinelib.machine_at(url) if url else None
+
+    trail.step('setups: finding the Fusion machine')
+    machine = _mach(machine_url)
+    if machine_url and machine is None:
+        out['Machine'] = ['The Fusion machine set for this machine was not found in your library.']
+    prep_machine = _mach(prep_machine_url) if prep_machine_url else machine
+    op2_machine = _mach(op2_machine_url) if op2_machine_url else machine
+
+    # Prep: dovetail the raw block. Model = dovetailed stock body, stock = its box, upside down.
+    if dovetail:
+        notes = []
+        had_op1 = any(x.name == OP1_NAME for x in cam.setups)
+        trail.step('setups: Prep model')
+        prep, created = _find_or_create(cam, PREP_NAME, stock_bodies, notes)
+        prep_new = created
+        if prep_new:
+            trail.step('setups: Prep stock and WCS')
+            _box_stock(prep, notes)
+            _wcs(prep, 'model', True, notes, root)
+        else:
+            trail.step('setups: Prep stock and WCS kept as they are')
+        if created and had_op1:
+            _move_first(cam, prep, notes)
+        if prep_fixtures:
+            trail.step('setups: Prep fixtures')
+            if prep_new:
+                _fixtures(prep, prep_fixtures, notes)
+            else:
+                queue_fixtures(PREP_NAME, 'prep')
+        trail.step('setups: Prep machine')
+        _assign_machine(prep, prep_machine, notes)
+        _dump_if(prep, notes, PREP_NAME)
+        out[PREP_NAME] = notes
+
+    # Op 1: part in the stack.
+    notes = []
+    trail.step('setups: Op 1 model')
+    op1, op1_new = _find_or_create(cam, OP1_NAME, part_bodies, notes)
+    trail.step('setups: Op 1 stock')
+    if op1_new:
+        _solid_stock(op1, stock_bodies, notes)
+    else:
+        err = _assign(op1, 'stockSolids', ['job_stockSolid', 'job_stock_solid'], stock_bodies, keep_valid=True)
+        if err:
+            notes.append('Stock solid not updated: ' + err)
+    if fixtures:
+        trail.step('setups: Op 1 fixtures')
+        if op1_new:
+            _fixtures(op1, fixtures, notes)
+        else:
+            queue_fixtures(OP1_NAME, 'op1')
+    if op1_new:
+        trail.step('setups: Op 1 WCS')
+        _wcs(op1, 'model', False, notes)
+    trail.step('setups: Op 1 machine')
+    _assign_machine(op1, machine, notes)
+    if op1_new:
+        _job_template(cam, op1, 'op1', notes)
+    _dump_if(op1, notes, OP1_NAME)
+    out[OP1_NAME] = notes
+
+    # Op 2: flipped, face off the bottom. Stock = what Op 1 leaves.
+    notes = []
+    trail.step('setups: Op 2 model')
+    op2, op2_new = _find_or_create(cam, OP2_NAME, part_bodies, notes)
+    if op2_new:
+        trail.step('setups: Op 2 stock and WCS')
+        _previous_stock(op2, notes)
+        _wcs(op2, 'model', True, notes, root)
+    else:
+        trail.step('setups: Op 2 stock and WCS kept as they are')
+    if op2_fixtures:
+        trail.step('setups: Op 2 fixtures')
+        if op2_new:
+            _fixtures(op2, op2_fixtures, notes)
+        elif op2_kept:
+            trail.step('setups: Op 2 fixtures kept (stack unchanged)')
+        elif op2_soft:
+            # The cut soft jaws were just replaced by blanks; attaching to an existing Op 2 here
+            # has crashed Fusion. Soft Jaws re-cuts them and attaches them to Op 2.
+            trail.step('setups: Op 2 fixtures left for Soft Jaws')
+            notes.append('Run Soft Jaws again: the jaws are back to blanks, and it attaches the cut '
+                         'jaws to this setup.')
+        else:
+            queue_fixtures(OP2_NAME, 'op2')
+    trail.step('setups: Op 2 machine')
+    _assign_machine(op2, op2_machine, notes)
+    if op2_new:
+        _job_template(cam, op2, 'op2', notes)
+    trail.step('setups: done')
+    _dump_if(op2, notes, OP2_NAME)
+    out[OP2_NAME] = notes
+    return out
+
+
+def build_op1(app, part, stock, fixtures):
+    """Kept for callers of the old API: builds Op 1 only."""
+    res = build_setups(app, part, stock, fixtures, dovetail=False)
+    cam = _cam(app)
+    setup = next((x for x in cam.setups if x.name == OP1_NAME), None) if cam else None
+    return setup, res.get(OP1_NAME, [])
+
+
+# ---- Fixtures for setups that already exist are attached after the command has closed.
+# Changing an existing setup's geometry inside a command (while its toolpaths are open to
+# rebuild) has crashed Fusion; done afterwards, it's like a normal edit.
+ATTACH_EVENT = 'QuickStack_AttachFixtures'
+_pending = []
+_attach_handlers = []
+
+
+_IN_COMMAND = [True]
+_calls = []
+
+
+def has_setups(app):
+    cam = _cam_product(app.activeDocument)
+    try:
+        return cam is not None and cam.setups.count > 0
+    except Exception:
+        return False
+
+
+def queue_call(fn):
+    """Run fn() after the current command has closed (outside it, changes to existing setups
+    behave like a normal edit)."""
+    _calls.append(fn)
+    try:
+        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
+    except Exception:
+        pass
+
+
+def queue_fixtures(setup_name, key):
+    if not _IN_COMMAND[0]:
+        from . import fusion_stack
+        from .fusion_register import active_design
+        cam = _cam_product(adsk.core.Application.get().activeDocument)
+        setup = next((x for x in cam.setups if x.name == setup_name), None) if cam else None
+        occs = fusion_stack.workholding_occurrences(active_design(), key)
+        if setup is not None and occs:
+            trail.step('setups: {} fixtures'.format(setup_name))
+            _fixtures(setup, occs, [])
+        return
+    if (setup_name, key) not in _pending:
+        _pending.append((setup_name, key))
+    trail.step('setups: {} fixtures will be attached after the command closes'.format(setup_name))
+    try:
+        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
+    except Exception:
+        pass
+
+
+def _wait_idle(tries=300):
+    app = adsk.core.Application.get()
+    for _ in range(tries):
+        try:
+            cmd = app.userInterface.activeCommand
+        except Exception:
+            cmd = 'SelectCommand'
+        if cmd == 'SelectCommand':
+            break
+        adsk.doEvents()
+    for _ in range(5):
+        adsk.doEvents()
+
+
+class _Attach(adsk.core.CustomEventHandler):
+    def notify(self, args):
+        if not _pending and not _calls:
+            return
+        _wait_idle()
+        app = adsk.core.Application.get()
+        while _calls:
+            fn = _calls.pop(0)
+            _IN_COMMAND[0] = False
+            try:
+                fn()
+            except Exception:
+                import traceback
+                app.userInterface.messageBox('QuickStack failed after the dialog closed:\n'
+                                             + traceback.format_exc(), 'QuickStack')
+            finally:
+                _IN_COMMAND[0] = True
+        if not _pending:
+            return
+        problems = []
+        try:
+            from . import fusion_stack
+            from .fusion_register import active_design
+            design = active_design()
+            cam = _cam_product(app.activeDocument)
+            while _pending:
+                name, key = _pending.pop(0)
+                setup = next((x for x in cam.setups if x.name == name), None) if cam else None
+                occs = fusion_stack.workholding_occurrences(design, key) if design else []
+                if setup is None or not occs:
+                    continue
+                trail.step('setups: attaching fixtures to {} (after the command)'.format(name))
+                notes = []
+                _fixtures(setup, occs, notes)
+                problems += ['{}: {}'.format(name, n) for n in notes]
+            trail.step('setups: fixtures attached')
+            from .fusion_job import _save
+            _save(design, 'QuickStack: fixtures attached')
+        except Exception as ex:
+            problems.append(str(ex))
+        if problems:
+            app.userInterface.messageBox('Fixtures not attached to every setup. Pick them in the setup '
+                                         '(Fixture tab) if needed:\n\n' + '\n'.join(problems), 'QuickStack')
+
+
+def start():
+    app = adsk.core.Application.get()
+    try:
+        app.unregisterCustomEvent(ATTACH_EVENT)
+    except Exception:
+        pass
+    ev = app.registerCustomEvent(ATTACH_EVENT)
+    h = _Attach()
+    ev.add(h)
+    _attach_handlers.append(h)
+
+
+def stop():
+    try:
+        adsk.core.Application.get().unregisterCustomEvent(ATTACH_EVENT)
+    except Exception:
+        pass
+    _attach_handlers.clear()
+
+
+def build_softjaw_setup(design):
+    """Create the OP2 Softjaws setup (after Op 2 in the list) for cutting the jaws: model = the
+    cut soft jaws, stock = their box, WCS = model box top center, fixtures = the rest of the
+    Op 2 stack, machine = Op 2's, toolpaths from the template picked in New Job. An existing
+    one is left exactly as it is. Returns notes."""
+    from . import fusion_stack, fusion_templates as ft
+    from .fusion_register import load_config
+    app = adsk.core.Application.get()
+    notes = []
+    cam = _cam(app)
+    if cam is None:
+        return ['OP2 Softjaws: could not open Manufacture.']
+    if any(x.name == ft.SOFTJAW_SETUP for x in cam.setups):
+        return ['OP2 Softjaws setup kept as it was: re-pick its model (the new jaws) and regenerate.']
+    group = fusion_stack._group(design, create=False, key='op2')
+    if group is None:
+        return ['OP2 Softjaws: no Op 2 stack in this job.']
+    jaws, rest = [], []
+    for native in group.component.occurrences:
+        occ = native.createForAssemblyContext(group)
+        a = native.attributes.itemByName(fusion_stack.ATTR, fusion_stack.ROLE_ATTR)
+        (jaws if a and a.value.startswith('jaw') else rest).append(occ)
+    jaw_bodies = [b for o in jaws for b in _bodies(o) if b.isVisible]
+    if not jaw_bodies:
+        return ['OP2 Softjaws: no soft jaw bodies found in the Op 2 stack.']
+    trail.step('softjaw setup: creating with {} jaw bodies'.format(len(jaw_bodies)))
+    inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+    inp.models = jaw_bodies
+    inp.name = ft.SOFTJAW_SETUP
+    setup = cam.setups.add(inp)
+    # Left at the end of the list on purpose: Op 2's stock is "from preceding setup", so a setup
+    # placed right above Op 2 would become Op 2's stock (and moving it there crashed Fusion).
+    op2 = next((x for x in cam.setups if x.name == OP2_NAME), None)
+    trail.step('softjaw setup: stock and WCS')
+    _box_stock(setup, notes)
+    # The Op 2 stack sits turned over in the job (like Op 2 itself), so the jaw tops face world
+    # -Z: same WCS as Op 2, which lands on the jaw top center with Z toward the spindle.
+    if SOFTJAW_FLIP_WCS:
+        # X opposite to Op 1's, as the jaws sit on the machine for cutting.
+        _wcs(setup, 'model', True, notes, design.rootComponent, flip_x=True)
+    else:
+        _wcs(setup, 'model', False, notes)          # 0.28.5 way (clicking setups worked then)
+    if rest:
+        trail.step('softjaw setup: fixtures')
+        _fixtures(setup, rest, notes)
+    if op2 is not None:
+        try:
+            if op2.machine is not None:
+                _assign_machine(setup, op2.machine, notes)
+        except Exception:
+            pass
+    url = ft.job_choices(design).get('softjaw')
+    if url:
+        # Not generated here: generating this setup's toolpaths from QuickStack has crashed
+        # Fusion twice. One click for the user (right-click the setup > Generate).
+        if ft.apply(cam, setup, url, False, notes):
+            notes.append('Toolpaths added but not generated: right-click OP2 Softjaws > Generate.')
+    trail.step('softjaw setup: done')
+    if SOFTJAW_DIAG:
+        _softjaw_diag(cam, design, jaw_bodies, rest, op2)
+        notes.append('TEST build: click QS test 1, 2, 3, 4 in that order, then OP2 Softjaws; tell Claude '
+                     'which is the first one that freezes Fusion.')
+    return notes
+
+
+SOFTJAW_FLIP_WCS = True      # test: is the flipped WCS (0.28.6) what freezes Manufacture?
+SOFTJAW_DIAG = False         # temporary: extra test setups to find what freezes OP2 Softjaws
+
+
+def _softjaw_diag(cam, design, jaw_bodies, rest, op2):
+    """Four extra setups, each adding one piece of OP2 Softjaws, at the end of the list."""
+    steps = ('model only', '+ WCS', '+ stock', '+ fixtures and machine')
+    for n, label in enumerate(steps, 1):
+        try:
+            trail.step('softjaw diag: test {} ({})'.format(n, label))
+            inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+            inp.models = jaw_bodies
+            inp.name = 'QS test {} {}'.format(n, label)
+            st = cam.setups.add(inp)
+            junk = []
+            if n >= 2:
+                _wcs(st, 'model', True, junk, design.rootComponent)
+            if n >= 3:
+                _box_stock(st, junk)
+            if n >= 4:
+                if rest:
+                    _fixtures(st, rest, junk)
+                if op2 is not None and op2.machine is not None:
+                    _assign_machine(st, op2.machine, junk)
+        except Exception as ex:
+            trail.step('softjaw diag: test {} failed: {}'.format(n, ex))

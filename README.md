@@ -1,0 +1,56 @@
+# QuickStack
+
+Fusion add-in: drop a customer STEP, orient it, pick a machine and one of its saved workholding
+stacks, and get a saved job with sized stock, the stack placed and jointed, and an `Op 1` setup
+ready to program. Built on the named-joint-origin idea from Forefront's Fixture Manager (MIT),
+reworked around machines, stacks and stock prep.
+
+## Commands (QUICKSTACK tab, Design and Manufacture workspaces)
+| Command | What it does |
+|---|---|
+| Rig | Click through a plate / vise / jaw / fixture to create its FM_ joint origins (no STEP needed) |
+| Register | Adds the open plate / vise / jaw / fixture design to the library |
+| Machine | A machine: its zero point plates and stock sizing rule |
+| Stack | A named workholding stack for a machine (plate, position, rotation, vise, jaws, seat), optionally with a second vise on the same plate holding one long stock |
+| New Job | Pick a STEP: new Z-up design, part imported, opens Orient |
+| Orient Part | Orient the part, size stock, place the stack, create/update the Prep (dovetail stacks), Op 1 and Op 2 setups, save |
+| Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
+| Soft Jaws | Cut Op 2's soft jaw blanks: zero-clearance pocket from the part, relief corners for the chosen end mill |
+| Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them |
+| Settings | Jobs folder (Fusion), shared library location (disk), dovetail prep template |
+| Help | Opens this guide (help/index.html) in a docked panel |
+
+## Joint origins (each with Z pointing up as the part sits in use)
+| Kind | Joint origins |
+|---|---|
+| Plate | `FM_PlateMount` (bottom), `FM_WCS` (top centre), receivers `FM_ZP_<position>_<pattern>` |
+| Riser | stud `FM_ZP_<pattern>` underneath, receivers `FM_ZP_<position>_<pattern>` on top (sits between plate and vise) |
+| Vise | `FM_Center`, `FM_JawSeat_<pos>1/2` (X toward centre), optional `FM_BaseTop`, stud `FM_ZP_<pattern>` |
+| Chuck | `FM_Center`, one `FM_JawSeat_A1`, stud; jaw counts entered at register |
+| Hard jaw | `FM_Bolt` (matches the seat), `FM_Grip` (where the part sits), optional `FM_GripRev`, `FM_Grip2/3` |
+| Soft jaw | `FM_Bolt`, `FM_Grip`, cut opening entered at register |
+| Fixture | `FM_Mount` (bottom centre of the stock), stud if it goes on a plate |
+
+Vises can carry a **clamping range** per jaw position (e.g. `A 8.3-78, R 60.3-128` mm, A =
+forward, R = reversed). Reversed jaws are turned 180° on their bolt and grip on `FM_GripRev`
+(the 5th Axis V5 jaw has a dovetail on both sides of its rib). Orient keeps the clamp width inside it, cutting a dovetail down to the
+vise max when the stock is wide, and blocks stock the stack can't hold.
+
+Jaws match a vise by **jaw interface** text (case and spaces ignored). Jaws can be *flat* or
+*5th Axis dovetail* (.080 deep, 75% of stock width, .250 min flats): dovetail stock is modeled
+and seats on the jaw tops at the shoulders.
+
+## Prep toolpaths
+Settings > *Dovetail prep template* points at a `.f3dhsm-template` of the shop's prep ops. On
+dovetail jobs Orient applies it to **Prep** and recognises each op by strategy and tool (no
+naming needed): facing as-is; 2D contour with an end mill = flats rough on the dovetail point
+edges, bottom = stock top - dovetail depth, roughing passes sized to the flat; 2D contour with a
+dovetail mill = the shoulder edges; 2D chamfer = the point edges. Re-orienting refreshes the
+selections on the same ops instead of adding new ones.
+
+## tools/RigFixture
+A script that adds the FM_ joint origins to known vendor models, recognised by size: RockLock
+RL96A-4816, a Schunk PKL 160 + RL96A-3613 pallet, Lang Makro-Grip 125 + jaw, 5th Axis V562X, V510X and V510X-NJ + V5 dovetail jaw.
+
+## Tests
+`python -m unittest discover tests` (no Fusion needed: orientation, stock, dovetail, layout, library).

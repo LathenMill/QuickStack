@@ -1,0 +1,409 @@
+"""Rig command: click through a workholding file and get its FM_ joint origins.
+
+Replaces sending STEP files for RigFixture presets: the geometry comes from the user's picks.
+"""
+
+import os
+import traceback
+
+import adsk.core
+import adsk.fusion
+
+from . import names as nm
+from . import rig as R
+from .fusion_register import active_design
+
+CMD_ID = 'QuickStack_Rig'
+_handlers = []
+
+KINDS = [(nm.PLATE, 'Zero point plate'), (nm.RISER, 'Riser'), (nm.VISE, 'Vise'), (nm.HARD_JAW, 'Jaw'),
+         (nm.CARRIAGE, 'Moving carriage'),
+         (nm.FIXTURE, 'Fixture (single mount)')]
+LOC_FILTERS = ('PlanarFaces', 'CircularEdges', 'LinearEdges', 'Vertices', 'SketchPoints',
+               'ConstructionPoints')
+
+# id, label, prompt, kinds, min, max
+PICKS = [
+    ('mount', 'Mount (bottom)', 'Bottom face, or the locating bore/point it sits on', (nm.PLATE, nm.FIXTURE), 1, 1),
+    ('wcs', 'WCS (top center)', 'Top face of the plate', (nm.PLATE,), 1, 1),
+    ('receivers', 'Receivers', 'Each receiver: its circular edge, top face or a point', (nm.PLATE, nm.RISER), 1, 10),
+    ('stud', 'Stud / bottom', 'The bottom face, or click each stud: their average is the pattern center',
+     (nm.VISE, nm.RISER), 1, 8),
+    ('center', 'Vise center', 'Top center of the vise (face, edge or point)', (nm.VISE,), 1, 1),
+    ('seat1', 'Jaw 1 seat', 'Where jaw 1 mounts: a face/edge/point, or both jaw screw holes (averaged)',
+     (nm.VISE,), 1, 4),
+    ('seat2', 'Jaw 2 seat', 'Where jaw 2 mounts: a face/edge/point, or both jaw screw holes (averaged)',
+     (nm.VISE,), 1, 4),
+    ('bolt', 'Bolt (mount)', 'Where the jaw mounts: the same spot as the vise seat, e.g. both screw holes',
+     (nm.HARD_JAW, nm.CARRIAGE), 1, 4),
+    ('jawface', 'Jaw face', 'The face the jaw bolts to (it faces the fixed jaw / the part)',
+     (nm.CARRIAGE,), 1, 1),
+    ('slide', 'Slide (bottom)', 'The carriage\'s bottom face that sits on the vise ways',
+     (nm.CARRIAGE,), 1, 1),
+    ('ways', 'Ways', 'The top face the separate carriage slides on', (nm.VISE,), 1, 1),
+    ('grip', 'Grip', 'Where the part sits: an edge/point, or for a dovetail the 45° face + jaw top face',
+     (nm.HARD_JAW,), 1, 2),
+    ('grip_rev', 'Reverse grip', 'Optional: the grip on the other side when the jaw is turned around',
+     (nm.HARD_JAW,), 0, 2),
+    ('fstud', 'Stud (optional)', 'Optional: the bottom face or each stud, if it mounts on a plate',
+     (nm.FIXTURE,), 0, 8),
+]
+
+
+# What each box is asking for, in plain words: shown as the numbered steps under the picks and
+# as the hover description of each box. Keys are pick ids; (kind, id) overrides per type.
+EXPLAIN = {
+    'up': 'Click a flat face that points UP when this sits on the machine, usually the top face. '
+          'It tells QuickStack which way is up.',
+    'xdir': 'Click a straight edge that runs along machine X: the long way of the plate, or the '
+            'direction the jaws move on a vise.',
+    (nm.HARD_JAW, 'xdir'): 'Click a straight edge that runs along the jaw\'s length (across the vise, '
+                           'parallel to the clamping face).',
+    'pattern': 'The zero-point stud spacing this uses (96 or 52 mm).',
+    'mount': 'Click the bottom face, or the bore / point it locates on. This is where it sits on the '
+             'machine table (or on whatever it mounts to).',
+    (nm.FIXTURE, 'mount'): 'Click where the bottom center of the stock (or part) sits on the fixture: '
+                           'a face, edge or point. The stock is placed there.',
+    'wcs': 'Click the top face of the plate. Its center becomes the plate\'s top-center point.',
+    'receivers': 'Click every receiver hole at its top edge (the circle). Each group of 4 holes on '
+                 'the pattern square becomes one receiver, named Left / Center / Right along X.',
+    'stud': 'Click the bottom face, or click each stud where it meets the bottom. With studs, their '
+            'average is the pattern center, so click all of them.',
+    'center': 'Click the top of the vise body in the middle, halfway between the jaws (a face, edge '
+              'or point there). It marks the vise\'s center.',
+    'seat1': 'Where JAW 1 bolts onto the vise: click both jaw screw holes (their average is used), or '
+             'an edge or point that sits in the middle of where the jaw mounts. On a Kurt-style vise, '
+             'jaw 1 is the FIXED jaw. You\'ll click the same spot on the jaw file as its Bolt. '
+             'Self-centering vise with no seats: click the end of the lead screw on jaw 1\'s side '
+             '(its circular edge).',
+    'seat2': 'Where JAW 2 bolts onto the vise: same as Jaw 1 seat, on the other jaw carrier (or the '
+             'other end of the lead screw on a self-centering vise).',
+    'bolt': 'Where this bolts on: click both screw holes (averaged), or an edge or point in the '
+            'middle of the mounting face. It must be the SAME spot you clicked as the jaw seat on '
+            'the vise, seen from this side.',
+    'jawface': 'Click the face the jaw bolts against (the face that points toward the fixed jaw and '
+               'the part).',
+    'slide': 'Click the carrier\'s bottom face, the one that sits on the vise ways.',
+    'ways': 'Click the top face of the vise ways that the separate carrier slides on.',
+    'grip': 'Where the part sits in the jaw: click the step edge the part sits on (inside corner of '
+            'the step). For a dovetail jaw, click the 45° face AND the jaw top face.',
+    'grip_rev': 'Optional, for jaws that can be turned around: the same as Grip, on the other side '
+                'of the jaw.',
+    'fstud': 'Optional: if it mounts on a zero-point plate, click the bottom face or each stud.',
+}
+
+
+def _html(text):
+    return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+def _explain(kind, pid):
+    return EXPLAIN.get((kind, pid)) or EXPLAIN.get(pid, '')
+
+
+def _ui():
+    return adsk.core.Application.get().userInterface
+
+
+def _vec(p):
+    return (p.x, p.y, p.z)
+
+
+def _normal(face):
+    ok, n = face.evaluator.getNormalAtPoint(face.pointOnFace)
+    return _vec(n)
+
+
+def _location(ent):
+    """A point (cm, root coordinates) for a picked entity."""
+    face = adsk.fusion.BRepFace.cast(ent)
+    if face is not None:
+        return _vec(face.centroid)
+    edge = adsk.fusion.BRepEdge.cast(ent)
+    if edge is not None:
+        g = edge.geometry
+        if hasattr(g, 'center'):
+            return _vec(g.center)
+        s, e = edge.startVertex.geometry, edge.endVertex.geometry
+        return ((s.x + e.x) / 2, (s.y + e.y) / 2, (s.z + e.z) / 2)
+    v = adsk.fusion.BRepVertex.cast(ent)
+    if v is not None:
+        return _vec(v.geometry)
+    sp = adsk.fusion.SketchPoint.cast(ent)
+    if sp is not None:
+        return _vec(sp.worldGeometry)
+    cp = adsk.fusion.ConstructionPoint.cast(ent)
+    if cp is not None:
+        return _vec(cp.geometry)
+    raise R.RigError('Cannot get a location from that pick.')
+
+
+def _center(ents):
+    """Average location of several picks (e.g. each stud of a pattern = the pattern center)."""
+    pts = [_location(e) for e in ents]
+    return tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+
+
+def _grip_point(ents, up):
+    """One pick = its location; two planar faces = the line where they meet (dovetail)."""
+    if len(ents) == 1:
+        return _location(ents[0])
+    faces = [adsk.fusion.BRepFace.cast(e) for e in ents]
+    if any(f is None for f in faces):
+        raise R.RigError('For a dovetail grip pick two flat faces: the jaw top and the 45° face.')
+    from . import orient as om
+    a, b = faces
+    na, nb = _normal(a), _normal(b)
+    top, flank = (a, b) if abs(om.dot(na, up)) > abs(om.dot(nb, up)) else (b, a)
+    return R.grip_from_faces((_vec(top.centroid), _normal(top)), (_vec(flank.centroid), _normal(flank)))
+
+
+class _Controller(object):
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.inputs = cmd.commandInputs
+
+    def build(self):
+        i = self.inputs
+        dd = i.addDropDownCommandInput('kind', 'Type', adsk.core.DropDownStyles.TextListDropDownStyle)
+        for k, (key, label) in enumerate(KINDS):
+            dd.listItems.add(label, key == nm.VISE)
+        up = i.addSelectionInput('up', 'Up', 'Click a flat face that points up (usually the top face)')
+        up.addSelectionFilter('PlanarFaces')
+        up.setSelectionLimits(1, 1)
+        xs = i.addSelectionInput('xdir', 'X along', 'Click a straight edge along machine X')
+        xs.addSelectionFilter('LinearEdges')
+        xs.setSelectionLimits(1, 1)
+        pat = i.addDropDownCommandInput('pattern', 'Stud pattern', adsk.core.DropDownStyles.TextListDropDownStyle)
+        pat.listItems.add('96', True)
+        pat.listItems.add('52', False)
+        for pid, label, prompt, kinds, lo, hi in PICKS:
+            s = i.addSelectionInput(pid, label, prompt)
+            for f in LOC_FILTERS:
+                s.addSelectionFilter(f)
+            s.setSelectionLimits(lo, hi)
+        i.addBoolValueInput('reversible', 'Jaws can be reversed (add R seats)', True, '', False)
+        i.addBoolValueInput('separate', 'Jaw 2 rides on a separate carriage file', True, '', False)
+        i.addTextBoxCommandInput('help', 'What to click', '', 14, True)
+        self.cmd.setDialogInitialSize(460, 760)
+        self._show()
+
+    def _kind(self):
+        name = self.inputs.itemById('kind').selectedItem.name
+        return next(k for k, label in KINDS if label == name)
+
+    def _show(self):
+        kind, i = self._kind(), self.inputs
+        for pid, label, prompt, kinds, lo, hi in PICKS:
+            inp = i.itemById(pid)
+            inp.isVisible = kind in kinds
+            # Fusion enforces selection minimums even on hidden boxes, which would keep OK grey.
+            inp.setSelectionLimits(lo if kind in kinds else 0, hi)
+        sep = kind == nm.VISE and i.itemById('separate').value
+        i.itemById('separate').isVisible = kind == nm.VISE
+        i.itemById('seat2').isVisible = kind == nm.VISE and not sep
+        i.itemById('seat2').setSelectionLimits(1 if kind == nm.VISE and not sep else 0, 4)
+        i.itemById('ways').isVisible = sep
+        i.itemById('ways').setSelectionLimits(1 if sep else 0, 1)
+        i.itemById('pattern').isVisible = kind in (nm.PLATE, nm.RISER, nm.VISE, nm.FIXTURE)
+        xs = i.itemById('xdir')
+        xs.isVisible = kind != nm.CARRIAGE
+        xs.setSelectionLimits(0 if kind == nm.CARRIAGE else 1, 1)
+        i.itemById('reversible').isVisible = kind == nm.VISE
+        steps = []
+        for pid in ['up', 'xdir', 'pattern'] + [p[0] for p in PICKS]:
+            inp = i.itemById(pid)
+            if inp is None or not inp.isVisible:
+                continue
+            txt = _explain(kind, pid)
+            try:
+                inp.tooltip = inp.name
+                inp.tooltipDescription = txt
+            except Exception:
+                pass
+            steps.append('{}. {}: {}'.format(len(steps) + 1, inp.name, txt))
+        tip = {
+            nm.PLATE: 'Rig the plate as it sits on the table. Hide anything that isn\'t the plate so '
+                      'clicks land on the right faces.',
+            nm.RISER: 'Rig it as it sits on the plate. The top receiver is where the vise studs go.',
+            nm.VISE: 'Self-centering vise without jaw seats (e.g. Lang): use the two ends of the lead '
+                     'screw as Jaw 1 and Jaw 2 seats. Both jaws are slid to the opening, so where the '
+                     'seat sits along the screw doesn\'t matter, but its height and centerline do: check '
+                     'the jaws sit right with Library > Show in 3D. (Not for Kurt-style vises: there the '
+                     'fixed jaw stays exactly on its seat.) If the model has the jaws built in, hide or '
+                     'delete them first. '
+                     'If jaw 2 rides on a separate carrier file, tick that box and click the Ways '
+                     'instead of Jaw 2 seat.',
+            nm.HARD_JAW: 'Rig one jaw as it sits on the vise. Bolt here must be the same spot as the '
+                         'jaw seat you clicked on the vise.',
+            nm.FIXTURE: 'A fixture holds the stock in one fixed spot (no moving jaws). If it sits on a '
+                        'zero-point plate, also click its studs so it lands on the plate.',
+            nm.CARRIAGE: 'The carrier\'s Bolt must be the same spot as the jaw seat on the vise and '
+                         'the Bolt on the jaw.',
+        }[kind]
+        i.itemById('help').formattedText = '<br><br>'.join(
+            [_html(x) for x in steps] + ['<b>Tip:</b> ' + _html(tip)])
+
+    def changed(self, inp):
+        if inp.id in ('kind', 'separate'):
+            self._show()
+
+    def _ents(self, pid):
+        s = self.inputs.itemById(pid)
+        return [s.selection(k).entity for k in range(s.selectionCount)]
+
+    def valid(self):
+        kind, i = self._kind(), self.inputs
+        if not i.itemById('up').selectionCount:
+            return False
+        if kind != nm.CARRIAGE and not i.itemById('xdir').selectionCount:
+            return False
+        sep = kind == nm.VISE and i.itemById('separate').value
+        for pid, label, prompt, kinds, lo, hi in PICKS:
+            if kind not in kinds:
+                continue
+            need = lo
+            if pid == 'seat2' and sep:
+                need = 0
+            if pid == 'ways':
+                need = 1 if sep else 0
+            if i.itemById(pid).selectionCount < need:
+                return False
+        return True
+
+    def execute(self):
+        from .fusion_job import _seat_origin
+        design = active_design()
+        root = design.rootComponent
+        if design.attributes.itemByName('QuickStack', 'job'):
+            if _ui().messageBox('This looks like a QuickStack job, not a workholding file. Rig it anyway?',
+                                'QuickStack Rig', adsk.core.MessageBoxButtonTypes.YesNoButtonType) \
+                    != adsk.core.DialogResults.DialogYes:
+                return
+        kind = self._kind()
+        up = _normal(adsk.fusion.BRepFace.cast(self._ents('up')[0]))
+        picks = {'up': up}
+        if kind != nm.CARRIAGE:
+            edge = adsk.fusion.BRepEdge.cast(self._ents('xdir')[0])
+            picks['x'] = tuple(b - a for a, b in zip(_vec(edge.startVertex.geometry),
+                                                     _vec(edge.endVertex.geometry)))
+        try:
+            if kind == nm.PLATE:
+                picks['mount'] = _location(self._ents('mount')[0])
+                picks['wcs'] = _location(self._ents('wcs')[0])
+                picks['receivers'] = [_location(e) for e in self._ents('receivers')]
+            elif kind == nm.RISER:
+                picks['stud'] = _center(self._ents('stud'))
+                picks['receivers'] = [_location(e) for e in self._ents('receivers')]
+            elif kind == nm.VISE:
+                picks['stud'] = _center(self._ents('stud'))
+                picks['center'] = _location(self._ents('center')[0])
+                picks['seat1'] = _center(self._ents('seat1'))
+                if self.inputs.itemById('separate').value:
+                    picks['ways'] = _location(self._ents('ways')[0])
+                else:
+                    picks['seat2'] = _center(self._ents('seat2'))
+            elif kind == nm.CARRIAGE:
+                picks['bolt'] = _center(self._ents('bolt'))
+                picks['face_normal'] = _normal(adsk.fusion.BRepFace.cast(self._ents('jawface')[0]))
+                picks['slide'] = _location(self._ents('slide')[0])
+            elif kind == nm.HARD_JAW:
+                picks['bolt'] = _center(self._ents('bolt'))
+                picks['grip'] = _grip_point(self._ents('grip'), up)
+                rev = self._ents('grip_rev')
+                picks['grip_rev'] = _grip_point(rev, up) if rev else None
+            else:
+                picks['mount'] = _location(self._ents('mount')[0])
+                st = self._ents('fstud')
+                picks['stud'] = _center(st) if st else None
+            pattern = self.inputs.itemById('pattern').selectedItem.name
+            plan = R.plan(kind, picks, pattern, self.inputs.itemById('reversible').value)
+        except R.RigError as ex:
+            _ui().messageBox(str(ex), 'QuickStack Rig: nothing created')
+            return
+
+        made, errors = [], []
+        if kind in (nm.PLATE, nm.RISER):
+            # Re-rigging: receivers that are no longer in the plan (e.g. FM_ZP_P1..P4) are removed.
+            stale = [jo for jo in root.jointOrigins
+                     if nm.plate_receivers([jo.name]) and jo.name not in plan]
+            for jo in stale:
+                for sk in list(root.sketches):
+                    if sk.name == 'QS rig ' + jo.name:
+                        sk.deleteMe()
+                made.append('removed old ' + jo.name)
+                jo.deleteMe()
+        for name, (origin, xd, zd) in plan.items():
+            for jo in list(root.jointOrigins):
+                if jo.name == name:
+                    jo.deleteMe()
+            for sk in list(root.sketches):
+                if sk.name == 'QS rig ' + name:
+                    sk.deleteMe()
+            jo, err = _seat_origin(root, origin, xd, zd, sketch_name='QS rig ' + name, jo_name=name)
+            (made if jo is not None else errors).append(name if jo is not None else '{}: {}'.format(name, err))
+        msg = 'Created {} joint origins:\n  {}'.format(len(made), '\n  '.join(made))
+        if errors:
+            msg += '\n\nNot created:\n  ' + '\n  '.join(errors)
+        msg += '\n\nCheck the triads (Z up, X as expected), save, then click Register.'
+        _ui().messageBox(msg, 'QuickStack Rig')
+
+
+class _Created(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        try:
+            ctl = _Controller(args.command)
+            ctl.build()
+
+            class Changed(adsk.core.InputChangedEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.changed(a.input)
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc())
+
+            class Validate(adsk.core.ValidateInputsEventHandler):
+                def notify(self, a):
+                    try:
+                        a.areInputsValid = ctl.valid()
+                    except Exception:
+                        a.areInputsValid = False
+
+            class Execute(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.execute()
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc(), 'QuickStack Rig')
+
+            hs = [Changed(), Validate(), Execute()]
+            args.command.inputChanged.add(hs[0])
+            args.command.validateInputs.add(hs[1])
+            args.command.execute.add(hs[2])
+            _handlers.extend(hs)
+        except Exception:
+            _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+def start(panel, resources):
+    ui = _ui()
+    cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
+        CMD_ID, 'Rig', 'Click through a plate, vise, jaw or fixture to create its FM_ joint origins.',
+        os.path.join(resources, 'rig'))
+    h = _Created()
+    cd.commandCreated.add(h)
+    _handlers.append(h)
+    ctrl = panel.controls.itemById(CMD_ID) or panel.controls.addCommand(cd)
+    ctrl.isPromoted = True
+
+
+def stop(panel):
+    ui = _ui()
+    if panel:
+        c = panel.controls.itemById(CMD_ID)
+        if c:
+            c.deleteMe()
+    cd = ui.commandDefinitions.itemById(CMD_ID)
+    if cd:
+        cd.deleteMe()
+    _handlers.clear()

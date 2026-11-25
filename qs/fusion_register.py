@@ -1,0 +1,354 @@
+"""Register command: add the active workholding design to the QuickStack library."""
+
+import json
+import os
+import traceback
+
+import adsk.core
+import adsk.fusion
+
+from . import names as nm
+from .library import Library, LibraryError, DEFAULT_PATH
+
+ADDIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_PATH = os.path.join(ADDIN_DIR, 'config.json')
+
+CMD_ID = 'QuickStack_Register'
+
+def active_design():
+    """The active document's design, whichever workspace (Design or Manufacture) is showing."""
+    app = adsk.core.Application.get()
+    d = adsk.fusion.Design.cast(app.activeProduct)
+    if d is not None:
+        return d
+    try:
+        return adsk.fusion.Design.cast(app.activeDocument.products.itemByProductType('DesignProductType'))
+    except Exception:
+        return None
+
+_handlers = []  # Fusion drops event handlers that aren't referenced
+
+
+# ------------------------------------------------------------------ config
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(cfg):
+    with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, indent=2)
+
+
+def library_path():
+    cfg = load_config()
+    if cfg.get('hub_library') and cfg.get('hub_library_folder_id'):
+        from .fusion_hublib import CACHE
+        return CACHE
+    return cfg.get('library_path') or DEFAULT_PATH
+
+
+def open_library():
+    """The library, from Fusion (hub folder) when Settings says so, else from disk."""
+    cfg = load_config()
+    if cfg.get('hub_library') and cfg.get('hub_library_folder_id'):
+        from . import fusion_hublib
+        path, ro = fusion_hublib.fetch(cfg)
+        lib = Library(path)
+        lib.read_only = ro
+        lib.after_save.append(fusion_hublib.queue_upload)
+        return lib
+    return Library(cfg.get('library_path') or DEFAULT_PATH)
+
+
+# ------------------------------------------------------------------ reading the design
+
+def joint_origin_keys(design):
+    """Names of every joint origin: 'FM_X' at top level, 'Occ:FM_X' inside occurrences."""
+    root = design.rootComponent
+    keys = [jo.name for jo in root.jointOrigins]
+    for occ in root.allOccurrences:
+        for jo in occ.component.jointOrigins:
+            keys.append('{}:{}'.format(occ.name, jo.name))
+    return keys
+
+
+def loose_occurrences(design):
+    """Top-level occurrences that will not move with the design (not grounded, no joint)."""
+    root = design.rootComponent
+    jointed = set()
+    for j in list(root.joints) + list(root.asBuiltJoints):
+        for side in ('occurrenceOne', 'occurrenceTwo'):
+            try:
+                occ = getattr(j, side)   # raises when that side is the root/ground
+            except Exception:
+                occ = None
+            if occ:
+                jointed.add(occ.name)
+    return [o.name for o in root.occurrences
+            if not o.isGrounded and not o.isGroundToParent and o.name not in jointed]
+
+
+def configuration_table(design):
+    """Name and row count of the design's configuration table, or None if it has none.
+
+    Design.isConfiguredDesign alone gave false positives on plain imported designs, so
+    only an actual top table counts."""
+    try:
+        table = design.configurationTopTable
+    except Exception:
+        return None
+    if table is None:
+        return None
+    try:
+        rows = table.rows.count
+    except Exception:
+        rows = '?'
+    try:
+        name = table.name
+    except Exception:
+        name = 'configuration table'
+    return '{} ({} rows)'.format(name, rows)
+
+
+# ------------------------------------------------------------------ command
+
+KIND_ITEMS = [(k, nm.KIND_LABELS[k]) for k in nm.KINDS]
+
+
+class _Created(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        try:
+            _build(args.command)
+        except Exception:
+            adsk.core.Application.get().userInterface.messageBox(traceback.format_exc())
+
+
+def _build(cmd):
+    app = adsk.core.Application.get()
+    design = active_design()
+    inputs = cmd.commandInputs
+    if design is None:
+        inputs.addTextBoxCommandInput('err', '', 'Open a workholding design first.', 2, True)
+        cmd.isOKButtonVisible = False
+        return
+    doc = app.activeDocument
+    keys = joint_origin_keys(design)
+    fm_keys = sorted(k for k in keys if nm.leaf(k).upper().startswith('FM_'))
+    guess = nm.suggest_kind(fm_keys)
+
+    lib = open_library()
+    existing = lib.item(doc.dataFile.id) if doc.dataFile else None
+    if existing:
+        guess = existing['kind']
+
+    kind = inputs.addDropDownCommandInput('kind', 'Type', adsk.core.DropDownStyles.TextListDropDownStyle)
+    for k, label in KIND_ITEMS:
+        kind.listItems.add(label, k == guess)
+    inputs.addStringValueInput('name', 'Name', existing['name'] if existing else doc.name)
+    inputs.addStringValueInput('iface', 'Jaw interface',
+                               existing.get('jaw_interface', '') if existing else '')
+    grip_dd = inputs.addDropDownCommandInput('grip', 'Grip', adsk.core.DropDownStyles.TextListDropDownStyle)
+    cur_grip = nm.grip_of(existing)['type'] if existing else nm.GRIP_FLAT
+    for gk, glabel in nm.GRIP_LABELS.items():
+        grip_dd.listItems.add(glabel, gk == cur_grip)
+    car = inputs.addDropDownCommandInput('carriage', 'Moving carriage', adsk.core.DropDownStyles.TextListDropDownStyle)
+    carriages = {c['name']: c['urn'] for c in lib.of_kind(nm.CARRIAGE)}
+    cur_car = next((n for n, u in carriages.items() if existing and existing.get('carriage') == u), '(none)')
+    for lab in ['(none)'] + sorted(carriages):
+        car.listItems.add(lab, lab == cur_car)
+    state_carriages = carriages
+    inputs.addBoolValueInput('centering', 'Self-centering (both jaws move)', True, '',
+                             (existing or {}).get('centering', True))
+    rng = inputs.addStringValueInput('ranges', 'Clamping range (mm)',
+                                     nm.format_ranges((existing or {}).get('ranges_cm')))
+    rng.tooltip = ('Per jaw position, as the vendor lists it, e.g. "A 8.3-78, R 60.3-128" '
+                   '(A = jaws forward, R = jaws reversed). For dovetail jaws this is the dovetail width.')
+    inputs.addStringValueInput('counts', 'Jaw counts (chuck)',
+                               ', '.join(str(c) for c in existing.get('jaw_counts', [])) if existing else '3')
+    inputs.addValueInput('opening', 'Cut opening (soft jaw)', 'mm',
+                         adsk.core.ValueInput.createByReal((existing or {}).get('cut_opening_cm', 2.54)))
+    inputs.addStringValueInput('notes', 'Notes', existing.get('notes', '') if existing else '')
+    inputs.addTextBoxCommandInput('found', 'Joint origins', '', 6, True)
+    inputs.addTextBoxCommandInput('check', 'Check', '', 4, True)
+    inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True)
+
+    cmd.setDialogInitialSize(420, 520)
+    state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages,
+             'existing': existing is not None}
+
+    on_change = _Changed(state)
+    cmd.inputChanged.add(on_change)
+    on_validate = _Validate(state)
+    cmd.validateInputs.add(on_validate)
+    on_exec = _Execute(state)
+    cmd.execute.add(on_exec)
+    _handlers.extend([on_change, on_validate, on_exec])
+    _refresh(inputs, state)
+
+
+def _grip(inputs):
+    label = inputs.itemById('grip').selectedItem.name
+    if label == nm.GRIP_LABELS[nm.GRIP_DOVETAIL]:
+        return {k: v for k, v in nm.DOVETAIL_5TH_AXIS.items() if k != 'label'}
+    return None
+
+
+def _kind(inputs):
+    label = inputs.itemById('kind').selectedItem.name
+    return next(k for k, lab in KIND_ITEMS if lab == label)
+
+
+def _problems(inputs, state):
+    """(errors, warnings) for the current dialog values."""
+    kind = _kind(inputs)
+    errs = list(nm.validate(kind, state['fm_keys']))
+    warns = []
+    doc, design = state['doc'], state['design']
+    if doc.dataFile is None:
+        errs.insert(0, 'Save this design first (it needs a URN).')
+    elif doc.isModified:
+        warns.append('Unsaved changes: save first, or jobs will insert the last saved version.')
+    table = configuration_table(design)
+    if table:
+        errs.append('This design has a configuration table: {}. Save it as an ordinary design '
+                    '(no configurations) and register that.'.format(table))
+    if kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW) and not inputs.itemById('iface').value.strip():
+        errs.append('Enter a jaw interface, the same text on the vise and its jaws (e.g. "Makro-Grip 125").')
+    if kind == nm.CHUCK:
+        try:
+            nm.parse_jaw_counts(inputs.itemById('counts').value)
+        except ValueError as ex:
+            errs.append(str(ex))
+    if kind in nm.JAWED:
+        try:
+            ranges = nm.parse_ranges(inputs.itemById('ranges').value)
+            seats = nm.jaw_seats(state['fm_keys'])
+            missing = [p for p in ranges if p not in seats]
+            if missing:
+                errs.append('Clamping range for jaw position {} but no FM_JawSeat_{}1/2 in the file. '
+                            'Re-run RigFixture to add the reversed seats.'.format(missing[0], missing[0]))
+            elif not ranges:
+                warns.append('No clamping range: jobs won\'t check that the stock fits this vise.')
+        except ValueError as ex:
+            errs.append(str(ex))
+    loose = loose_occurrences(design)
+    if loose:
+        errs.append('Not grounded (would stay behind when the fixture moves): ' + ', '.join(loose))
+    return errs, warns
+
+
+def _refresh(inputs, state):
+    kind = _kind(inputs)
+    inputs.itemById('iface').isVisible = kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW)
+    inputs.itemById('counts').isVisible = kind == nm.CHUCK
+    inputs.itemById('grip').isVisible = kind == nm.HARD_JAW
+    inputs.itemById('ranges').isVisible = kind in nm.JAWED
+    inputs.itemById('centering').isVisible = kind == nm.VISE
+    inputs.itemById('carriage').isVisible = kind == nm.VISE
+    inputs.itemById('opening').isVisible = kind == nm.SOFT_JAW
+    found = state['fm_keys']
+    inputs.itemById('found').text = '\n'.join(found) if found else 'No FM_ joint origins found.'
+    errs, warns = _problems(inputs, state)
+    lines = ['✖ ' + e for e in errs] + ['⚠ ' + w for w in warns]
+    if not errs:
+        lines.insert(0, '✔ Ready to {}.'.format('update' if state['existing'] else 'register'))
+    inputs.itemById('check').text = '\n'.join(lines)
+
+
+class _Changed(adsk.core.InputChangedEventHandler):
+    def __init__(self, state):
+        super().__init__()
+        self.state = state
+
+    def notify(self, args):
+        try:
+            _refresh(args.inputs, self.state)
+        except Exception:
+            pass
+
+
+class _Validate(adsk.core.ValidateInputsEventHandler):
+    def __init__(self, state):
+        super().__init__()
+        self.state = state
+
+    def notify(self, args):
+        try:
+            args.areInputsValid = not _problems(args.inputs, self.state)[0]
+        except Exception:
+            args.areInputsValid = False
+
+
+class _Execute(adsk.core.CommandEventHandler):
+    def __init__(self, state):
+        super().__init__()
+        self.state = state
+
+    def notify(self, args):
+        ui = adsk.core.Application.get().userInterface
+        try:
+            inputs = args.command.commandInputs
+            kind = _kind(inputs)
+            lib = open_library()
+            counts = nm.parse_jaw_counts(inputs.itemById('counts').value) if kind == nm.CHUCK else None
+            entry = lib.register(
+                urn=self.state['doc'].dataFile.id,
+                name=inputs.itemById('name').value,
+                kind=kind,
+                joint_origins=self.state['fm_keys'],
+                jaw_interface=inputs.itemById('iface').value,
+                jaw_counts=counts,
+                cut_opening_cm=inputs.itemById('opening').value if kind == nm.SOFT_JAW else None,
+                notes=inputs.itemById('notes').value,
+                grip=_grip(inputs) if kind == nm.HARD_JAW else None,
+                ranges_cm=nm.parse_ranges(inputs.itemById('ranges').value) if kind in nm.JAWED else None,
+                centering=inputs.itemById('centering').value,
+                carriage=self.state['carriages'].get(inputs.itemById('carriage').selectedItem.name)
+                if kind == nm.VISE else None)
+            lib.save()
+            broken = lib.broken_stacks()
+            msg = '{} "{}" as {}.\n\nLibrary: {}'.format(
+                'Updated' if self.state['existing'] else 'Registered', entry['name'],
+                nm.KIND_LABELS[kind].lower(), lib.path)
+            if broken:
+                msg += '\n\nStacks that no longer check out:\n' + '\n'.join(
+                    '{}: {}'.format(k, '; '.join(v)) for k, v in broken.items())
+            ui.messageBox(msg, 'QuickStack')
+        except LibraryError as ex:
+            ui.messageBox(str(ex), 'QuickStack: not registered')
+        except Exception:
+            ui.messageBox(traceback.format_exc(), 'QuickStack')
+
+
+# ------------------------------------------------------------------ start / stop
+
+def start(panel, resources):
+    ui = adsk.core.Application.get().userInterface
+    cmd_def = ui.commandDefinitions.itemById(CMD_ID)
+    if cmd_def is None:
+        cmd_def = ui.commandDefinitions.addButtonDefinition(
+            CMD_ID, 'Register Workholding',
+            'Add the active plate, vise, chuck, jaw or fixture design to the QuickStack library.',
+            os.path.join(resources, 'register'))
+    on_created = _Created()
+    cmd_def.commandCreated.add(on_created)
+    _handlers.append(on_created)
+    ctrl = panel.controls.itemById(CMD_ID) or panel.controls.addCommand(cmd_def)
+    ctrl.isPromoted = True
+
+
+def stop(panel):
+    ui = adsk.core.Application.get().userInterface
+    if panel:
+        ctrl = panel.controls.itemById(CMD_ID)
+        if ctrl:
+            ctrl.deleteMe()
+    cmd_def = ui.commandDefinitions.itemById(CMD_ID)
+    if cmd_def:
+        cmd_def.deleteMe()
+    _handlers.clear()

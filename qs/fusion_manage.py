@@ -1,0 +1,333 @@
+"""Library command: look through stacks, machines and workholding; rename, duplicate, delete."""
+
+import os
+import traceback
+
+import adsk.core
+import adsk.fusion
+
+from . import names as nm
+from .library import Library, LibraryError
+from .fusion_register import library_path, open_library
+
+CMD_ID = 'QuickStack_Library'
+_handlers = []
+
+ST_SHOW = 'Show in 3D (opens a new design)'
+ST_RENAME, ST_DUP, ST_DEL = 'Rename to the name above', 'Duplicate as the name above', 'Delete this stack'
+M_RENAME, M_DEL, M_DEL_ALL = 'Rename to the name above', 'Delete this machine', 'Delete this machine and its stacks'
+W_RENAME, W_DEL = 'Rename to the name above', 'Remove from the library (the Fusion file is kept)'
+NOTHING = 'Nothing'
+
+
+def _ui():
+    return adsk.core.Application.get().userInterface
+
+
+def _fill(dd, labels, pick=None):
+    dd.listItems.clear()
+    for k, lab in enumerate(labels):
+        dd.listItems.add(lab, lab == pick if pick in labels else k == 0)
+
+
+def _sel(inputs, key):
+    item = inputs.itemById(key).selectedItem
+    return item.name if item else None
+
+
+def _len(cm):
+    return '{:.4f} in'.format(cm / 2.54)
+
+
+class _Controller(object):
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.inputs = cmd.commandInputs
+        self.lib = open_library()
+        self.pending_show = None
+
+    # ---------------------------------------------------------- labels
+
+    def _stack_labels(self):
+        out = {}
+        for st in self.lib.stacks.values():
+            m = self.lib.machines.get(st['machine'], {})
+            out['{} › {}'.format(m.get('name', '?'), st['name'])] = st['id']
+        return dict(sorted(out.items(), key=lambda kv: kv[0].lower()))
+
+    def _machine_labels(self):
+        return {m['name']: m['id'] for m in self.lib.machine_list()}
+
+    def _item_labels(self):
+        out = {}
+        for e in self.lib.workholding.values():
+            out['{}  ({})'.format(e['name'], nm.KIND_LABELS.get(e['kind'], e['kind']).split(' (')[0])] = e['urn']
+        return dict(sorted(out.items(), key=lambda kv: kv[0].lower()))
+
+    # ---------------------------------------------------------- build
+
+    def build(self):
+        i = self.inputs
+        dd = adsk.core.DropDownStyles.TextListDropDownStyle
+        self.stack_map, self.machine_map, self.item_map = (
+            self._stack_labels(), self._machine_labels(), self._item_labels())
+
+        t = i.addTabCommandInput('t_stacks', 'Stacks').children
+        _fill(t.addDropDownCommandInput('st_sel', 'Stack', dd), list(self.stack_map) or ['(none)'])
+        t.addTextBoxCommandInput('st_info', '', '', 9, True)
+        t.addStringValueInput('st_name', 'Name', '')
+        _fill(t.addDropDownCommandInput('st_act', 'On OK', dd), [NOTHING, ST_SHOW, ST_RENAME, ST_DUP, ST_DEL])
+        op = t.addValueInput('st_open', 'Jaw opening', self._units(), adsk.core.ValueInput.createByReal(0))
+        op.tooltip = 'How far apart the jaws are in the 3D view: the width they would be clamping.'
+        op.isVisible = False
+
+        t = i.addTabCommandInput('t_machines', 'Machines').children
+        _fill(t.addDropDownCommandInput('m_sel', 'Machine', dd), list(self.machine_map) or ['(none)'])
+        t.addTextBoxCommandInput('m_info', '', '', 7, True)
+        t.addStringValueInput('m_name', 'Name', '')
+        _fill(t.addDropDownCommandInput('m_act', 'On OK', dd), [NOTHING, M_RENAME, M_DEL, M_DEL_ALL])
+
+        t = i.addTabCommandInput('t_items', 'Workholding').children
+        _fill(t.addDropDownCommandInput('w_sel', 'Item', dd), list(self.item_map) or ['(none)'])
+        t.addTextBoxCommandInput('w_info', '', '', 8, True)
+        t.addStringValueInput('w_name', 'Name', '')
+        _fill(t.addDropDownCommandInput('w_act', 'On OK', dd), [NOTHING, W_RENAME, W_DEL])
+
+        i.addTextBoxCommandInput('lib', '', 'Library: ' + self.lib.path, 2, True)
+        self.cmd.setDialogInitialSize(460, 520)
+        self._show_stack()
+        self._show_machine()
+        self._show_item()
+
+    def _units(self):
+        try:
+            d = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct)
+            return d.unitsManager.defaultLengthUnits
+        except Exception:
+            return 'in'
+
+    def _default_opening(self, st):
+        """Middle of the stack's clamping range, else 2 in."""
+        r = self.lib.clamp_range(st) if st else None
+        return (r[0] + r[1]) / 2.0 if r else 2 * 2.54
+
+    # ---------------------------------------------------------- details
+
+    def _show_stack(self):
+        i = self.inputs
+        sid = self.stack_map.get(_sel(i, 'st_sel'))
+        st = self.lib.stacks.get(sid)
+        if st is None:
+            i.itemById('st_info').text = 'No stacks yet. Make one with the Stack button.'
+            i.itemById('st_name').value = ''
+            return
+        name = lambda urn: (self.lib.item(urn) or {}).get('name', 'missing!')
+        lines = ['Machine: ' + self.lib.machines.get(st['machine'], {}).get('name', 'missing!')]
+        p = st.get('plate')
+        if p:
+            lines.append('Plate: {} · {} {} · {}°'.format(name(p['urn']), p['position'], p['pattern'],
+                                                           p.get('rotation', 0)))
+        if st.get('riser'):
+            lines.append('Riser: {} · vise on {} {} · vise rotation {}°'.format(
+                name(st['riser']['urn']), st['riser']['position'], st['riser']['pattern'],
+                st['riser'].get('rotation', 0)))
+        if st.get('plate2'):
+            lines.append('Second vise: {} · {}°'.format(st['plate2']['position'], st['plate2'].get('rotation', 0)))
+        lines.append('Workholding: ' + name(st['fixture']))
+        j = st.get('jaws')
+        if j:
+            lines.append('Jaws: {} · position {} · {}{}'.format(
+                name(j['urn']), j['position'], nm.SEAT_LABELS.get(j.get('seat'), j.get('seat')),
+                ' · reversed' if j.get('reversed') else ''))
+        off = st.get('offsets') or {}
+        if any(abs(off.get(k, 0)) > 1e-9 for k in ('x_cm', 'y_cm', 'z_cm', 'rot_deg')):
+            lines.append('Offsets: X {} Y {} Z {} rot {}°'.format(
+                _len(off.get('x_cm', 0)), _len(off.get('y_cm', 0)), _len(off.get('z_cm', 0)),
+                off.get('rot_deg', 0)))
+        errs = self.lib.check_stack(st)
+        lines.append('✔ Checks out' if not errs else '✖ ' + '\n✖ '.join(errs))
+        i.itemById('st_info').text = '\n'.join(lines)
+        i.itemById('st_name').value = st['name']
+        i.itemById('st_open').value = self._default_opening(st)
+
+    def _show_machine(self):
+        i = self.inputs
+        m = self.lib.machines.get(self.machine_map.get(_sel(i, 'm_sel')))
+        if m is None:
+            i.itemById('m_info').text = 'No machines yet. Make one with the Machine button.'
+            i.itemById('m_name').value = ''
+            return
+        rule = m.get('stock', {})
+        plates = [(self.lib.item(u) or {}).get('name', 'missing!') for u in m.get('plates', [])]
+        stacks = [s['name'] for s in self.lib.stacks_for(m['id'])]
+        i.itemById('m_info').text = '\n'.join([
+            'Plates: ' + (', '.join(plates) or 'none'),
+            'Stock: per side {}, top {}, bottom {}, round to {}'.format(
+                _len(rule.get('xy_cm', 0)), _len(rule.get('top_cm', 0)), _len(rule.get('bottom_cm', 0)),
+                _len(rule.get('round_cm', 0))),
+            'Fusion machine: ' + (self._machine_label(m.get('fusion_machine')) or 'not set'),
+            'Stacks ({}): {}'.format(len(stacks), ', '.join(stacks) or 'none')])
+        i.itemById('m_name').value = m['name']
+
+    def _show_item(self):
+        i = self.inputs
+        e = self.lib.item(self.item_map.get(_sel(i, 'w_sel')))
+        if e is None:
+            i.itemById('w_info').text = 'Nothing registered yet. Open a design and click Register.'
+            i.itemById('w_name').value = ''
+            return
+        stacks, machines = self.lib.users_of(e['urn'])
+        lines = ['Type: ' + nm.KIND_LABELS.get(e['kind'], e['kind'])]
+        if e.get('jaw_interface'):
+            lines.append('Jaw interface: ' + e['jaw_interface'])
+        if e['kind'] == nm.HARD_JAW:
+            lines.append('Grip: ' + nm.GRIP_LABELS[nm.grip_of(e)['type']])
+        if e['kind'] == nm.VISE:
+            lines.append('Jaws: ' + ('self-centering' if e.get('centering', True) else 'fixed jaw 1 (Kurt-style)'))
+            if e.get('carriage'):
+                lines.append('Moving carriage: ' + (self.lib.item(e['carriage']) or {}).get('name', 'missing!'))
+        if e.get('ranges_cm'):
+            lines.append('Clamping range (mm): ' + nm.format_ranges(e['ranges_cm']))
+        lines.append('Joint origins: ' + ', '.join(e.get('joint_origins', [])))
+        lines.append('Used by stacks: ' + (', '.join(stacks) or 'none'))
+        if machines:
+            lines.append('Plate on machines: ' + ', '.join(machines))
+        lines.append('Registered {} · updated {}'.format(e.get('added', '?'), e.get('updated', '?')))
+        i.itemById('w_info').text = '\n'.join(lines)
+        i.itemById('w_name').value = e['name']
+
+    def _machine_label(self, url):
+        if not url:
+            return None
+        try:
+            from . import fusion_machinelib
+            return fusion_machinelib.label_for(url) or 'set (not found in this library)'
+        except Exception:
+            return 'set'
+
+    def changed(self, inp):
+        if inp.id == 'st_sel':
+            self._show_stack()
+        elif inp.id == 'st_act':
+            self.inputs.itemById('st_open').isVisible = _sel(self.inputs, 'st_act') == ST_SHOW
+        elif inp.id == 'm_sel':
+            self._show_machine()
+        elif inp.id == 'w_sel':
+            self._show_item()
+
+    # ---------------------------------------------------------- apply
+
+    def _active(self):
+        for tab in ('t_stacks', 't_machines', 't_items'):
+            if self.inputs.itemById(tab).isActive:
+                return tab
+        return 't_stacks'
+
+    def execute(self):
+        i, lib, tab = self.inputs, self.lib, self._active()
+        msg = None
+        if tab == 't_stacks':
+            act, sid = _sel(i, 'st_act'), self.stack_map.get(_sel(i, 'st_sel'))
+            name = i.itemById('st_name').value.strip()
+            if sid and act == ST_SHOW:
+                opening = i.itemById('st_open').value
+                if opening <= 0:
+                    _ui().messageBox('Enter a jaw opening bigger than 0.', 'QuickStack')
+                    return
+                self.pending_show = (sid, opening)      # opened once the dialog has closed
+                return
+            if sid and act == ST_RENAME:
+                msg = 'Renamed to "{}".'.format(lib.rename_stack(sid, name)['name'])
+            elif sid and act == ST_DUP:
+                msg = 'Duplicated as "{}". Open it in Stack to change the position.'.format(
+                    lib.duplicate_stack(sid, name)['name'])
+            elif sid and act == ST_DEL:
+                old = lib.stacks[sid]['name']
+                lib.remove_stack(sid)
+                msg = 'Deleted stack "{}".'.format(old)
+        elif tab == 't_machines':
+            act, mid = _sel(i, 'm_act'), self.machine_map.get(_sel(i, 'm_sel'))
+            name = i.itemById('m_name').value.strip()
+            if mid and act == M_RENAME:
+                msg = 'Renamed to "{}".'.format(lib.rename_machine(mid, name)['name'])
+            elif mid and act == M_DEL:
+                old = lib.machines[mid]['name']
+                lib.remove_machine(mid)
+                msg = 'Deleted machine "{}".'.format(old)
+            elif mid and act == M_DEL_ALL:
+                old, n = lib.machines[mid]['name'], len(lib.stacks_for(mid))
+                lib.remove_machine_and_stacks(mid)
+                msg = 'Deleted machine "{}" and its {} stack(s).'.format(old, n)
+        else:
+            act, urn = _sel(i, 'w_act'), self.item_map.get(_sel(i, 'w_sel'))
+            name = i.itemById('w_name').value.strip()
+            if urn and act == W_RENAME:
+                msg = 'Renamed to "{}".'.format(lib.rename_item(urn, name)['name'])
+            elif urn and act == W_DEL:
+                old = lib.item(urn)['name']
+                lib.remove_item(urn)
+                msg = 'Removed "{}" from the library. Its Fusion design is untouched.'.format(old)
+        if msg:
+            lib.save()
+            _ui().messageBox(msg, 'QuickStack library')
+
+
+class _Created(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        try:
+            ctl = _Controller(args.command)
+            ctl.build()
+
+            class Changed(adsk.core.InputChangedEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.changed(a.input)
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc())
+
+            class Execute(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    try:
+                        ctl.execute()
+                    except LibraryError as ex:
+                        _ui().messageBox(str(ex), 'QuickStack: not changed')
+                    except Exception:
+                        _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+            class Destroy(adsk.core.CommandEventHandler):
+                def notify(self, a):
+                    if ctl.pending_show:
+                        from . import fusion_preview
+                        fusion_preview.queue(*ctl.pending_show)
+
+            hs = [Changed(), Execute(), Destroy()]
+            args.command.inputChanged.add(hs[0])
+            args.command.execute.add(hs[1])
+            args.command.destroy.add(hs[2])
+            _handlers.extend(hs)
+        except Exception:
+            _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+def start(panel, resources):
+    ui = _ui()
+    cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
+        CMD_ID, 'Library', 'Look through stacks, machines and workholding; rename, duplicate or delete them.',
+        os.path.join(resources, 'library'))
+    h = _Created()
+    cd.commandCreated.add(h)
+    _handlers.append(h)
+    ctrl = panel.controls.itemById(CMD_ID) or panel.controls.addCommand(cd)
+    ctrl.isPromoted = True
+
+
+def stop(panel):
+    ui = _ui()
+    if panel:
+        c = panel.controls.itemById(CMD_ID)
+        if c:
+            c.deleteMe()
+    cd = ui.commandDefinitions.itemById(CMD_ID)
+    if cd:
+        cd.deleteMe()
+    _handlers.clear()

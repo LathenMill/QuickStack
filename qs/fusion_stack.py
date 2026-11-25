@@ -1,0 +1,382 @@
+"""Insert a stack into a job and joint every piece to its computed position.
+
+Each piece (plate, vise, jaws, stock) gets a target joint origin in the job's root at the world
+frame xform.layout() computed, and a rigid joint from its own FM_ origin to that target. Joints
+are timeline features, so the positions stick (moving occurrences directly did not).
+"""
+
+import adsk.core
+import adsk.fusion
+
+from . import names as nm
+from . import xform as X
+from . import trail
+from .fusion_job import (ATTR, STOCK_NAME, _recompute, _health, _unground, _fmt_matrix,
+                         _seat_origin, _top_occ)
+
+ROLE_ATTR = 'stack_role'
+GROUP_ATTR = 'workholding_group'
+GROUP_NAME = 'Workholding'
+GROUP_NAMES = {'op1': 'Workholding', 'prep': 'Workholding Prep', 'op2': 'Workholding Op2'}
+KEYS = ('op1', 'prep', 'op2')
+
+
+def _tname(key, role):
+    return TARGET + role if key == 'op1' else '{}{}:{}'.format(TARGET, key, role)
+
+
+def _jname(key, role):
+    return JOINT + role if key == 'op1' else '{}{}:{}'.format(JOINT, key, role)
+
+
+def _belongs(name, prefix, key):
+    """Is a QS target/joint name part of this setup's stack? Op 1 names carry no key."""
+    if not name.startswith(prefix):
+        return False
+    rest = name[len(prefix):]
+    if key == 'op1':
+        return not any(rest.startswith(k + ':') for k in KEYS if k != 'op1')
+    return rest.startswith(key + ':')
+TARGET = 'QS target '
+JOINT = 'QS stack '
+
+
+def _m4(mx):
+    return [[mx.getCell(r, c) for c in range(4)] for r in range(4)]
+
+
+def frames_of(occ):
+    """{name: 4x4 frame in the occurrence's own file coordinates} for its joint origins."""
+    out = {}
+    for jo in occ.component.jointOrigins:
+        try:
+            out[jo.name] = _m4(jo.transform)
+        except Exception:
+            pass
+    return out
+
+
+def _group(design, create=True, key='op1'):
+    """A setup's Workholding component (one lightbulb per setup's stack)."""
+    root = design.rootComponent
+    for occ in root.occurrences:
+        a = occ.attributes.itemByName(ATTR, GROUP_ATTR)
+        if a and (a.value == key or (key == 'op1' and a.value == '1')):
+            return occ
+    if not create:
+        return None
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    occ.component.name = GROUP_NAMES[key]
+    occ.attributes.add(ATTR, GROUP_ATTR, key)
+    occ.isGrounded = True
+    return occ
+
+
+def workholding_occurrences(design, key='op1'):
+    """What a setup should treat as fixtures: its Workholding group (or, for Op 1 in jobs made
+    before the group existed, the stack pieces at the top level)."""
+    g = _group(design, create=False, key=key)
+    if g is not None:
+        return [g]
+    if key != 'op1':
+        return []
+    return [o for o in design.rootComponent.occurrences if o.attributes.itemByName(ATTR, ROLE_ATTR)]
+
+
+def remove_stack(design, key=None):
+    """Remove one setup's stack (key), or every stack (key None)."""
+    keys = KEYS if key is None else (key,)
+    trail.step('stack: removing {}'.format(', '.join(keys)))
+    root = design.rootComponent
+    for k in keys:
+        for j in list(root.joints):
+            if _belongs(j.name, JOINT, k):
+                j.deleteMe()
+        g = _group(design, create=False, key=k)
+        if g is not None:
+            g.deleteMe()
+        if k == 'op1':
+            for occ in list(root.occurrences):       # stack pieces from before the group existed
+                if occ.attributes.itemByName(ATTR, ROLE_ATTR):
+                    occ.deleteMe()
+        for jo in list(root.jointOrigins):
+            if _belongs(jo.name, TARGET, k):
+                jo.deleteMe()
+        for sk in list(root.sketches):
+            if _belongs(sk.name, TARGET, k):
+                sk.deleteMe()
+
+
+_COPY_CACHE = {}
+
+
+def _find_file(urn, label):
+    """The library file for a fixture, with a plain reason when Fusion can't find it."""
+    data = adsk.core.Application.get().data
+    try:
+        df = data.findFileById(urn)
+    except Exception:
+        df = None
+    if df is not None:
+        return df
+    try:
+        here = data.activeHub.name
+    except Exception:
+        here = '?'
+    # Not in the active hub: look in the other hubs so the message can say where it is.
+    found = None
+    try:
+        keep = data.activeHub
+        for k in range(data.dataHubs.count):
+            hub = data.dataHubs.item(k)
+            if hub.id == keep.id:
+                continue
+            try:
+                data.activeHub = hub
+                if data.findFileById(urn) is not None:
+                    found = hub.name
+                    break
+            except Exception:
+                pass
+        data.activeHub = keep
+    except Exception:
+        pass
+    if found:
+        raise RuntimeError('"{}" is in the hub "{}", but Fusion\'s active hub is "{}". Switch to that hub '
+                           '(top of the Data Panel) and run Orient again.'.format(label, found, here))
+    raise RuntimeError('Fusion can\'t find the file for "{}" in any of your hubs (active hub: "{}"). It may have '
+                       'been moved, deleted or not shared with you. Open the fixture and run Register '
+                       'on it again.'.format(label, here))
+
+
+def _fixture_copy(urn, label, df=None):
+    """(bodies [(name, temp body)], joint origins {name: frame}) of a library file: from this
+    computer's offline copy when it's current (or Fusion is offline), else by opening the file in
+    the background (which also refreshes the offline copy). Cached for the current build."""
+    if urn in _COPY_CACHE:
+        return _COPY_CACHE[urn]
+    from . import fusion_fixcache as fc
+    if df is None or fc.is_current(urn, df):
+        got = fc.load(urn)
+        if got is not None:
+            trail.step('stack: {} from the offline copy'.format(label))
+            _COPY_CACHE[urn] = got
+            return got
+        if df is None:
+            raise RuntimeError(_NOT_OFFLINE.format(label))
+    app = adsk.core.Application.get()
+    keep = app.activeDocument
+    trail.step('stack: opening {} to copy it'.format(label))
+    src = app.documents.open(df, False)
+    try:
+        d = adsk.fusion.Design.cast(src.products.itemByProductType('DesignProductType'))
+        bodies, frames = fc.snapshot(d.rootComponent)
+    finally:
+        src.close(False)
+        try:
+            keep.activate()
+        except Exception:
+            pass
+    fc.save(urn, label, df, bodies, frames)
+    _COPY_CACHE[urn] = (bodies, frames)
+    return bodies, frames
+
+
+_NOT_OFFLINE = ('"{}" isn\'t saved on this computer for offline use, and Fusion can\'t reach it right now.\n'
+                'Go online once, then click Settings > Save fixtures for offline (or place this stack once '
+                'while online).')
+
+
+def _insert_copy(design, group, urn, label, df=None):
+    """A local component holding a copy of the fixture's bodies and its FM_ joint origins."""
+    bodies, frames = _fixture_copy(urn, label, df)
+    native = group.component.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    comp = native.component
+    comp.name = label
+    tbm = adsk.fusion.TemporaryBRepManager.get()
+    bf = comp.features.baseFeatures.add()
+    bf.startEdit()
+    for name, tb in bodies:
+        nb = comp.bRepBodies.add(tbm.copy(tb), bf)
+        try:
+            nb.name = name
+        except Exception:
+            pass
+    bf.finishEdit()
+    for name, f in frames.items():
+        jo, err = _seat_origin(comp, X.origin(f), X.axis(f, 0), X.axis(f, 2),
+                               sketch_name='QS copy ' + name, jo_name=name)
+        if jo is None:
+            raise RuntimeError('{}: could not copy {} ({})'.format(label, name, err))
+    for sk in comp.sketches:
+        sk.isVisible = False
+    return native
+
+
+def _insert_local(design, group, df, urn, label):
+    """Fixture made local to the job: a copy of its bodies and FM_ origins (from this computer's
+    offline copy when current). Falls back to insert + break link."""
+    try:
+        return _insert_copy(design, group, urn, label, df)
+    except Exception as ex:
+        first = ex
+    try:
+        trail.step('stack: inserting {} and breaking the link'.format(label))
+        native = group.component.occurrences.addByInsert(df, adsk.core.Matrix3D.create(), True)
+        ok = native.breakLink()
+        if ok is not False and native.isValid and not native.isReferencedComponent:
+            return native
+        try:
+            native.deleteMe()
+        except Exception:
+            pass
+        raise RuntimeError('link not broken')
+    except Exception as ex:
+        raise RuntimeError('Could not bring {} into the job.\nCopy: {}\nInsert + break link: {}'.format(
+            label, first, ex))
+
+
+def _insert(design, urn, role, label, key='op1', copy=False):
+    trail.step('stack {}: inserting {} ({})'.format(key, role, label))
+    from .fusion_job import local_jobs
+    group = _group(design, key=key)
+    from . import fusion_fixcache as fc
+    df = None
+    if not fc.offline():
+        try:
+            df = _find_file(urn, label)
+        except RuntimeError:
+            if fc.meta(urn) is None:
+                raise
+    if df is None or copy:
+        # Offline (or the file can't be reached, or a preview): a copy, never a link.
+        native = _insert_copy(design, group, urn, label, df)
+        native.attributes.add(ATTR, ROLE_ATTR, role)
+        return native.createForAssemblyContext(group)
+    if local_jobs():
+        native = _insert_local(design, group, df, urn, label)
+        native.attributes.add(ATTR, ROLE_ATTR, role)
+        return native.createForAssemblyContext(group)
+    native = group.component.occurrences.addByInsert(df, adsk.core.Matrix3D.create(), True)
+    native.attributes.add(ATTR, ROLE_ATTR, role)
+    return native.createForAssemblyContext(group)   # root-context proxy, for joints and transforms
+
+
+def _target(design, role, world, key='op1'):
+    root = design.rootComponent
+    jo, err = _seat_origin(root, X.origin(world), X.axis(world, 0), X.axis(world, 2),
+                           sketch_name=_tname(key, role), jo_name=_tname(key, role))
+    if jo is None:
+        raise RuntimeError('Target for {}: {}'.format(role, err))
+    return jo
+
+
+def _joint(design, role, occ, fm_name, target, want, key='op1'):
+    """Rigid joint occ.fm_name -> target, trying flip/angle until occ lands at `want`."""
+    trail.step('stack: jointing {} on {}'.format(role, fm_name))
+    root = design.rootComponent
+    native = next((j for j in occ.component.jointOrigins if j.name == fm_name), None)
+    if native is None:
+        raise RuntimeError('{} has no joint origin {}.'.format(occ.name, fm_name))
+    one = native.createForAssemblyContext(occ)
+    _unground(occ)
+    tried = []
+    for flip in (False, True):
+        for ang in (0, 180, 90, 270):
+            ji = root.joints.createInput(one, target)
+            ji.setAsRigidJointMotion()
+            ji.isFlipped = flip
+            ji.angle = adsk.core.ValueInput.createByString('{} deg'.format(ang))
+            try:
+                joint = root.joints.add(ji)
+            except Exception as ex:
+                tried.append('flip={} angle={} failed: {}'.format(flip, ang, ex))
+                continue
+            _recompute(design)
+            got = _m4(occ.transform2)
+            if X.close(got, want, 1e-3):
+                joint.name = _jname(key, role)
+                return
+            tried.append('flip={} angle={} [{}]'.format(flip, ang, _health(joint)))
+            joint.deleteMe()
+            _recompute(design)
+            if 'conflict' in tried[-1].lower():
+                break
+        else:
+            continue
+        break
+    raise RuntimeError('{}: no joint setting put it in place.\n  '.format(role) + '\n  '.join(tried[:4]))
+
+
+def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, preview=False):
+    """Insert and position the stack. Returns a short summary; raises on failure.
+    preview: no Stock to joint (Show in 3D); fixtures are copied, and a marker shows where the
+    stock's bottom centre would sit."""
+    holder = lib.item(stack['fixture'])
+    if holder is None:
+        raise RuntimeError('The stack\'s vise/fixture is no longer in the library.')
+    plate = lib.item(stack['plate']['urn']) if stack.get('plate') else None
+    jaw = lib.item(stack['jaws']['urn']) if stack.get('jaws') else None
+    if holder['kind'] == nm.VISE and jaw is None:
+        raise RuntimeError('The stack\'s jaws are no longer in the library.')
+
+    riser = lib.item(stack['riser']['urn']) if stack.get('riser') else None
+    if stack.get('riser') and riser is None:
+        raise RuntimeError('The stack\'s riser is no longer in the library.')
+
+    remove_stack(design, key)
+    _COPY_CACHE.clear()          # copies always come from the current library files
+    occs = {}
+    ins = lambda urn, role, label: _insert(design, urn, role, label, key, copy=preview)
+    if plate:
+        occs['plate'] = ins(plate['urn'], 'plate', plate['name'])
+    if riser:
+        occs['riser'] = ins(riser['urn'], 'riser', riser['name'])
+        if stack.get('plate2'):
+            occs['riser_b'] = ins(riser['urn'], 'riser_b', riser['name'])
+    occs['holder'] = ins(holder['urn'], 'holder', holder['name'])
+    if holder['kind'] == nm.VISE:
+        occs['jaw1'] = ins(jaw['urn'], 'jaw1', jaw['name'])
+        occs['jaw2'] = ins(jaw['urn'], 'jaw2', jaw['name'])
+    carriage = lib.item(holder.get('carriage')) if holder.get('carriage') else None
+    if carriage is not None and holder['kind'] == nm.VISE:
+        movers = ('1', '2') if holder.get('centering', True) else ('2',)
+        for n in movers:
+            occs['carriage' + n] = ins(carriage['urn'], 'carriage' + n, carriage['name'])
+            if stack.get('plate2'):
+                occs['carriage' + n + '_b'] = ins(carriage['urn'], 'carriage' + n + '_b', carriage['name'])
+    if stack.get('plate2'):
+        occs['holder_b'] = ins(holder['urn'], 'holder_b', holder['name'])
+        occs['jaw1_b'] = ins(jaw['urn'], 'jaw1_b', jaw['name'])
+        occs['jaw2_b'] = ins(jaw['urn'], 'jaw2_b', jaw['name'])
+
+    res = X.layout_stack(stack, frames_of(occs['plate']) if plate else None, holder,
+                   frames_of(occs['holder']), jaw, frames_of(occs['jaw1']) if jaw else None,
+                   stock_w, drop, frames_of(occs['riser']) if riser else None,
+                   frames_of(occs['carriage2']) if 'carriage2' in occs else None)
+    if held is not None:
+        res = X.place_held(res, held)     # Prep / Op 2: around the block or part where it already is
+
+    for role in ('plate', 'riser', 'holder', 'jaw1', 'jaw2', 'carriage1', 'carriage2',
+                 'riser_b', 'holder_b', 'jaw1_b', 'jaw2_b', 'carriage1_b', 'carriage2_b'):
+        if role not in occs:
+            continue
+        fm_name, world = res['targets'][role]
+        if fm_name is None:                       # holder with no plate: ground it as inserted
+            occs[role].isGrounded = True
+            continue
+        _joint(design, role, occs[role], fm_name, _target(design, role, world, key), res['occ'][role], key)
+
+    if held is not None:
+        return res
+    if preview:
+        jo = _target(design, 'stock', res['targets']['stock'][1])   # marker: stock bottom centre
+        try:
+            jo.name = 'Stock bottom center'
+        except Exception:
+            pass
+        return res
+    stock = _top_occ(design, STOCK_NAME)
+    _, world = res['targets']['stock']
+    _joint(design, 'stock', stock, nm.STOCK, _target(design, 'stock', world), res['occ']['stock'])
+    return res

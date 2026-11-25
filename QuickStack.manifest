@@ -1,0 +1,13 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "addin",
+	"id": "4c1f6b2e-8a3d-4e57-9b0c-2d7e5a91f3c8",
+	"author": "QuickStack",
+	"description": {
+		"": "QuickStack: workholding library, per-machine stacks, STEP-to-programmable jobs."
+	},
+	"version": "0.28.15",
+	"runOnStartup": true,
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
