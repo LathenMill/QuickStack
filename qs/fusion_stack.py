@@ -401,13 +401,14 @@ def shift_stack(design, key, delta):
     for sk in list(root.sketches):
         if _belongs(sk.name, TARGET, key):
             sk.deleteMe()
-    D = adsk.core.Matrix3D.create()
-    D.setWithArray([v for row in delta for v in row])
     for native in list(group.component.occurrences):
         occ = native.createForAssemblyContext(group)   # Fusion only moves nested pieces this way
         _unground(occ)
-        m = occ.transform2.copy()
-        m.transformBy(D)                     # m := D * m
+        # new = delta x current, worked out here: Matrix3D.transformBy multiplies the other way
+        # round, which moved each piece along its own axes and scattered the stack.
+        new = X.mul(delta, _m4(occ.transform2))
+        m = adsk.core.Matrix3D.create()
+        m.setWithArray([v for row in new for v in row])
         occ.transform2 = m
         try:
             occ.isGrounded = True
