@@ -392,6 +392,10 @@ def shift_stack(design, key, delta):
         return False
     root = design.rootComponent
     trail.step('stack: moving {} with the part'.format(key))
+    # Where each piece is NOW, read while its joint still holds it there: once the joints are gone
+    # Fusion puts a piece back where it was inserted (its file origin), which scattered the stack.
+    pieces = [n.createForAssemblyContext(group) for n in list(group.component.occurrences)]
+    now = [_m4(o.transform2) for o in pieces]
     for j in list(root.joints):
         if _belongs(j.name, JOINT, key):
             j.deleteMe()
@@ -401,32 +405,44 @@ def shift_stack(design, key, delta):
     for sk in list(root.sketches):
         if _belongs(sk.name, TARGET, key):
             sk.deleteMe()
-    for native in list(group.component.occurrences):
-        occ = native.createForAssemblyContext(group)   # Fusion only moves nested pieces this way
+    for occ, cur in zip(pieces, now):                 # root-context proxies: Fusion only moves these
         _unground(occ)
-        # new = delta x current, worked out here: Matrix3D.transformBy multiplies the other way
-        # round, which moved each piece along its own axes and scattered the stack.
-        new = X.mul(delta, _m4(occ.transform2))
         m = adsk.core.Matrix3D.create()
-        m.setWithArray([v for row in new for v in row])
+        m.setWithArray([v for row in X.mul(delta, cur) for v in row])
         occ.transform2 = m
         try:
             occ.isGrounded = True
         except Exception:
             pass
     _capture(design)
+    check = _check_moved(pieces, [X.mul(delta, c) for c in now])
+    trail.step('stack: {} moved; check: {}'.format(key, check))
+    if check != 'ok':
+        raise RuntimeError('the moved pieces did not stay put ({})'.format(check))
     return True
 
 
 def _capture(design):
-    """Keep moved pieces where they were put (a parametric design otherwise holds the move as a
-    pending position change)."""
-    _recompute(design)
+    """Keep moved pieces where they were put: capture the position BEFORE anything recomputes,
+    or Fusion drops the move and puts unjointed pieces back at their file origin."""
     try:
         if design.snapshots.hasPendingSnapshot:
             design.snapshots.add()
-    except Exception:
-        pass
+    except Exception as ex:
+        trail.step('stack: position capture failed ({})'.format(ex))
+    _recompute(design)
+
+
+def _check_moved(occs, wanted):
+    """'ok', or how far the worst piece is from where it should be (cm), after the recompute."""
+    worst = 0.0
+    for o, w in zip(occs, wanted):
+        try:
+            g = _m4(o.transform2)
+            worst = max(worst, max(abs(g[r][c] - w[r][c]) for r in range(3) for c in range(4)))
+        except Exception:
+            return 'unreadable'
+    return 'ok' if worst < 1e-3 else 'OFF by {:.4f} cm'.format(worst)
 
 
 def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None):
@@ -485,4 +501,9 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
         except Exception:
             pass
     _capture(design)
+    roles = list(occs)
+    check = _check_moved([px[r] for r in roles], [res['occ'][r] for r in roles])
+    trail.step('stack {}: pieces moved; check: {}'.format(key, check))
+    if check != 'ok':
+        raise RuntimeError('the moved pieces did not stay put ({})'.format(check))
     return res
