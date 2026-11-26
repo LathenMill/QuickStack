@@ -958,15 +958,27 @@ class OrientController(object):
         self._clear_cg()
 
         from . import fusion_stack
+        # Same Op 1 stack as last time: keep its pieces and move them (jaws to the new stock),
+        # so Op 1's fixtures keep pointing at bodies that exist. Deleting them left Op 1 holding
+        # deleted bodies, and touching that setup took Fusion down.
+        try:
+            old_stack_id = json.loads(design.attributes.itemByName(ATTR, 'job').value).get('stack')
+        except Exception:
+            old_stack_id = None
+        cur_stack = self._stack()
+        self.op1_kept = bool(cur_stack and old_stack_id == cur_stack.get('id')
+                             and fusion_stack._group(design, create=False, key='op1') is not None)
         try:
             from . import fusion_setup
             # Op 2 is left alone here: its stack holds the part, not the stock, so it is only
             # rebuilt (and released) later if the part actually moved or its stack changed.
-            fusion_setup.release_fixtures(_app(), [fusion_setup.PREP_NAME, fusion_setup.OP1_NAME])
+            fusion_setup.release_fixtures(_app(), [fusion_setup.PREP_NAME] +
+                                          ([] if self.op1_kept else [fusion_setup.OP1_NAME]))
         except Exception as ex:
             trail.step('setups: could not release fixtures ({})'.format(ex))
         trail.step('OK: removing old stack')
-        fusion_stack.remove_stack(design, 'op1')   # stack joints point at the stock being rebuilt
+        if not self.op1_kept:
+            fusion_stack.remove_stack(design, 'op1')   # stack joints point at the stock being rebuilt
         fusion_stack.remove_stack(design, 'prep')
         trail.step('OK: removing old part seat')
         _remove_seat(design, self.part)     # old joint goes before the stock it points at
@@ -1022,9 +1034,26 @@ class OrientController(object):
         if stack and moved:
             try:
                 trail.step('OK: placing stack {}'.format(stack['name']))
-                res = fusion_stack.place_stack(design, self.lib, stack,
-                                               dv.width if dv else plan.size[1],
-                                               dv.depth if dv else 0.0)
+                res = None
+                if self.op1_kept:
+                    try:
+                        res = fusion_stack.reposition_stack(design, self.lib, stack,
+                                                            dv.width if dv else plan.size[1],
+                                                            dv.depth if dv else 0.0, key='op1')
+                    except Exception as ex:
+                        trail.step('op1 move failed ({}), rebuilding'.format(ex))
+                        res = None
+                    if res is None:
+                        self.op1_kept = False
+                        try:
+                            from . import fusion_setup
+                            fusion_setup.release_fixtures(_app(), [fusion_setup.OP1_NAME])
+                        except Exception:
+                            pass
+                if res is None:
+                    res = fusion_stack.place_stack(design, self.lib, stack,
+                                                   dv.width if dv else plan.size[1],
+                                                   dv.depth if dv else 0.0)
                 stack_note = '\nStack "{}": jaws {} {}.'.format(
                     stack['name'], 'opened' if res['slide'] < 0 else 'closed', self._fmt(abs(res['slide'])))
                 if res.get('span'):
@@ -1069,7 +1098,8 @@ class OrientController(object):
                                                 prep_machine_url=mach_url(placed['prep']) if 'prep' in placed else None,
                                                 op2_machine_url=mach_url(placed['op2']) if 'op2' in placed else None,
                                                 op2_soft=_soft_stack(self.lib, placed.get('op2')),
-                                                op2_kept=getattr(self, 'op2_kept', False))
+                                                op2_kept=getattr(self, 'op2_kept', False),
+                                                op1_kept=getattr(self, 'op1_kept', False))
                 if dv is not None and 'Prep' in res:
                     try:
                         from . import fusion_prep

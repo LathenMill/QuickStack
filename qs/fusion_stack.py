@@ -490,6 +490,12 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
     for sk in list(root.sketches):
         if _belongs(sk.name, TARGET, key):
             sk.deleteMe()
+    if held is None:
+        # Op 1: the stock rides in these jaws; its joint was just removed with the others.
+        stock = _top_occ(design, STOCK_NAME)
+        if stock is not None and 'stock' in res['occ']:
+            occs['stock'] = stock
+            px['stock'] = stock                       # already a root occurrence
     for role, native in occs.items():
         m = adsk.core.Matrix3D.create()
         m.setWithArray([v for row in res['occ'][role] for v in row])

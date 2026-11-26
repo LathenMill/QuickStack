@@ -597,7 +597,7 @@ def _job_template(cam, setup, key, notes):
 
 def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
                  op2_fixtures=None, prep_machine_url=None, op2_machine_url=None, op2_soft=False,
-                 op2_kept=False):
+                 op2_kept=False, op1_kept=False):
     """Create or update Prep (dovetail jobs), Op 1 and Op 2. Returns {name: notes}."""
     trail.step('setups: opening Manufacture')
     cam = _cam(app)
@@ -661,6 +661,8 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
         trail.step('setups: Op 1 fixtures')
         if op1_new:
             _fixtures(op1, fixtures, notes)
+        elif op1_kept:
+            trail.step('setups: Op 1 fixtures kept (same pieces, moved)')
         else:
             queue_fixtures(OP1_NAME, 'op1')
     if op1_new:
