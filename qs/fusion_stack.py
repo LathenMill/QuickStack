@@ -327,7 +327,12 @@ def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, pre
     remove_stack(design, key)
     _COPY_CACHE.clear()          # copies always come from the current library files
     occs = {}
-    ins = lambda urn, role, label: _insert(design, urn, role, label, key, copy=preview)
+    soft = jaw is not None and jaw.get('kind') == nm.SOFT_JAW
+
+    def ins(urn, role, label):
+        # Soft jaws always come in as copies (bodies in their own base feature), so Soft Jaws can
+        # re-cut the same body in place; linked jaws can't be, and replacing them breaks setups.
+        return _insert(design, urn, role, label, key, copy=preview or (soft and role.startswith('jaw')))
     if plate:
         occs['plate'] = ins(plate['urn'], 'plate', plate['name'])
     if riser:
@@ -513,3 +518,134 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
     if check != 'ok':
         raise RuntimeError('the moved pieces did not stay put ({})'.format(check))
     return res
+
+
+def _drop_links(design, key):
+    """Remove a setup's stack joints and target origins/sketches (op1's include the stock joint)."""
+    root = design.rootComponent
+    for j in list(root.joints):
+        if _belongs(j.name, JOINT, key):
+            j.deleteMe()
+    for jo in list(root.jointOrigins):
+        if _belongs(jo.name, TARGET, key):
+            jo.deleteMe()
+    for sk in list(root.sketches):
+        if _belongs(sk.name, TARGET, key):
+            sk.deleteMe()
+
+
+def retire_stack(design, key):
+    """Take a stack out of use WITHOUT deleting its bodies: CAM setups may still point at them
+    (Fusion often ignores requests to clear a setup's fixtures), and a setup pointing at deleted
+    bodies takes Fusion down. The group is renamed '(old)', hidden and unlinked; it can be
+    deleted by hand once the setups use the new stack. Returns True when something was retired."""
+    group = _group(design, create=False, key=key)
+    done = False
+    # Keep every piece exactly where it is: once its joints are gone Fusion would put it back at
+    # its file origin, and setups still using it as a fixture would see it there.
+    pieces = []
+    if group is not None:
+        pieces += [n.createForAssemblyContext(group) for n in group.component.occurrences]
+    if key == 'op1':
+        pieces += [o for o in design.rootComponent.occurrences if o.attributes.itemByName(ATTR, ROLE_ATTR)]
+    now = []
+    for o in pieces:
+        try:
+            now.append(_m4(o.transform2))
+        except Exception:
+            now.append(None)
+    _drop_links(design, key)
+    for o, m4 in zip(pieces, now):
+        if m4 is None:
+            continue
+        try:
+            _unground(o)
+            m = adsk.core.Matrix3D.create()
+            m.setWithArray([v for row in m4 for v in row])
+            o.transform2 = m
+            o.isGrounded = True
+        except Exception:
+            pass
+    if pieces:
+        _capture(design)
+    if group is not None:
+        n = 1
+        root = design.rootComponent
+        taken = {o.attributes.itemByName(ATTR, GROUP_ATTR).value for o in root.occurrences
+                 if o.attributes.itemByName(ATTR, GROUP_ATTR)}
+        while '{}_old{}'.format(key, n) in taken:
+            n += 1
+        group.attributes.add(ATTR, GROUP_ATTR, '{}_old{}'.format(key, n))
+        try:
+            group.component.name = '{} (old {})'.format(GROUP_NAMES[key], n)
+        except Exception:
+            pass
+        try:
+            group.isLightBulbOn = False
+        except Exception:
+            pass
+        done = True
+    if key == 'op1':
+        # Pieces from before the group existed sit at the top level: unmark and hide them.
+        for occ in list(design.rootComponent.occurrences):
+            a = occ.attributes.itemByName(ATTR, ROLE_ATTR)
+            if a:
+                a.deleteMe()
+                try:
+                    occ.isLightBulbOn = False
+                except Exception:
+                    pass
+                done = True
+    if done:
+        trail.step('stack {}: old stack kept hidden (setups may still use it)'.format(key))
+    return done
+
+
+def unjoint_stock(design):
+    """Free the stock from the Op 1 stack and put it back at the origin, so it can be resized in
+    place (the same body: setups using it stay valid). The stack places it again afterwards."""
+    root = design.rootComponent
+    for j in list(root.joints):
+        if j.name == _jname('op1', 'stock'):
+            j.deleteMe()
+    for jo in list(root.jointOrigins):
+        if jo.name == _tname('op1', 'stock'):
+            jo.deleteMe()
+    for sk in list(root.sketches):
+        if sk.name == _tname('op1', 'stock'):
+            sk.deleteMe()
+    stock = _top_occ(design, STOCK_NAME)
+    if stock is None:
+        return
+    _unground(stock)
+    stock.transform2 = adsk.core.Matrix3D.create()
+    try:
+        stock.isGrounded = True
+    except Exception:
+        pass
+    _capture(design)
+
+
+def jaws_are_copies(design, key):
+    """Are this stack's jaws separate copies (each its own component, bodies in a base feature)?
+    Only those can be re-cut in place by Soft Jaws."""
+    group = _group(design, create=False, key=key)
+    if group is None:
+        return False
+    comps = []
+    for native in group.component.occurrences:
+        a = native.attributes.itemByName(ATTR, ROLE_ATTR)
+        if not (a and a.value.startswith('jaw')):
+            continue
+        comp = native.component
+        comps.append(comp.entityToken)
+        bodies = list(comp.bRepBodies)
+        in_bf = set()
+        for bf in comp.features.baseFeatures:
+            try:
+                in_bf |= {b.entityToken for b in bf.bodies}
+            except Exception:
+                pass
+        if not bodies or not any(b.entityToken in in_bf for b in bodies):
+            return False
+    return len(comps) >= 1 and len(set(comps)) == len(comps)

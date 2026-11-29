@@ -5,6 +5,7 @@ Orient screen -> stock sized by the machine's rule (StockX/Y/Z, FM_Stock) -> job
 """
 
 import json
+import re
 import os
 import traceback
 
@@ -162,7 +163,7 @@ def _new_job(source, panel_file, templates=None):
                 ui.messageBox('That is already a QuickStack job. Use Orient Part on it instead.', 'QuickStack')
                 return
             bodies = _source_bodies(design)
-            name = app.activeDocument.name.split(' v')[0]
+            name = re.sub(r' v\d+$', '', app.activeDocument.name)     # drop Fusion's version suffix
         else:
             if panel_file is None:
                 ui.messageBox('Open the folder with the design in the Data Panel first.', 'QuickStack')
@@ -219,6 +220,7 @@ def _new_job(source, panel_file, templates=None):
             bf.finishEdit()
             bf.name = 'Customer model'
         design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
+        design.attributes.add(ATTR, 'export_fresh', '1')     # gets its own export file name
         if templates:
             from . import fusion_templates
             fusion_templates.save_job_choices(design, templates)
@@ -316,9 +318,11 @@ class OrientController(object):
         for n in names:
             md.listItems.add(n, n == (last_machine if last_machine in names else names[0]))
         self.last_stack = None
+        self.last_stack_id = None
         if last:
             try:
                 self.last_stack = json.loads(last.value).get('stack_name')
+                self.last_stack_id = json.loads(last.value).get('stack')
             except ValueError:
                 pass
         # In setup order: Prep, Op 1, Op 2.
@@ -505,7 +509,10 @@ class OrientController(object):
         dd = self.inputs.itemById('stack')
         dd.listItems.clear()
         labels = sorted(self.stacks) + ['(no stack)']
-        pick = self.last_stack if self.last_stack in self.stacks else labels[0]
+        # By id first: a stack renamed in Library must still be the one this job uses.
+        by_id = next((n for n, st in self.stacks.items() if st.get('id') == getattr(self, 'last_stack_id', None)),
+                     None)
+        pick = by_id or (self.last_stack if self.last_stack in self.stacks else labels[0])
         for lab in labels:
             dd.listItems.add(lab, lab == pick)
 
@@ -724,23 +731,25 @@ class OrientController(object):
 
     def _place_extra_stacks(self, design, plan, dv):
         """Prep stack around the raw block and Op 2 stack around the part, each turned left over
-        right where the block / part already sits. Returns a line for the message."""
-        from . import fusion_stack
+        right where the block / part already sits. A stack that is the same as last time is kept
+        (or moved with the block / part) so its bodies, which setups use, are never deleted; a
+        replaced one is hidden as '(old)', not deleted. Returns a line for the message."""
+        from . import fusion_stack, fusion_setup
         from . import xform as X
         S = getattr(self, '_op1_stock_frame', None) or X.ident()
         lo, hi = self._last_extents
         dims = [hi[k] - lo[k] for k in range(3)]
         ox, oy, oz = plan.part_offset
-        jobs = []
+        wanted = {}
         if dv is not None and self._extra_stack('prep'):
             # The raw block: full stock box, held on what is the top of the stock in Op 1.
-            jobs.append(('prep', self._extra_stack('prep'), plan.size[1], (0.0, 0.0, plan.size[2])))
+            wanted['prep'] = (self._extra_stack('prep'), plan.size[1], (0.0, 0.0, plan.size[2]))
         if self._extra_stack('op2'):
-            jobs.append(('op2', self._extra_stack('op2'), dims[1],
-                         (ox + dims[0] / 2.0, oy + dims[1] / 2.0, oz + dims[2])))
+            wanted['op2'] = (self._extra_stack('op2'), dims[1],
+                             (ox + dims[0] / 2.0, oy + dims[1] / 2.0, oz + dims[2]))
         self.extra_placed = {}
         self.held_frames = {}
-        self.op2_kept = False
+        self.kept = {}
         notes = []
         try:
             old_held = json.loads(design.attributes.itemByName(ATTR, 'held_frames').value)
@@ -750,78 +759,107 @@ class OrientController(object):
             old_ids = json.loads(design.attributes.itemByName(ATTR, 'extra_stacks').value)
         except Exception:
             old_ids = {}
-        if not self._extra_stack('op2') and fusion_stack._group(design, create=False, key='op2'):
-            self._drop_op2(design)                     # Op 2 stack no longer wanted
-        for key, st, width, top in jobs:
-            if key == 'op2':
-                held = X.flipped_frame(S, top)
-                if (fusion_stack._group(design, create=False, key='op2') is not None
-                        and old_ids.get('op2') == st.get('id') and old_held.get('op2')
-                        and X.close(old_held['op2'], held, 1e-3)):
-                    # Same stack, part in the same place: keep it (and any cut soft jaws).
-                    trail.step('OK: op2 stack kept (part did not move)')
-                    self.extra_placed[key] = st
-                    self.held_frames[key] = held
-                    self.op2_kept = True
-                    notes.append('Op 2 stack "{}" kept as it was (the part didn\'t move), soft jaws '
-                                 'included.'.format(st['name']))
-                    continue
-                if (fusion_stack._group(design, create=False, key='op2') is not None
-                        and old_ids.get('op2') == st.get('id') and old_held.get('op2')):
-                    # Same stack, the part moved: move the whole Op 2 stack with it. Deleting and
-                    # re-inserting it leaves Op 2 pointing at deleted jaws, which Fusion can't
-                    # recover from; moving keeps the same bodies (and any cut soft jaws).
-                    try:
-                        delta = X.mul(held, X.inv(old_held['op2']))
-                        if fusion_stack.shift_stack(design, 'op2', delta):
-                            self.extra_placed[key] = st
-                            self.held_frames[key] = held
-                            self.op2_kept = True
-                            notes.append('Op 2 stack "{}" moved with the part, soft jaws included.'.format(
-                                st['name']))
-                            continue
-                    except Exception as ex:
-                        trail.step('op2 move failed ({}), rebuilding'.format(ex))
-                self._drop_op2(design)
+        try:
+            old_w = json.loads(design.attributes.itemByName(ATTR, 'extra_widths').value)
+        except Exception:
+            old_w = {}
+        self.widths = {}
+        setups = fusion_setup.has_setups(_app())
+
+        def take_out(key):
+            """The old stack goes: hidden if setups might use it, deleted otherwise."""
+            if setups:
+                if fusion_stack.retire_stack(design, key):
+                    self.retired.append('Prep' if key == 'prep' else 'Op 2')
+            else:
+                fusion_stack.remove_stack(design, key)
+
+        for key in ('prep', 'op2'):
             label = 'Prep' if key == 'prep' else 'Op 2'
-            jaw = self.lib.item(st['jaws']['urn']) if st.get('jaws') else None
-            if nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
-                notes.append('{} stack "{}" has dovetail jaws; pick a flat or soft-jaw stack.'.format(
-                    label, st['name']))
+            group = fusion_stack._group(design, create=False, key=key)
+            if key not in wanted:
+                if group is not None:
+                    take_out(key)                      # no longer wanted
                 continue
+            st, width, top = wanted[key]
+            held = X.flipped_frame(S, top)
+            jaw = self.lib.item(st['jaws']['urn']) if st.get('jaws') else None
             if jaw is not None and jaw['kind'] == nm.SOFT_JAW:
                 # Soft jaws sit at their cut opening; the pocket (Soft Jaws button) holds the part.
                 width = jaw.get('cut_opening_cm') or width
-            try:
-                om.check_flat_clamp(width, self.lib.clamp_range(st))
-            except ValueError as ex:
-                notes.append('{} stack "{}": {}'.format(label, st['name'], ex))
+            same = group is not None and old_ids.get(key) == st.get('id') and old_held.get(key)
+            if same and jaw is not None and jaw['kind'] == nm.SOFT_JAW and \
+                    not fusion_stack.jaws_are_copies(design, key):
+                same = False                           # linked jaws (older job): Soft Jaws can't re-cut them
+            if same and old_w.get(key) is not None and abs(old_w[key] - width) > 1e-4:
+                # Same stack, different width (e.g. a wider block): lay the jaws out again in place.
+                try:
+                    if fusion_stack.reposition_stack(design, self.lib, st, width, 0.0, key=key, held=held):
+                        self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
+                        self.widths[key] = width
+                        notes.append('{} stack "{}" re-set to the new width.'.format(label, st['name']))
+                        continue
+                except Exception as ex:
+                    trail.step('{} re-set failed ({}), rebuilding'.format(key, ex))
+                same = False
+            if same and X.close(old_held[key], held, 1e-3):
+                trail.step('OK: {} stack kept (did not move)'.format(key))
+                self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
+                self.widths[key] = width
+                notes.append('{} stack "{}" kept as it was.'.format(label, st['name']))
                 continue
+            if same:
+                try:
+                    delta = X.mul(held, X.inv(old_held[key]))
+                    if fusion_stack.shift_stack(design, key, delta):
+                        self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
+                        self.widths[key] = width
+                        notes.append('{} stack "{}" moved with the {}.'.format(
+                            label, st['name'], 'block' if key == 'prep' else 'part (soft jaws included)'))
+                        continue
+                except Exception as ex:
+                    trail.step('{} move failed ({}), rebuilding'.format(key, ex))
+            # Check the new stack BEFORE taking the old one out.
+            problem = None
+            if nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
+                problem = 'has dovetail jaws; pick a flat or soft-jaw stack.'
+            else:
+                try:
+                    om.check_flat_clamp(width, self.lib.clamp_range(st))
+                except ValueError as ex:
+                    problem = str(ex)
+            if problem:
+                left = ''
+                if group is not None:
+                    left = ' The old one was left in place.'
+                    # Keep its saved position so Soft Jaws and the next Orient still know it.
+                    if key in old_held:
+                        self.held_frames[key] = old_held[key]
+                    if key in old_ids:
+                        self.extra_placed[key] = self.lib.stacks.get(old_ids[key]) or {'id': old_ids[key]}
+                    if key in old_w:
+                        self.widths[key] = old_w[key]
+                notes.append('{} stack "{}" {}{}'.format(label, st['name'], problem, left))
+                continue
+            if group is not None or fusion_stack._group(design, create=False, key=key) is not None:
+                take_out(key)
             try:
                 trail.step('OK: placing {} stack {}'.format(key, st['name']))
-                held = X.flipped_frame(S, top)
                 fusion_stack.place_stack(design, self.lib, st, width, 0.0, key=key, held=held)
-                self.extra_placed[key] = st
-                self.held_frames[key] = held
+                self.extra_placed[key], self.held_frames[key] = st, held
+                self.widths[key] = width
                 notes.append('{} stack "{}" placed.'.format(label, st['name']))
             except Exception as ex:
                 notes.append('{} stack "{}" not placed: {}'.format(label, st['name'], ex))
-        if self.extra_placed:
-            # Remember where Prep / Op 2 hold their piece, for the Soft Jaws command.
-            design.attributes.add(ATTR, 'held_frames', json.dumps(self.held_frames))
-            design.attributes.add(ATTR, 'extra_stacks', json.dumps(
-                {k: v.get('id') for k, v in self.extra_placed.items()}))
-            _save(design, 'QuickStack: Prep / Op 2 stacks')
+        self.op2_kept = self.kept.get('op2', False)
+        self.prep_kept = self.kept.get('prep', False)
+        # Always rewrite: dropped stacks must not leave stale entries behind.
+        design.attributes.add(ATTR, 'held_frames', json.dumps(self.held_frames))
+        design.attributes.add(ATTR, 'extra_stacks', json.dumps(
+            {k: v.get('id') for k, v in self.extra_placed.items()}))
+        design.attributes.add(ATTR, 'extra_widths', json.dumps(self.widths))
+        _save(design, 'QuickStack: Prep / Op 2 stacks')
         return ('\n' + '\n'.join(notes)) if notes else ''
-
-    def _drop_op2(self, design):
-        """Remove the Op 2 stack, letting go of the Op 2 setup's fixtures first."""
-        from . import fusion_stack, fusion_setup
-        try:
-            fusion_setup.release_fixtures(_app(), [fusion_setup.OP2_NAME])
-        except Exception as ex:
-            trail.step('setups: could not release Op 2 fixtures ({})'.format(ex))
-        fusion_stack.remove_stack(design, 'op2')
 
     def _fits_hint(self, stock_w, ratio):
         """Which stacks on this machine could hold a stock this wide."""
@@ -957,10 +995,31 @@ class OrientController(object):
         design, root = self.design, self.design.rootComponent
         self._clear_cg()
 
-        from . import fusion_stack
-        # Same Op 1 stack as last time: keep its pieces and move them (jaws to the new stock),
-        # so Op 1's fixtures keep pointing at bodies that exist. Deleting them left Op 1 holding
-        # deleted bodies, and touching that setup took Fusion down.
+        from . import fusion_stack, fusion_setup
+        setups = fusion_setup.has_setups(_app())
+        stock_occ = _top_occ(design, STOCK_NAME)
+        shape = getattr(plan, 'shape', 'box')
+        keep_solid = False
+        if setups and stock_occ is not None and shape == 'solid':
+            names = {sk.name for sk in stock_occ.component.sketches}
+            was_solid = not names & {'Stock outline', 'Stock section (dovetail)', 'Stock bar'}
+            same_o = self.saved_o is not None and all(
+                abs(a - b) < 1e-6 for r1, r2 in zip(self.saved_o.rows, o.rows) for a, b in zip(r1, r2))
+            if not (was_solid and same_o):
+                _ui().messageBox('Nothing was changed.\n\nA stock from a solid can only be kept as it is on a '
+                                 'job with setups (same solid, same orientation): changing it would replace the '
+                                 'stock body the setups use. Start a new job for that.', 'QuickStack')
+                return
+            keep_solid = True
+        # Check BEFORE changing anything: a stock body that setups use must never be deleted
+        # (a setup left pointing at deleted bodies takes Fusion down).
+        if setups and stock_occ is not None and shape != 'solid' and not _can_resize(design, plan, dv):
+            _ui().messageBox('Nothing was changed.\n\nThis would replace the stock body your setups use '
+                             '(the stock shape or dovetail changed). Keep the same stock shape here, or start '
+                             'a new job for a different shape.', 'QuickStack')
+            return
+        # Same Op 1 stack as last time: keep its pieces and move them (jaws to the new stock), so
+        # Op 1's fixtures keep pointing at bodies that exist.
         try:
             old_stack_id = json.loads(design.attributes.itemByName(ATTR, 'job').value).get('stack')
         except Exception:
@@ -968,33 +1027,41 @@ class OrientController(object):
         cur_stack = self._stack()
         self.op1_kept = bool(cur_stack and old_stack_id == cur_stack.get('id')
                              and fusion_stack._group(design, create=False, key='op1') is not None)
-        try:
-            from . import fusion_setup
-            # Op 2 is left alone here: its stack holds the part, not the stock, so it is only
-            # rebuilt (and released) later if the part actually moved or its stack changed.
-            fusion_setup.release_fixtures(_app(), [fusion_setup.PREP_NAME] +
-                                          ([] if self.op1_kept else [fusion_setup.OP1_NAME]))
-        except Exception as ex:
-            trail.step('setups: could not release fixtures ({})'.format(ex))
-        trail.step('OK: removing old stack')
+        self.retired = []
+        trail.step('OK: freeing the stock from the Op 1 stack')
         if not self.op1_kept:
-            fusion_stack.remove_stack(design, 'op1')   # stack joints point at the stock being rebuilt
-        fusion_stack.remove_stack(design, 'prep')
+            # Different stack (or none): the old one is hidden, not deleted, while setups use it.
+            if setups:
+                if fusion_stack.retire_stack(design, 'op1'):
+                    self.retired.append('Op 1')
+            else:
+                fusion_stack.remove_stack(design, 'op1')
+        fusion_stack.unjoint_stock(design)       # same stock body, back at the origin to resize
         trail.step('OK: removing old part seat')
         _remove_seat(design, self.part)     # old joint goes before the stock it points at
         m_part = adsk.core.Matrix3D.create()
         m_part.setWithArray(o.matrix16(t))
         resized = False
-        if _top_occ(design, STOCK_NAME) is not None and getattr(plan, 'shape', 'box') != 'solid':
-            trail.step('OK: resizing stock in place ({})'.format(getattr(plan, 'shape', 'box')))
+        if stock_occ is not None and shape != 'solid':
+            trail.step('OK: resizing stock in place ({})'.format(shape))
             try:
                 resized = _resize_stock(design, plan, dv)
-            except Exception:
+            except Exception as ex:
+                trail.step('stock resize failed ({})'.format(ex))
                 resized = False
-        if not resized:
-            trail.step('OK: building stock ({})'.format(getattr(plan, 'shape', 'box')))
+        if keep_solid:
+            trail.step('OK: stock from solid kept (setups use it)')
+        elif not resized:
+            if setups and stock_occ is not None:
+                _ui().messageBox('The stock could not be resized in place, and it was not replaced (your '
+                                 'setups use it). Some steps had already run: press Undo (Ctrl/Cmd+Z) to get the '
+                                 'job back as it was, then check the stock size and try again.\n\n'
+                                 'Log: {}'.format(trail.PATH), 'QuickStack')
+                return
+            trail.step('OK: building stock ({})'.format(shape))
             _build_stock(design, plan, dv, self._solid(), m_part)
-        self._stock_how = ('\nStock resized in place: toolpath picks on it are kept.' if resized else '')
+        self._stock_how = ('\nStock resized in place: toolpath picks on it are kept.' if resized else
+                           '\nStock from solid kept as it is.' if keep_solid else '')
 
         # Place the part with a rigid joint (timeline feature) instead of moving the occurrence:
         # an occurrence move only sticks if Fusion captures it, and here it didn't.
@@ -1045,11 +1112,11 @@ class OrientController(object):
                         res = None
                     if res is None:
                         self.op1_kept = False
-                        try:
-                            from . import fusion_setup
-                            fusion_setup.release_fixtures(_app(), [fusion_setup.OP1_NAME])
-                        except Exception:
-                            pass
+                        if setups:
+                            if fusion_stack.retire_stack(design, 'op1'):
+                                self.retired.append('Op 1')
+                        else:
+                            fusion_stack.remove_stack(design, 'op1')
                 if res is None:
                     res = fusion_stack.place_stack(design, self.lib, stack,
                                                    dv.width if dv else plan.size[1],
@@ -1069,18 +1136,19 @@ class OrientController(object):
                 stack_err = '{}\n\nQuickStack {}, last step: {}'.format(ex, __version__, trail.LAST[0])
         sx, sy, sz = plan.size
         if not moved:
-            _ui().messageBox(
+            _ui().messageBox(_retired_note(getattr(self, 'retired', [])).strip() + '\n\n' +
                 'The stock was built, but the part did not end up where the preview put it.\n'
-                'Send Claude this:\n\n{}\nwanted  {}\nactual  {}'.format(
+                'Details (for the log):\n\n{}\nwanted  {}\nactual  {}'.format(
                     err or '', _fmt_matrix(m), _fmt_matrix(self.part.transform2)),
                 'QuickStack')
             return
         if stack_err:
-            _ui().messageBox('Part and stock are placed and saved, but the stack failed. Send Claude this:\n\n'
-                             + stack_err, 'QuickStack')
+            _ui().messageBox('Part and stock are placed and saved, but the stack failed:\n\n'
+                             + stack_err + _retired_note(getattr(self, 'retired', [])), 'QuickStack')
             return
 
         extra_note = self._place_extra_stacks(design, plan, dv) if moved and not stack_err else ''
+        extra_note += _retired_note(getattr(self, 'retired', []))
 
         def finish():
             setup_note = ''
@@ -1099,7 +1167,8 @@ class OrientController(object):
                                                 op2_machine_url=mach_url(placed['op2']) if 'op2' in placed else None,
                                                 op2_soft=_soft_stack(self.lib, placed.get('op2')),
                                                 op2_kept=getattr(self, 'op2_kept', False),
-                                                op1_kept=getattr(self, 'op1_kept', False))
+                                                op1_kept=getattr(self, 'op1_kept', False),
+                                                prep_kept=getattr(self, 'prep_kept', False))
                 if dv is not None and 'Prep' in res:
                     try:
                         from . import fusion_prep
@@ -1146,12 +1215,12 @@ class OrientController(object):
             finish()
 
 
-def _job_tpl(design, key):
-    try:
-        from . import fusion_templates
-        return fusion_templates.job_choices(design).get(key) or None
-    except Exception:
-        return None
+def _retired_note(retired):
+    if not retired:
+        return ''
+    return ('\nOld {} stack(s) were hidden, not deleted: look for "Workholding ... (old N)" in the browser. '
+            'Setups may still use them as fixtures. Only delete one once no setup lists its pieces as fixtures '
+            '(check each setup\'s Fixture tab).'.format(', '.join(retired)))
 
 
 def _soft_stack(lib, stack):
@@ -1394,11 +1463,26 @@ def _job_name(design):
 
 def _save(design, note):
     app = _app()
-    doc = app.activeDocument
+    try:
+        doc = design.parentDocument                  # this job, even if another one is showing
+    except Exception:
+        doc = app.activeDocument
     folder = local_jobs()
     if folder:
-        # Never saved to the cloud: export the whole job as .f3d to the local folder.
-        name = ''.join(c if c not in '\\/:*?"<>|' else '_' for c in _job_name(design))
+        # Never saved to the cloud: export the whole job as .f3d to the local folder, under a
+        # name this job keeps, so two jobs with the same part name don't overwrite each other.
+        a = design.attributes.itemByName(ATTR, 'export_name')
+        if a:
+            name = a.value
+        else:
+            base = ''.join(c if c not in '\\/:*?"<>|' else '_' for c in _job_name(design))
+            name, n = base, 2
+            # Jobs from before 0.30 already export under the plain name: keep using it.
+            fresh = design.attributes.itemByName(ATTR, 'export_fresh') is not None
+            while fresh and os.path.exists(os.path.join(folder, name + '.f3d')):
+                name = '{} ({})'.format(base, n)
+                n += 1
+            design.attributes.add(ATTR, 'export_name', name)
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name + '.f3d')
         em = design.exportManager
@@ -1441,6 +1525,27 @@ def _temp_stock(plan, solid, m_part):
     box = adsk.core.OrientedBoundingBox3D.create(P(0, 0, sz / 2.0), adsk.core.Vector3D.create(1, 0, 0),
                                                  adsk.core.Vector3D.create(0, 1, 0), sx, sy, sz)
     return tbm.createBox(box)
+
+
+def _can_resize(design, plan, dv):
+    """Would _resize_stock be able to keep the same stock body for this plan? (Same checks, no
+    changes.) A stock that setups use must never be deleted, so Orient asks this first."""
+    occ = _top_occ(design, STOCK_NAME)
+    if occ is None:
+        return False
+    sketches = {sk.name: sk for sk in occ.component.sketches}
+    shape = getattr(plan, 'shape', 'box')
+    if shape == 'box':
+        sk = sketches.get('Stock section (dovetail)' if dv is not None else 'Stock outline')
+        if sk is None or ('Stock section (dovetail)' in sketches) != (dv is not None):
+            return False
+        if dv is not None:
+            return sk.sketchCurves.sketchLines.count == len(dv.profile(plan.size[2]))
+        return True
+    if shape == 'cyl':
+        sk = sketches.get('Stock bar')
+        return sk is not None and (abs(sk.transform.getCell(0, 2)) > 0.9) == (plan.axis == 'x')
+    return False
 
 
 def _resize_stock(design, plan, dv):

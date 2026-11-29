@@ -11,7 +11,10 @@ from . import names as nm
 from .library import Library, LibraryError, DEFAULT_PATH
 
 ADDIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG_PATH = os.path.join(ADDIN_DIR, 'config.json')
+# Settings live outside the add-in folder, so reinstalling or replacing it doesn't wipe them.
+CONFIG_DIR = os.path.join(os.path.expanduser('~'), 'Documents', 'QuickStack')
+CONFIG_PATH = os.path.join(CONFIG_DIR, 'config.json')
+_OLD_CONFIG = os.path.join(ADDIN_DIR, 'config.json')
 
 CMD_ID = 'QuickStack_Register'
 
@@ -32,14 +35,17 @@ _handlers = []  # Fusion drops event handlers that aren't referenced
 # ------------------------------------------------------------------ config
 
 def load_config():
-    try:
-        with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    for path in (CONFIG_PATH, _OLD_CONFIG):          # the old place, until the first save
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            continue
+    return {}
 
 
 def save_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
         json.dump(cfg, f, indent=2)
 

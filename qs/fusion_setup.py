@@ -466,18 +466,6 @@ def _fixtures(setup, fixtures, notes):
         notes.append('Fixtures not attached: ' + err)
 
 
-def _dump_if(setup, notes, label):
-    if notes:
-        try:
-            import os
-            from .fusion_register import library_path
-            path = os.path.join(os.path.dirname(library_path()),
-                                '{}_parameters.txt'.format(label.lower().replace(' ', '')))
-            notes.append('Parameters written to ' + dump_parameters(setup, path))
-        except Exception as ex:
-            notes.append('Could not write the parameter list: {}'.format(ex))
-
-
 def _move_first(cam, setup, notes):
     """Put Prep above Op 1 when it was added to an existing job."""
     first = cam.setups.item(0)
@@ -570,17 +558,20 @@ def release_fixtures(app, names=None):
             _set_bool(setup, ['job_fixture', 'job_useFixture'], False)
 
 
-def attach_fixtures(app, name, fixtures):
-    """Give an existing setup its new fixtures (after a stack was rebuilt outside Orient).
-    Returns a note, or '' when fine / there is no such setup."""
-    cam = _cam_product(app.activeDocument)
-    setup = next((x for x in cam.setups if x.name == name), None) if cam else None
-    if setup is None or not fixtures:
-        return ''
-    trail.step('setups: attaching fixtures to ' + name)
-    notes = []
-    _fixtures(setup, fixtures, notes)
-    return '\n'.join(notes)
+SOFTJAW_SETUP_NAME = 'OP2 Softjaws'
+
+
+def _put_before(setup, names, cam, notes):
+    """Move a NEW setup above the first of `names` that exists (a new setup otherwise lands at
+    the end, e.g. after OP2 Softjaws, which would become Op 2's preceding-setup stock)."""
+    # Moving setups around OP2 Softjaws from the API crashed Fusion once, so this only says what
+    # to do (it only happens when Op 1 / Op 2 had been deleted by hand).
+    for name in names:
+        other = next((x for x in cam.setups if x.name == name), None)
+        if other is not None:
+            notes.append('Drag {} above {} in the browser (setup order: Prep, Op 1, Op 2, then the '
+                         'rest).'.format(setup.name, name))
+            return
 
 
 def _job_template(cam, setup, key, notes):
@@ -589,15 +580,17 @@ def _job_template(cam, setup, key, notes):
         from . import fusion_templates as ft
         from .fusion_register import active_design, load_config
         url = ft.job_choices(active_design()).get(key)
-        if url:
-            ft.apply(cam, setup, url, load_config().get('prep_generate', True), notes)
+        if url and ft.apply(cam, setup, url, False, notes):
+            # Not generated from QuickStack: generating from the API crashed Fusion on OP2 Softjaws
+            # and is untested here. One click for the user.
+            notes.append('Template toolpaths added to {}: right-click it > Generate.'.format(setup.name))
     except Exception as ex:
         notes.append('Template not applied: {}'.format(ex))
 
 
 def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
                  op2_fixtures=None, prep_machine_url=None, op2_machine_url=None, op2_soft=False,
-                 op2_kept=False, op1_kept=False):
+                 op2_kept=False, op1_kept=False, prep_kept=False):
     """Create or update Prep (dovetail jobs), Op 1 and Op 2. Returns {name: notes}."""
     trail.step('setups: opening Manufacture')
     cam = _cam(app)
@@ -639,17 +632,20 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
             trail.step('setups: Prep fixtures')
             if prep_new:
                 _fixtures(prep, prep_fixtures, notes)
+            elif prep_kept:
+                trail.step('setups: Prep fixtures kept (same pieces)')
             else:
                 queue_fixtures(PREP_NAME, 'prep')
         trail.step('setups: Prep machine')
         _assign_machine(prep, prep_machine, notes)
-        _dump_if(prep, notes, PREP_NAME)
         out[PREP_NAME] = notes
 
     # Op 1: part in the stack.
     notes = []
     trail.step('setups: Op 1 model')
     op1, op1_new = _find_or_create(cam, OP1_NAME, part_bodies, notes)
+    if op1_new:
+        _put_before(op1, [OP2_NAME, SOFTJAW_SETUP_NAME], cam, notes)
     trail.step('setups: Op 1 stock')
     if op1_new:
         _solid_stock(op1, stock_bodies, notes)
@@ -672,13 +668,15 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
     _assign_machine(op1, machine, notes)
     if op1_new:
         _job_template(cam, op1, 'op1', notes)
-    _dump_if(op1, notes, OP1_NAME)
     out[OP1_NAME] = notes
 
     # Op 2: flipped, face off the bottom. Stock = what Op 1 leaves.
     notes = []
     trail.step('setups: Op 2 model')
     op2, op2_new = _find_or_create(cam, OP2_NAME, part_bodies, notes)
+    if op2_new:
+        # Right after Op 1: its stock is "from preceding setup", so nothing else may sit between.
+        _put_before(op2, [SOFTJAW_SETUP_NAME], cam, notes)
     if op2_new:
         trail.step('setups: Op 2 stock and WCS')
         _previous_stock(op2, notes)
@@ -703,17 +701,8 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
     if op2_new:
         _job_template(cam, op2, 'op2', notes)
     trail.step('setups: done')
-    _dump_if(op2, notes, OP2_NAME)
     out[OP2_NAME] = notes
     return out
-
-
-def build_op1(app, part, stock, fixtures):
-    """Kept for callers of the old API: builds Op 1 only."""
-    res = build_setups(app, part, stock, fixtures, dovetail=False)
-    cam = _cam(app)
-    setup = next((x for x in cam.setups if x.name == OP1_NAME), None) if cam else None
-    return setup, res.get(OP1_NAME, [])
 
 
 # ---- Fixtures for setups that already exist are attached after the command has closed.
@@ -722,10 +711,9 @@ def build_op1(app, part, stock, fixtures):
 ATTACH_EVENT = 'QuickStack_AttachFixtures'
 _pending = []
 _attach_handlers = []
-
-
 _IN_COMMAND = [True]
 _calls = []
+_RETRIES = [0]
 
 
 def has_setups(app):
@@ -739,7 +727,7 @@ def has_setups(app):
 def queue_call(fn):
     """Run fn() after the current command has closed (outside it, changes to existing setups
     behave like a normal edit)."""
-    _calls.append(fn)
+    _calls.append((fn, _doc_token()))
     try:
         adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
     except Exception:
@@ -757,13 +745,23 @@ def queue_fixtures(setup_name, key):
             trail.step('setups: {} fixtures'.format(setup_name))
             _fixtures(setup, occs, [])
         return
-    if (setup_name, key) not in _pending:
-        _pending.append((setup_name, key))
+    item = (setup_name, key, _doc_token())
+    if item not in _pending:
+        _pending.append(item)
     trail.step('setups: {} fixtures will be attached after the command closes'.format(setup_name))
     try:
         adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
     except Exception:
         pass
+
+
+def _doc_token():
+    """Which document queued work belongs to (it must not run against another one)."""
+    try:
+        doc = adsk.core.Application.get().activeDocument
+        return doc.creationId if hasattr(doc, 'creationId') else doc.name
+    except Exception:
+        return None
 
 
 def _wait_idle(tries=300):
@@ -786,8 +784,35 @@ class _Attach(adsk.core.CustomEventHandler):
             return
         _wait_idle()
         app = adsk.core.Application.get()
+        try:
+            busy = app.userInterface.activeCommand != 'SelectCommand'
+        except Exception:
+            busy = False
+        if busy:
+            # Still inside a command: try again rather than change setups in it (a few times only).
+            _RETRIES[0] += 1
+            if _RETRIES[0] <= 20:
+                try:
+                    app.fireCustomEvent(ATTACH_EVENT, '')
+                except Exception:
+                    pass
+                return
+            app.userInterface.messageBox('QuickStack is waiting to update the setups, but a dialog is '
+                                         'still open. Close it; the update runs the next time you run '
+                                         'Orient Part or Soft Jaws.', 'QuickStack')
+            _RETRIES[0] = 0
+            return
+        _RETRIES[0] = 0
+        here = _doc_token()
+        skipped = [c for c in _calls if c[1] != here] + [p for p in _pending if p[2] != here]
+        _calls[:] = [c for c in _calls if c[1] == here]
+        _pending[:] = [p for p in _pending if p[2] == here]
+        if skipped:
+            app.userInterface.messageBox('You switched to another document before QuickStack finished '
+                                         'updating the job\'s setups. Open the job and run Orient Part '
+                                         '(or Soft Jaws) again.', 'QuickStack')
         while _calls:
-            fn = _calls.pop(0)
+            fn, _ = _calls.pop(0)
             _IN_COMMAND[0] = False
             try:
                 fn()
@@ -806,7 +831,7 @@ class _Attach(adsk.core.CustomEventHandler):
             design = active_design()
             cam = _cam_product(app.activeDocument)
             while _pending:
-                name, key = _pending.pop(0)
+                name, key, _ = _pending.pop(0)
                 setup = next((x for x in cam.setups if x.name == name), None) if cam else None
                 occs = fusion_stack.workholding_occurrences(design, key) if design else []
                 if setup is None or not occs:
@@ -882,11 +907,8 @@ def build_softjaw_setup(design):
     _box_stock(setup, notes)
     # The Op 2 stack sits turned over in the job (like Op 2 itself), so the jaw tops face world
     # -Z: same WCS as Op 2, which lands on the jaw top center with Z toward the spindle.
-    if SOFTJAW_FLIP_WCS:
-        # X opposite to Op 1's, as the jaws sit on the machine for cutting.
-        _wcs(setup, 'model', True, notes, design.rootComponent, flip_x=True)
-    else:
-        _wcs(setup, 'model', False, notes)          # 0.28.5 way (clicking setups worked then)
+    # X opposite to Op 1's, as the jaws sit on the machine for cutting.
+    _wcs(setup, 'model', True, notes, design.rootComponent, flip_x=True)
     if rest:
         trail.step('softjaw setup: fixtures')
         _fixtures(setup, rest, notes)
@@ -903,36 +925,4 @@ def build_softjaw_setup(design):
         if ft.apply(cam, setup, url, False, notes):
             notes.append('Toolpaths added but not generated: right-click OP2 Softjaws > Generate.')
     trail.step('softjaw setup: done')
-    if SOFTJAW_DIAG:
-        _softjaw_diag(cam, design, jaw_bodies, rest, op2)
-        notes.append('TEST build: click QS test 1, 2, 3, 4 in that order, then OP2 Softjaws; tell Claude '
-                     'which is the first one that freezes Fusion.')
     return notes
-
-
-SOFTJAW_FLIP_WCS = True      # test: is the flipped WCS (0.28.6) what freezes Manufacture?
-SOFTJAW_DIAG = False         # temporary: extra test setups to find what freezes OP2 Softjaws
-
-
-def _softjaw_diag(cam, design, jaw_bodies, rest, op2):
-    """Four extra setups, each adding one piece of OP2 Softjaws, at the end of the list."""
-    steps = ('model only', '+ WCS', '+ stock', '+ fixtures and machine')
-    for n, label in enumerate(steps, 1):
-        try:
-            trail.step('softjaw diag: test {} ({})'.format(n, label))
-            inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
-            inp.models = jaw_bodies
-            inp.name = 'QS test {} {}'.format(n, label)
-            st = cam.setups.add(inp)
-            junk = []
-            if n >= 2:
-                _wcs(st, 'model', True, junk, design.rootComponent)
-            if n >= 3:
-                _box_stock(st, junk)
-            if n >= 4:
-                if rest:
-                    _fixtures(st, rest, junk)
-                if op2 is not None and op2.machine is not None:
-                    _assign_machine(st, op2.machine, junk)
-        except Exception as ex:
-            trail.step('softjaw diag: test {} failed: {}'.format(n, ex))

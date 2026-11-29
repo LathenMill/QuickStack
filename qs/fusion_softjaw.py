@@ -411,7 +411,6 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
     return reliefs_made, notes
 
 
-INPLACE_CUT = True      # cut into the same body (keeps every reference to it valid)
 _REPLACED = '__replaced__'
 
 
@@ -436,16 +435,10 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
     result = tbm.copy(blank) if blank is not None else tbm.copy(native)
     tbm.booleanOperation(result, tool, adsk.fusion.BooleanTypes.DifferenceBooleanType)
     name = native.name
-    for f in list(comp.features.filletFeatures):          # the previous cut's fillets
-        if f.name.startswith(SK_PREFIX):
-            try:
-                f.deleteMe()
-            except Exception:
-                pass
     # Preferred: swap the geometry inside the base feature the jaw copy already lives in. Same
     # body, one feature, no Remove: the jaw stays a plain body CAM can use as a model.
     owner = None
-    for f in (comp.features.baseFeatures if INPLACE_CUT else []):
+    for f in comp.features.baseFeatures:
         try:
             if any(b == native for b in f.bodies):
                 owner = f
@@ -454,6 +447,12 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
             pass
     swapped = False
     if owner is not None:
+        for f in list(comp.features.filletFeatures):      # the previous cut's fillets
+            if f.name.startswith(SK_PREFIX):
+                try:
+                    f.deleteMe()
+                except Exception:
+                    pass
         try:
             owner.startEdit()
             # updateBody wants the base feature's SOURCE body (only reachable while editing).
@@ -476,22 +475,11 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
                 pass
             trail.step('soft jaws: in-place cut failed ({}), using a new body'.format(ex))
     if not swapped:
-        if notes is not None:
-            notes.append(_REPLACED)
-        bf = comp.features.baseFeatures.add()
-        bf.startEdit()
-        comp.bRepBodies.add(result, bf)
-        bf.finishEdit()
-        bf.name = SK_PREFIX + 'pocket'
-        try:
-            comp.features.removeFeatures.add(native)      # the uncut blank
-        except Exception:
-            native.isLightBulbOn = False                  # fallback: hide it
-        try:
-            comp.bRepBodies.item(comp.bRepBodies.count - 1).name = name
-        except Exception:
-            pass
-    cut_body = native if swapped else comp.bRepBodies.item(comp.bRepBodies.count - 1)
+        # No new body + Remove fallback any more: setups point at this body, and replacing it
+        # leaves them pointing at a removed body (which takes Fusion down).
+        raise RuntimeError('{} could not be cut in place (it isn\'t a copied soft jaw). Run Orient Part '
+                           'again so the soft jaws are brought in as copies, then Soft Jaws.'.format(name))
+    cut_body = native
     if cusps and fillet_r > 0:
         try:
             n = _fillet_cusps(comp, cut_body, to_jaw, cusps,
@@ -662,17 +650,22 @@ class _Controller(object):
         # Op 2 (and OP2 Softjaws) keep pointing at bodies that exist. Rebuilding it left Op 2
         # pointing at deleted jaws, which Fusion can't recover from.
         moved = None
-        try:
-            moved = fusion_stack.reposition_stack(self.design, self.lib, self.stack, opening, depth,
-                                                  key='op2', held=held)
-        except Exception as ex:
-            trail.step('soft jaws: moving the stack failed ({}), rebuilding'.format(ex))
-        self.rebuilt = moved is None
-        if self.rebuilt:
+        if fusion_stack.jaws_are_copies(self.design, 'op2'):
             try:
-                fusion_setup.release_fixtures(adsk.core.Application.get(), [fusion_setup.OP2_NAME])
+                moved = fusion_stack.reposition_stack(self.design, self.lib, self.stack, opening, depth,
+                                                      key='op2', held=held)
             except Exception as ex:
-                trail.step('soft jaws: could not release Op 2 fixtures ({})'.format(ex))
+                trail.step('soft jaws: moving the stack failed ({}), rebuilding'.format(ex))
+        else:
+            trail.step('soft jaws: jaws are not separate copies (older job), rebuilding the Op 2 stack')
+        self.rebuilt = moved is None
+        self.retired_old = False
+        if self.rebuilt:
+            if fusion_setup.has_setups(adsk.core.Application.get()):
+                # The old stack is hidden, not deleted: Op 2 / OP2 Softjaws may still point at it.
+                self.retired_old = fusion_stack.retire_stack(self.design, 'op2')
+            else:
+                fusion_stack.remove_stack(self.design, 'op2')
             fusion_stack.place_stack(self.design, self.lib, self.stack, opening, depth, key='op2', held=held)
         self.held = held
 
@@ -692,6 +685,17 @@ class _Controller(object):
         if jaws.count == 0:
             _ui().messageBox('No soft jaws found in the Op 2 stack.', 'QuickStack Soft Jaws')
             return
+        by_occ = {}
+        for k in range(jaws.count):
+            occ = jaws.item(k).assemblyContext
+            if occ is not None:
+                by_occ[occ.fullPathName] = occ.component.entityToken
+        if len(set(by_occ.values())) < len(by_occ):
+            # Both jaws share one component: cutting one would cut (or overwrite) the other.
+            _ui().messageBox('Both soft jaws are the same component here, so they can\'t be cut separately. '
+                             'Run Orient Part again (the jaws are then brought in as separate copies), then '
+                             'Soft Jaws.', 'QuickStack Soft Jaws')
+            return
         trail.step('soft jaws: cutting the pocket')
         fillet = max(0.0, i.itemById('fillet').value)
         corner_cl = max(0.0, i.itemById('corner_cl').value)
@@ -706,9 +710,13 @@ class _Controller(object):
                           'fillet_cm': fillet, 'corner_cl_cm': corner_cl,
                           'slices': slices}
         self.design.attributes.add(ATTR, 'job', json.dumps(job))
-        if fusion_setup.has_setups(adsk.core.Application.get()) and (self.rebuilt or replaced):
-            # New bodies: Op 2 needs them as its fixtures (after this command has closed).
+        if fusion_setup.has_setups(adsk.core.Application.get()) and self.rebuilt:
+            # New stack (the old one is hidden): Op 2 gets it as its fixtures after this closes.
             fusion_setup.queue_fixtures(fusion_setup.OP2_NAME, 'op2')
+            if self.retired_old:
+                notes.append('The Op 2 stack had to be rebuilt; the old one is hidden as "Workholding Op2 '
+                             '(old N)". If OP2 Softjaws already existed, re-pick its model (the new jaws). Only '
+                             'delete the old group once no setup lists its pieces as fixtures.')
         try:
             # A NEW setup, made inside the command like Orient's new setups (which have always
             # worked); generating from the after-close step took Fusion down.
@@ -724,8 +732,8 @@ class _Controller(object):
                 pass
             trail.step('soft jaws: saving')
             _save(self.design, 'QuickStack: soft jaws')
-        except Exception:
-            pass
+        except Exception as ex:
+            notes.append('The job was NOT saved: {}. Save it yourself.'.format(ex))
         trail.step('soft jaws: done')
         um = self.design.unitsManager
         f = lambda cm: um.formatInternalValue(cm, um.defaultLengthUnits, True)
