@@ -449,16 +449,23 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
                     pass
         try:
             owner.startEdit()
-            # updateBody wants the base feature's SOURCE body (only reachable while editing).
+            # updateBody wants the base feature's SOURCE body: per the API docs, those are what the
+            # feature's `bodies` returns while it is in edit mode (sourceBodies came back empty).
             src = None
-            try:
-                cands = [owner.sourceBodies.item(k) for k in range(owner.sourceBodies.count)]
-            except Exception:
-                cands = []
+            cands = []
+            for coll in ('bodies', 'sourceBodies'):
+                try:
+                    c = getattr(owner, coll)
+                    cands = [c.item(k) for k in range(c.count)]
+                except Exception:
+                    cands = []
+                if cands:
+                    break
             src = next((b for b in cands if b.name == native.name), None) or (cands[0] if len(cands) == 1 else None)
             if src is None:
                 raise RuntimeError('no matching source body ({} in the feature)'.format(len(cands)))
-            owner.updateBody(src, result)
+            if owner.updateBody(src, result) is False:
+                raise RuntimeError('Fusion refused the updated body')
             owner.finishEdit()
             swapped = True
             trail.step('soft jaws: {} cut in its own base feature'.format(name))
@@ -467,7 +474,7 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
                 owner.finishEdit()
             except Exception:
                 pass
-            trail.step('soft jaws: in-place cut failed ({}), using a new body'.format(ex))
+            trail.step('soft jaws: in-place cut failed ({})'.format(ex))
     if not swapped:
         # No new body + Remove fallback any more: setups point at this body, and replacing it
         # leaves them pointing at a removed body (which takes Fusion down).
