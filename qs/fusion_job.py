@@ -960,13 +960,18 @@ class OrientController(object):
         o, plan, t, _, _, _ = self.compute(strict=False)
         m = adsk.core.Matrix3D.create()
         m.setWithArray(o.matrix16(t))
+        # Show it where the job's stock is now (in the vise), not at the job origin, where the part
+        # ended up buried in the plate and looked like it had disappeared.
+        base = _stock_place(self.design)
+        shown = _mat(_mul4(_rows(base), _rows(m)))   # base x m, worked out here (not transformBy)
         trail.step('preview: moving part')
         _unground(self.part)
-        self.part.transform2 = m
+        self.part.transform2 = shown
         self._clear_cg()
         try:
             trail.step('preview: stock graphics ({})'.format(getattr(plan, 'shape', 'box')))
             body = _temp_stock(plan, self._solid(), m)
+            adsk.fusion.TemporaryBRepManager.get().transform(body, base)
             self.cg = self.design.rootComponent.customGraphicsGroups.add()
             cgb = self.cg.addBRepBody(body)
             try:
@@ -1221,6 +1226,29 @@ def _retired_note(retired):
     return ('\nOld {} stack(s) were hidden, not deleted: look for "Workholding ... (old N)" in the browser. '
             'Setups may still use them as fixtures. Only delete one once no setup lists its pieces as fixtures '
             '(check each setup\'s Fixture tab).'.format(', '.join(retired)))
+
+
+def _rows(mx):
+    return [[mx.getCell(r, c) for c in range(4)] for r in range(4)]
+
+
+def _mul4(a, b):
+    return [[sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
+
+
+def _mat(rows):
+    m = adsk.core.Matrix3D.create()
+    m.setWithArray([v for row in rows for v in row])
+    return m
+
+
+def _stock_place(design):
+    """Where the job's stock sits now (identity when there is none yet)."""
+    occ = _top_occ(design, STOCK_NAME)
+    try:
+        return occ.transform2.copy() if occ is not None else adsk.core.Matrix3D.create()
+    except Exception:
+        return adsk.core.Matrix3D.create()
 
 
 def _soft_stack(lib, stack):
