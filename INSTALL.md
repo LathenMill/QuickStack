@@ -1,4 +1,4 @@
-# Installing QuickStack 0.30.3
+# Installing QuickStack 0.31.0
 
 ## 1. Install the add-in
 1. Unzip so the folder is at

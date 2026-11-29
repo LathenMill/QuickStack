@@ -13,7 +13,7 @@ reworked around machines, stacks and stock prep.
 | Machine | A machine: its zero point plates and stock sizing rule |
 | Stack | A named stack of fixtures for a machine (plate, position, rotation, vise, jaws, where the stock sits), optionally with a second vise on the same plate holding one long stock |
 | New Job | Pick a STEP: new Z-up design, part imported, opens Orient |
-| Orient Part | Orient the part, size stock, place the stack, create/update the Prep (dovetail stacks), Op 1 and Op 2 setups, save |
+| Orient Part | Guided steps (Back / Next): orient the part, pick the machine, stacks and templates, size the stock, check, Build. Creates/updates the Prep (dovetail stacks), Op 1 and Op 2 setups and saves |
 | Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
 | Soft Jaws | Cut Op 2's soft jaw blanks: zero-clearance pocket from the part, relief corners for the chosen end mill |
 | Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them |

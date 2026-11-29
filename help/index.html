@@ -130,16 +130,14 @@
     </div>
   </details></li>
   <li><details open>
-    <summary><img src="../resources/orient/32x32.png" alt="">Orient, pick the stack, OK <span class="why">Orient Part</span></summary>
+    <summary><img src="../resources/orient/32x32.png" alt="">Orient, pick the stack, Build <span class="why">Orient Part</span></summary>
     <div class="body">
+      <p>The dialog walks you through four steps with <b>Back</b> and <b>Next</b>. The <b>Result</b> lines at the top stay in view the whole time. Tick <b>Show all steps at once</b> to get everything on one page (it's remembered). <b>Build</b> works from any step, so a quick re-run doesn't have to click through.</p>
       <ol>
-        <li><b>Face</b>: a flat face, and whether it sits on the jaws or faces the spindle. <b>X along</b>: an edge for machine X.</li>
-        <li>Fix it with <b>Turn left</b>, <b>Turn right</b> and <b>Flip</b>. The gold box is the stock.</li>
-        <li><b>Stock mode</b>, like Fusion's: <i>Relative size box</i> (allowances from the machine), <i>Fixed size box</i> (exact X × Y × Z), <i>Relative / Fixed size cylinder</i> (bar lying along X or standing), or <i>From solid</i> (a casting or near-net body, inserted as its own component). Dovetail stacks need a box.</li>
-        <li>Pick the <b>Machine</b>, then the stacks in setup order: <b>Prep stack</b> (dovetail jobs; holds the raw block), <b>Op 1 stack</b>, and <b>Op 2 stack</b> (holds the part after the flip). Each setup gets its own Workholding group, fixtures and machine.</li>
-        <li><b>Templates</b>, right under each stack: <b>Op 1 template</b>, <b>Soft jaw template</b> (when the Op 2 stack has soft jaws; used for the OP2 Softjaws setup that Soft Jaws makes) and <b>Op 2 template</b>, from your Manufacture template library. Prep always uses the dovetail prep template from Settings. A template is applied only when QuickStack first creates that setup; existing setups are never changed. Op 1, Op 2 and OP2 Softjaws template toolpaths are added but not generated: right-click the setup &gt; Generate. Prep's are generated if <i>Generate template toolpaths</i> is ticked in Settings.</li>
-        <li>The readout shows stock, dovetail and jaw opening. A ✖ line means this stack can't hold it, and lists stacks that can.</li>
-        <li><b>OK</b> builds stock, places the stack, creates the setups and saves to your jobs folder.</li>
+        <li><b>Orient the part.</b> <b>Face</b>: a flat face, and whether it sits on the jaws or faces the spindle. <b>X along</b>: an edge for machine X. Fix it with <b>Turn left</b>, <b>Turn right</b> and <b>Flip</b>. The gold box is the stock.</li>
+        <li><b>Machine, stacks and templates.</b> Pick the <b>Machine</b>, then the stacks in setup order: <b>Prep stack</b> (dovetail jobs; holds the raw block), <b>Op 1 stack</b>, and <b>Op 2 stack</b> (holds the part after the flip). Each setup gets its own Workholding group, fixtures and machine. Right under each stack is its <b>template</b>: <b>Op 1 template</b>, <b>Soft jaw template</b> (when the Op 2 stack has soft jaws; used for the OP2 Softjaws setup that Soft Jaws makes) and <b>Op 2 template</b>, from your Manufacture template library. Prep always uses the dovetail prep template from Settings. A template is applied only when QuickStack first creates that setup; existing setups are never changed. Op 1, Op 2 and OP2 Softjaws template toolpaths are added but not generated: right-click the setup &gt; Generate. Prep's are generated if <i>Generate template toolpaths</i> is ticked in Settings.</li>
+        <li><b>Stock.</b> <b>Stock mode</b>, like Fusion's: <i>Relative size box</i> (allowances from the machine), <i>Fixed size box</i> (exact X × Y × Z), <i>Relative / Fixed size cylinder</i> (bar lying along X or standing), or <i>From solid</i> (a casting or near-net body, inserted as its own component). Dovetail stacks need a box. The Result shows stock, dovetail and jaw opening. A ✖ line means this stack can't hold it, and lists stacks that can; <b>Next</b> stays greyed until that's fixed (change the stock, or go Back and pick another stack).</li>
+        <li><b>Check and build.</b> A list of the machine, each op's stack and template, and the stock. <b>Build</b> builds the stock, places the stacks, creates the setups and saves to your jobs folder.</li>
       </ol>
       <p>Run Orient again any time to change the orientation or stack. It opens with the part the way it sits now, so you only pick a face if you want to turn it over. Setups and toolpaths are updated, not duplicated: existing setups get the new fixtures (and machine, if it changed), while their WCS and stock settings are left as you have them. Stacks you keep are moved, never rebuilt: Op 1's jaws follow the new stock, Prep follows the block and Op 2 follows the part (cut soft jaws included), so the setups keep pointing at the same bodies. Setups are updated just after the dialog closes.</p>
       <p><b>Changing a stack</b> on a job that has setups: the old one isn't deleted (the setups still use it). It's hidden as <i>Workholding … (old)</i>; once each setup shows the new stack as its fixtures, delete the old group. <b>Changing the stock shape</b> (box, dovetail, bar) on a job with setups isn't allowed, because it would replace the stock body the setups use; start a new job for that. A stock <i>From solid</i> is kept as it is.</p>
@@ -148,7 +146,7 @@
   <li><details>
     <summary><img src="../resources/adjuststock/32x32.png" alt="">Change the stock or stack later <span class="why">Adjust Stock</span></summary>
     <div class="body">
-      <p>Same dialog as Orient Part without the orientation picks: the part stays exactly as it is. Change the stock mode, allowances or size, or swap the stacks, then <b>OK</b>.</p>
+      <p>Same dialog as Orient Part without the orientation step: the part stays exactly as it is. Three steps: stacks and templates, stock, check. Change the stock mode, allowances or size, or swap the stacks, then <b>Build</b>.</p>
       <p>When the stock keeps its shape (box stays box, bar stays a bar along the same axis), the existing stock body is resized in place, so toolpath selections on the stock are kept. Changing the shape, or using <i>From solid</i>, rebuilds it. Regenerate the toolpaths afterwards.</p>
     </div>
   </details></li>

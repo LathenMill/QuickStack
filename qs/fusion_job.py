@@ -17,6 +17,7 @@ from . import names as nm
 from .library import Library
 from .fusion_register import library_path, open_library
 from . import trail
+from . import steps as S
 
 NEWJOB_CMD = 'QuickStack_NewJob'
 ORIENT_CMD = 'QuickStack_Orient'
@@ -278,6 +279,16 @@ class OrientController(object):
         root_inputs = i
         # The result first: it's what you check after every change.
         i.addTextBoxCommandInput('readout', 'Result', '', 6, True)
+        # Guided: one group at a time with Back / Next (the groups and what Build does are unchanged).
+        from .fusion_register import load_config as _cfg
+        self.steps = S.steps_for(self.adjust)
+        self.step = 0
+        i.addTextBoxCommandInput('step_title', '', '', 1, True)
+        i.addTextBoxCommandInput('step_hint', '', '', 3, True)
+        i.addBoolValueInput('nav_back', '◀ Back', False, '', False)
+        i.addBoolValueInput('nav_next', 'Next ▶', False, '', False)
+        i.addBoolValueInput('all_steps', 'Show all steps at once', True, '',
+                            bool(_cfg().get('orient_all_steps', False)))
         go = i.addGroupCommandInput('g_orient', 'Orientation')
         i = go.children
 
@@ -380,6 +391,12 @@ class OrientController(object):
                                   'The stock body (its own component, not inside Part)')
         sol.addSelectionFilter('SolidBodies')
         sol.setSelectionLimits(0, 1)
+        gr = i.addGroupCommandInput('g_review', 'Check and build').children
+        gr.addTextBoxCommandInput('summary', '', '', 12, True)
+        try:
+            self.cmd.okButtonText = 'Build'
+        except Exception:
+            pass
         self.cmd.setDialogInitialSize(440, 720)
         trail.step('dialog: loading machine rule and saved stock')
         self._load_rule()
@@ -570,23 +587,38 @@ class OrientController(object):
         i, inv = self.inputs, self._to_part_space()
         down = up = x_dir = None
         msg = ''
+        # The picks are remembered (in part space) so a later step, with the Orientation group
+        # hidden, keeps them even if Fusion lets go of a hidden selection.
         fsel = i.itemById('face')
+        g_or = i.itemById('g_orient')
+        shown = fsel.isVisible and (g_or is None or g_or.isVisible)
+        face_n = None
         if fsel.selectionCount:
             f = adsk.fusion.BRepFace.cast(fsel.selection(0).entity)
             ok, n = f.evaluator.getNormalAtPoint(f.pointOnFace)
             n = n.copy()
             n.transformBy(inv)
+            face_n = self._face_n = _vec(n)
+        elif not shown:
+            face_n = getattr(self, '_face_n', None)
+        else:
+            self._face_n = None
+        if face_n is not None:
             if i.itemById('mode').selectedItem.name == MODE_DOWN:
-                down = _vec(n)
+                down = face_n
             else:
-                up = _vec(n)
+                up = face_n
         esel = i.itemById('xedge')
         if esel.selectionCount:
             e = adsk.fusion.BRepEdge.cast(esel.selection(0).entity)
             a, b = e.startVertex.geometry.copy(), e.endVertex.geometry.copy()
             a.transformBy(inv)
             b.transformBy(inv)
-            x_dir = om.sub(_vec(b), _vec(a))
+            x_dir = self._x_dir = om.sub(_vec(b), _vec(a))
+        elif not shown:
+            x_dir = getattr(self, '_x_dir', None)
+        else:
+            self._x_dir = None
         if down is None and up is None:
             base = getattr(self, 'saved_o', None)
             if base is not None:
@@ -924,6 +956,17 @@ class OrientController(object):
     # ---------------------------------------------------------- events
 
     def changed(self, inp):
+        if inp.id in ('nav_back', 'nav_next'):
+            self.step = S.clamp(self.step + (1 if inp.id == 'nav_next' else -1), self.steps)
+            trail.step('dialog: step {}'.format(self.steps[self.step]))
+        elif inp.id == 'all_steps':
+            try:
+                from .fusion_register import load_config, save_config
+                cfg = load_config()
+                cfg['orient_all_steps'] = bool(inp.value)
+                save_config(cfg)
+            except Exception:
+                pass
         if inp.id == 'turn_l':
             self.turns += 1
         elif inp.id == 'turn_r':
@@ -942,10 +985,84 @@ class OrientController(object):
             self._tpl_visibility()
         elif inp.id in ('face', 'xedge', 'mode'):
             self.turns, self.flipped = 0, False   # new picks start a fresh orientation
+        self.refresh()
+
+    def refresh(self):
+        """Result readout, then the guided steps (which group shows, whether Next is allowed)."""
+        err = None
         try:
             self._readout(self.compute(strict=False))
         except Exception as ex:
+            err = str(ex)
             self.inputs.itemById('readout').text = '✖ {}'.format(ex)
+        try:
+            self._show_step(err)
+        except Exception as ex:
+            trail.step('dialog: steps not updated ({})'.format(ex))
+
+    def _show_step(self, err):
+        i = self.inputs
+        if i.itemById('nav_next') is None:
+            return
+        show_all = bool(i.itemById('all_steps').value)
+        for gid, vis in S.visible_groups(self.steps, self.step, show_all).items():
+            g = i.itemById(gid)
+            if g is not None and g.isVisible != vis:
+                g.isVisible = vis
+        cur = self.steps[S.clamp(self.step, self.steps)]
+        for key in ('step_title', 'step_hint', 'nav_back', 'nav_next'):
+            i.itemById(key).isVisible = not show_all
+        if show_all:
+            return
+        fit = getattr(self, 'fit_error', None)
+        ok = S.can_go_next(cur, err, fit)
+        i.itemById('step_title').text = S.header(self.steps, self.step)
+        hint = S.HINTS[cur]
+        if cur == S.STOCK and not ok:
+            hint = S.blocked_text(err, fit)
+        i.itemById('step_hint').text = hint
+        i.itemById('nav_back').isEnabled = self.step > 0
+        i.itemById('nav_next').isEnabled = ok
+        i.itemById('nav_next').isVisible = cur != S.REVIEW
+        if cur == S.REVIEW:
+            i.itemById('summary').text = self._summary(err)
+
+    def _summary(self, err):
+        """What Build will use, in setup order."""
+        i = self.inputs
+
+        def pick(key):
+            item = i.itemById(key).selectedItem if i.itemById(key) is not None else None
+            return item.name if item else '(none)'
+
+        lines = ['Machine: ' + pick('machine')]
+        if self._grip()['type'] == nm.GRIP_DOVETAIL:
+            lines.append('Prep: {}   template: {}'.format(pick('stack_prep'), i.itemById('tpl_prep').text))
+            lines.append('Dovetail width: {}% of stock'.format(i.itemById('dvpct').value))
+        lines.append('Op 1: {}   template: {}'.format(pick('stack'), pick('tpl_op1')))
+        op2 = self._extra_stack('op2')
+        if op2 is None:
+            lines.append('Op 2: no stack')
+        else:
+            lines.append('Op 2: {}   template: {}'.format(pick('stack_op2'), pick('tpl_op2')))
+            if _soft_stack(self.lib, op2):
+                lines.append('Soft jaws (later, Soft Jaws button): template {}'.format(pick('tpl_softjaw')))
+        lines.append('Stock: ' + pick('stock_mode'))
+        try:
+            from . import fusion_setup
+            if fusion_setup.has_setups(_app()):
+                lines.append('This job has setups: they are kept; only the stack pieces move.')
+            else:
+                lines.append('Build creates the setups and places the stacks.')
+        except Exception:
+            pass
+        if err:
+            lines.append('✖ ' + err)
+        elif getattr(self, 'fit_error', None):
+            lines.append('✖ ' + self.fit_error + '  (Build will refuse: go Back to Stock or Machine.)')
+        else:
+            lines.append('Ready: press Build.')
+        return '\n'.join(lines)
 
     def _clear_cg(self):
         if self.cg is not None:
@@ -1838,10 +1955,7 @@ class _OrientCreated(adsk.core.CommandCreatedEventHandler):
             cmd.execute.add(hs[2])
             cmd.destroy.add(hs[3])
             _handlers.extend(hs)
-            try:
-                ctl._readout(ctl.compute(strict=False))
-            except Exception as ex:
-                ctl.inputs.itemById('readout').text = '✖ {}'.format(ex)
+            ctl.refresh()
         except Exception:
             _ui().messageBox(traceback.format_exc(), 'QuickStack')
 
