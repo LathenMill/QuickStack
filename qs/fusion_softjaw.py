@@ -437,14 +437,8 @@ def _cut_jaw(tbm, jaw_proxy, cutters, cusps=(), fillet_r=0.0, bone_r=0.1, notes=
     name = native.name
     # Preferred: swap the geometry inside the base feature the jaw copy already lives in. Same
     # body, one feature, no Remove: the jaw stays a plain body CAM can use as a model.
-    owner = None
-    for f in comp.features.baseFeatures:
-        try:
-            if any(b == native for b in f.bodies):
-                owner = f
-                break
-        except Exception:
-            pass
+    owner = _owning_base_feature(comp, native)
+    trail.step('soft jaws: {} base feature: {}'.format(native.name, owner.name if owner else 'none found'))
     swapped = False
     if owner is not None:
         for f in list(comp.features.filletFeatures):      # the previous cut's fillets
@@ -541,6 +535,31 @@ def _fillet_cusps(comp, body, to_jaw, cusps, radius, tol):
     f = comp.features.filletFeatures.add(fi)
     f.name = SK_PREFIX + 'bone fillets'
     return edges.count
+
+
+def _owning_base_feature(comp, body):
+    """The base feature a copied jaw's body came from. Fusion doesn't hand back the same object
+    for the same body, so match by entity token, then by name, then 'the only base feature'."""
+    feats = [f for f in comp.features.baseFeatures if not f.name.startswith(SK_PREFIX)] or \
+        list(comp.features.baseFeatures)
+    try:
+        token = body.entityToken
+    except Exception:
+        token = None
+    for f in feats:
+        try:
+            for b in f.bodies:
+                if b == body or (token and b.entityToken == token):
+                    return f
+        except Exception:
+            pass
+    for f in feats:
+        try:
+            if any(b.name == body.name for b in f.bodies):
+                return f
+        except Exception:
+            pass
+    return feats[0] if len(feats) == 1 else None
 
 
 def _same_box(a, b, tol=1e-3):
