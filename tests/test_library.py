@@ -5,6 +5,7 @@ import unittest
 from qs import names as nm
 from qs import plan
 from qs.library import Library, LibraryError
+from qs import library as L
 from qs.orient import StockRule
 
 PLATE = ['FM_PlateMount', 'FM_WCS', 'FM_ZP_Center_96', 'FM_ZP_A_52', 'FM_ZP_B_52']
@@ -107,7 +108,9 @@ class LibraryTests(unittest.TestCase):
                        jaws={'urn': 'urn:cjaw', 'position': 'A', 'seat': nm.SEAT_STEP, 'count': 4})
         self.assertIn('3-jaw runs 3 or 6 jaws, not 4.', self.lib.check_stack(s))
         s['jaws']['count'] = 6
-        self.assertEqual(self.lib.check_stack(s), [])
+        errs = self.lib.check_stack(s)                  # valid, but chucks can't be built yet
+        self.assertEqual(len(errs), 1)
+        self.assertIn('Chuck stacks can', errs[0])
         self.assertEqual(plan.jaw_count(s, self.lib), 6)
 
     def test_fixture_stack(self):
@@ -323,3 +326,52 @@ class HubHookTests(unittest.TestCase):
         with self.assertRaises(LibraryError):
             lib.save()
         self.assertEqual(seen, [path])
+
+
+class SharedSaveTests(unittest.TestCase):
+    """Two computers editing one library file: neither loses the other's changes."""
+
+    def setUp(self):
+        import tempfile, shutil
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.path = os.path.join(self.dir, 'library.json')
+        lib = L.Library(self.path)
+        lib.register('urn:a', 'Plate A', nm.PLATE, ['FM_PlateMount', 'FM_WCS', 'FM_ZP_Center_96'])
+        lib.save()
+
+    def test_both_edits_survive(self):
+        pc1, pc2 = L.Library(self.path), L.Library(self.path)
+        pc1.register('urn:b', 'Plate B', nm.PLATE, ['FM_PlateMount', 'FM_WCS', 'FM_ZP_Center_96'])
+        pc1.save()
+        pc2.register('urn:c', 'Plate C', nm.PLATE, ['FM_PlateMount', 'FM_WCS', 'FM_ZP_Center_96'])
+        pc2.save()                                         # used to overwrite Plate B
+        final = L.Library(self.path)
+        self.assertEqual(sorted(final.workholding), ['urn:a', 'urn:b', 'urn:c'])
+        self.assertEqual(pc2.merged_clashes, [])
+
+    def test_delete_on_one_edit_on_other(self):
+        pc1, pc2 = L.Library(self.path), L.Library(self.path)
+        pc1.register('urn:b', 'Plate B', nm.PLATE, ['FM_PlateMount', 'FM_WCS', 'FM_ZP_Center_96'])
+        pc1.save()
+        del pc2.workholding['urn:a']
+        pc2.save()
+        final = L.Library(self.path)
+        self.assertEqual(sorted(final.workholding), ['urn:b'])
+
+    def test_same_entry_ours_wins_and_is_reported(self):
+        pc1, pc2 = L.Library(self.path), L.Library(self.path)
+        pc1.workholding['urn:a']['name'] = 'From PC1'
+        pc1.save()
+        pc2.workholding['urn:a']['name'] = 'From PC2'
+        pc2.save()
+        self.assertEqual(L.Library(self.path).workholding['urn:a']['name'], 'From PC2')
+        self.assertEqual(pc2.merged_clashes, ['workholding/urn:a'])
+
+    def test_single_computer_unchanged(self):
+        lib = L.Library(self.path)
+        lib.register('urn:b', 'Plate B', nm.PLATE, ['FM_PlateMount', 'FM_WCS', 'FM_ZP_Center_96'])
+        lib.save()
+        lib.workholding['urn:b']['name'] = 'Renamed'
+        lib.save()
+        self.assertEqual(L.Library(self.path).workholding['urn:b']['name'], 'Renamed')

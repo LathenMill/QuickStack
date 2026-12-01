@@ -126,6 +126,24 @@ def _safe_build(where):
         _log('build failed ({}):\n{}'.format(where, traceback.format_exc()))
         adsk.core.Application.get().userInterface.messageBox(
             'QuickStack failed to start:\n' + traceback.format_exc())
+        return
+    _check_install_folder()
+
+
+def _check_install_folder():
+    """Warn if the add-in sits in Documents/QuickStack, the folder that holds the library and
+    settings: replacing or moving the add-in folder would take them with it."""
+    try:
+        from qs import config_file
+        from qs.fusion_register import ADDIN_DIR, CONFIG_DIR
+        if config_file.installed_in_data_folder(ADDIN_DIR, CONFIG_DIR):
+            adsk.core.Application.get().userInterface.messageBox(
+                'QuickStack is installed in\n{}\n\nThat is also where it keeps your library and settings, '
+                'so replacing or moving the add-in folder would take them with it.\n\nMove the add-in to '
+                'Fusion\'s AddIns folder (see INSTALL.md) and leave this folder for your data.'.format(CONFIG_DIR),
+                'QuickStack')
+    except Exception:
+        pass
 
 
 class _StartupDone(adsk.core.ApplicationEventHandler):

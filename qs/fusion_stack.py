@@ -15,6 +15,7 @@ from .fusion_job import (ATTR, STOCK_NAME, _recompute, _health, _unground, _fmt_
                          _seat_origin, _top_occ)
 
 ROLE_ATTR = 'stack_role'
+URN_ATTR = 'stack_urn'          # which library file a placed piece came from
 GROUP_ATTR = 'workholding_group'
 GROUP_NAME = 'Workholding'
 GROUP_NAMES = {'op1': 'Workholding', 'prep': 'Workholding Prep', 'op2': 'Workholding Op2'}
@@ -166,13 +167,14 @@ def _fixture_copy(urn, label, df=None):
             raise RuntimeError(_NOT_OFFLINE.format(label))
     app = adsk.core.Application.get()
     keep = app.activeDocument
-    trail.step('stack: opening {} to copy it'.format(label))
-    src = app.documents.open(df, False)
+    src, ours = open_document(app, df)
+    trail.step('stack: {} {} to copy it'.format('opened' if ours else 'using the already open', label))
     try:
         d = adsk.fusion.Design.cast(src.products.itemByProductType('DesignProductType'))
         bodies, frames = fc.snapshot(d.rootComponent)
     finally:
-        src.close(False)
+        if ours:                       # never close a document the user had open (unsaved edits)
+            src.close(False)
         try:
             keep.activate()
         except Exception:
@@ -180,6 +182,19 @@ def _fixture_copy(urn, label, df=None):
     fc.save(urn, label, df, bodies, frames)
     _COPY_CACHE[urn] = (bodies, frames)
     return bodies, frames
+
+
+def open_document(app, df):
+    """(document, opened_here). Reuses the document if the user already has this file open, so
+    closing ours can never throw away their unsaved edits."""
+    for k in range(app.documents.count):
+        doc = app.documents.item(k)
+        try:
+            if doc.dataFile is not None and doc.dataFile.id == df.id:
+                return doc, False
+        except Exception:
+            continue
+    return app.documents.open(df, False), True
 
 
 _NOT_OFFLINE = ('"{}" isn\'t saved on this computer for offline use, and Fusion can\'t reach it right now.\n'
@@ -252,13 +267,16 @@ def _insert(design, urn, role, label, key='op1', copy=False):
         # Offline (or the file can't be reached, or a preview): a copy, never a link.
         native = _insert_copy(design, group, urn, label, df)
         native.attributes.add(ATTR, ROLE_ATTR, role)
+        native.attributes.add(ATTR, URN_ATTR, urn)
         return native.createForAssemblyContext(group)
     if local_jobs():
         native = _insert_local(design, group, df, urn, label)
         native.attributes.add(ATTR, ROLE_ATTR, role)
+        native.attributes.add(ATTR, URN_ATTR, urn)
         return native.createForAssemblyContext(group)
     native = group.component.occurrences.addByInsert(df, adsk.core.Matrix3D.create(), True)
     native.attributes.add(ATTR, ROLE_ATTR, role)
+    native.attributes.add(ATTR, URN_ATTR, urn)
     return native.createForAssemblyContext(group)   # root-context proxy, for joints and transforms
 
 
@@ -275,7 +293,9 @@ def _joint(design, role, occ, fm_name, target, want, key='op1'):
     """Rigid joint occ.fm_name -> target, trying flip/angle until occ lands at `want`."""
     trail.step('stack: jointing {} on {}'.format(role, fm_name))
     root = design.rootComponent
-    native = next((j for j in occ.component.jointOrigins if j.name == fm_name), None)
+    jos = list(occ.component.jointOrigins)
+    hit = nm.find([j.name for j in jos], fm_name)   # same lookup as the layout: any capitalization
+    native = next((j for j in jos if j.name == hit), None) if hit else None
     if native is None:
         raise RuntimeError('{} has no joint origin {}.'.format(occ.name, fm_name))
     one = native.createForAssemblyContext(occ)
@@ -450,6 +470,33 @@ def _check_moved(occs, wanted):
     return 'ok' if worst < 1e-3 else 'OFF by {:.4f} cm'.format(worst)
 
 
+def _placed_urn(native):
+    """The library URN a placed piece came from, recorded at insert (0.31.1+); None for pieces
+    placed by older versions, which are then treated as before (kept and moved)."""
+    a = native.attributes.itemByName(ATTR, URN_ATTR)
+    return a.value if a else None
+
+
+def pieces_match(design, lib, stack, key):
+    """False when a placed piece came from a different library file than the stack now uses
+    (the stack was edited, e.g. another vise): then it must be rebuilt, not moved."""
+    group = _group(design, create=False, key=key)
+    if group is None:
+        return True
+    holder = lib.item(stack.get('fixture')) or {}
+    one = lambda part: (stack.get(part) or {}).get('urn')
+    want = {'holder': stack.get('fixture'), 'plate': one('plate'), 'riser': one('riser'),
+            'riser_b': one('riser'), 'jaw1': one('jaws'), 'jaw2': one('jaws'),
+            'carriage1': holder.get('carriage'), 'carriage2': holder.get('carriage')}
+    for native in group.component.occurrences:
+        a = native.attributes.itemByName(ATTR, ROLE_ATTR)
+        have = _placed_urn(native)
+        if a and have and want.get(a.value) and have != want[a.value]:
+            trail.step('stack {}: {} is a different file now, rebuilding'.format(key, a.value))
+            return False
+    return True
+
+
 def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None):
     """Move an already placed stack's pieces to where place_stack would put them for this
     opening, keeping the very same occurrences and bodies (so setups using them stay valid).
@@ -476,6 +523,10 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
             want_roles |= {'carriage' + n for n in (('1', '2') if holder.get('centering', True) else ('2',))}
     if set(occs) != want_roles:
         trail.step('stack {}: pieces differ ({} vs {}), rebuilding'.format(key, sorted(occs), sorted(want_roles)))
+        return None
+    # Same kinds of piece isn't enough: the stack may have been edited to use another vise / plate /
+    # jaw. Any piece from a different file means rebuilding (the old stack is retired, not deleted).
+    if not pieces_match(design, lib, stack, key):
         return None
     px = {r: o.createForAssemblyContext(group) for r, o in occs.items()}
     res = X.layout_stack(stack, frames_of(px['plate']) if plate else None, holder,

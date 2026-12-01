@@ -122,3 +122,77 @@ class CornerClearanceTests(unittest.TestCase):
         self.assertAlmostEqual(r_ - math.hypot(2 - c[0], c[1]), cl)   # edge .010" past the corner tip
         for q in cusps:                                                 # cusps still on the walls
             self.assertAlmostEqual(math.hypot(q[0] - c[0], q[1] - c[1]), r_)
+
+
+def arc(center, rad, a0, a1, n=8):
+    """Circular arc from angle a0 to a1 (degrees, CCW if a1 > a0) as a segment with sample points."""
+    def pt(a):
+        return (center[0] + rad * math.cos(math.radians(a)), center[1] + rad * math.sin(math.radians(a)))
+    sgn = 1 if a1 > a0 else -1
+    def tan(a):
+        return (-math.sin(math.radians(a)) * sgn, math.cos(math.radians(a)) * sgn)
+    pts = [pt(a0 + (a1 - a0) * k / n) for k in range(n + 1)]
+    return (pt(a0), pt(a1), tan(a0), tan(a1), pts)
+
+
+def with_points(segs):
+    """Line segments with their two ends as sample points."""
+    return [s + ([s[0], s[1]],) for s in segs]
+
+
+class CurvedAndConcaveTests(unittest.TestCase):
+    R = 0.1
+
+    def d_shape(self, ccw=True):
+        # Flat side along x = 0 from (0,-1) up to (0,1), half circle bulging to -x back down.
+        line = ((0, -1), (0, 1), (0, 1), (0, 1))
+        half = arc((0, 0), 1.0, 90, 270)
+        loop = [line, half[:4]]
+        return loop if ccw else [S._rev(sg) for sg in reversed(loop)]
+
+    def test_d_shape_winding_counts_the_arc(self):
+        self.assertAlmostEqual(S.signed_area(self.d_shape()), math.pi / 2, places=6)
+        self.assertAlmostEqual(S.signed_area(self.d_shape(False)), -math.pi / 2, places=6)
+
+    def test_d_shape_gets_two_reliefs_either_direction(self):
+        for ccw in (True, False):
+            loop = self.d_shape(ccw)
+            self.assertEqual(len(S.reliefs(loop, self.R)), 2)
+            self.assertEqual(len(S.relief_details(loop, self.R)), 2)
+
+    def test_slot_with_two_arcs_has_no_reliefs(self):
+        # Obround: straight sides joined by tangent half circles -> no sharp corners.
+        loop = [((0, 0), (2, 0), (1, 0), (1, 0)), arc((2, 0.5), 0.5, -90, 90)[:4],
+                ((2, 1), (0, 1), (-1, 0), (-1, 0)), arc((0, 0.5), 0.5, 90, 270)[:4]]
+        self.assertGreater(S.signed_area(loop), 0)
+        self.assertEqual(S.reliefs(loop, self.R), [])
+
+    def test_polygon_area_unchanged_for_straight_lines(self):
+        sq = S.chain(lines([(0, 0), (2, 0), (2, 1), (0, 1)]))
+        self.assertAlmostEqual(S.signed_area(sq), 2.0)
+
+    def test_l_and_u_outlines_keep_their_order(self):
+        L = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
+        U = [(0, 0), (3, 0), (3, 3), (2, 3), (2, 1), (1, 1), (1, 3), (0, 3)]
+        for shape in (L, U):
+            segs = with_points(lines(shape))
+            mixed = [segs[2], S._rev(segs[0][:4]) + ([segs[0][1], segs[0][0]],)] + segs[3:] + [segs[1]]
+            chained, poly = S.chain_points(mixed)
+            self.assertEqual(len(chained), len(shape))
+            self.assertEqual(len(poly), len(shape))
+            # The outline visits the corners in order (either direction), starting anywhere.
+            k = shape.index(tuple(poly[0]))
+            fwd = [shape[(k + i) % len(shape)] for i in range(len(shape))]
+            back = [shape[(k - i) % len(shape)] for i in range(len(shape))]
+            self.assertIn([tuple(p) for p in poly], (fwd, back))
+
+    def test_post_in_u_opening_is_outside_the_part(self):
+        U = [(0, 0), (3, 0), (3, 3), (2, 3), (2, 1), (1, 1), (1, 3), (0, 3)]
+        _, poly = S.chain_points(with_points(lines(U)))
+        self.assertFalse(S.inside((1.5, 2.0), poly))     # in the U's opening
+        self.assertTrue(S.inside((0.5, 2.0), poly))      # in a leg
+        self.assertTrue(S.inside((1.5, 0.5), poly))      # in the base
+
+    def test_concave_l_reliefs_only_on_convex_corners(self):
+        L = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
+        self.assertEqual(len(S.reliefs(S.chain(lines(L)), self.R)), 5)

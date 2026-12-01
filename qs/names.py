@@ -87,6 +87,14 @@ def has(keys, name):
     return find(keys, name) is not None
 
 
+def child_only(keys):
+    """FM_ joint origins that exist only inside a child component ('Child:FM_X' with no top-level
+    FM_X). Placement uses the file's top-level joint origins, so these can't be used."""
+    top = {leaf(k).lower() for k in keys if ':' not in k}
+    return sorted({k for k in keys if ':' in k and leaf(k).upper().startswith('FM_')
+                   and leaf(k).lower() not in top})
+
+
 def find(keys, name):
     """The full key (possibly 'Child:FM_X') whose leaf matches name, preferring top level."""
     lname = name.lower()

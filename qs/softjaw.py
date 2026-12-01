@@ -57,16 +57,79 @@ def chain(segments):
     return out
 
 
+def _bulge_area(seg):
+    """Signed area between a segment's chord and the segment itself, treating a curved segment as
+    a circular arc fitted to its end tangents (0 for a straight line). Positive when the segment
+    bows out to the right of its chord, which is outward on a counter-clockwise loop."""
+    s, e, ts, _ = seg
+    chord = _sub(e, s)
+    c = _len(chord)
+    t = _unit(ts)
+    if c < TOL or _len(t) < 1e-12:
+        return 0.0
+    theta = 2.0 * math.atan2(_cross(t, chord), t[0] * chord[0] + t[1] * chord[1])
+    if abs(theta) < 1e-9:
+        return 0.0
+    r = c / (2.0 * math.sin(abs(theta) / 2.0))
+    return 0.5 * r * r * (theta - math.sin(theta))
+
+
 def signed_area(loop, samples=8):
-    """Signed area of the loop (positive = counter-clockwise), from its segment endpoints and
-    mid-tangent nudges; good enough to tell the winding of a closed outline."""
+    """Signed area of the loop (positive = counter-clockwise): the polygon through the segment
+    ends plus each curved segment's bulge, so outlines made mostly of arcs (a D, a slot) get the
+    right winding. (samples is unused; kept for callers.)"""
     pts = [sg[0] for sg in loop]
     a = 0.0
     for k in range(len(pts)):
         x0, y0 = pts[k]
         x1, y1 = pts[(k + 1) % len(pts)]
         a += x0 * y1 - x1 * y0
-    return a / 2.0
+    return a / 2.0 + sum(_bulge_area(sg) for sg in loop)
+
+
+def chain_points(segments):
+    """chain() for segments that carry sample points: (start, end, t0, t1, points).
+    Returns (chained 4-tuples, the outline's points in travel order). The points follow the
+    outline itself, so concave shapes (L, U, notches) come out right."""
+    segs = list(segments)
+    if not segs:
+        return [], []
+
+    def rev5(sg):
+        return _rev(sg[:4]) + (list(reversed(sg[4])),)
+
+    out = [segs.pop(0)]
+    while segs:
+        tail = out[-1][1]
+        for k, sg in enumerate(segs):
+            if _len(_sub(sg[0], tail)) < TOL:
+                out.append(segs.pop(k))
+                break
+            if _len(_sub(sg[1], tail)) < TOL:
+                out.append(rev5(segs.pop(k)))
+                break
+        else:
+            raise ValueError('Profile loop is not closed.')
+    pts = []
+    for sg in out:
+        for q in sg[4]:
+            if not pts or _len(_sub(q, pts[-1])) > TOL:
+                pts.append(tuple(q))
+    if len(pts) > 1 and _len(_sub(pts[0], pts[-1])) < TOL:
+        pts.pop()
+    return [sg[:4] for sg in out], pts
+
+
+def inside(pt, poly):
+    """Even-odd test: is pt inside the polygon (points in outline order)?"""
+    x, y = pt
+    result = False
+    for k in range(len(poly)):
+        x0, y0 = poly[k - 1]
+        x1, y1 = poly[k]
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            result = not result
+    return result
 
 
 def reliefs(loop, radius, part_inside=True):

@@ -14,6 +14,7 @@ A plain JSON file (no Fusion dependency) that can live on a shared drive.
 A stack is everything the New Job dialog needs to build a station except the part itself.
 """
 
+import copy
 import datetime
 import json
 import os
@@ -29,6 +30,33 @@ DEFAULT_PATH = os.path.join(os.path.expanduser('~'), 'Documents', 'QuickStack', 
 
 class LibraryError(ValueError):
     pass
+
+
+TABLES = ('workholding', 'machines', 'stacks')
+
+
+def merge_tables(base, ours, theirs):
+    """Three-way merge of library tables, entry by entry.
+
+    base: the tables as they were when this computer loaded the library; ours: this computer's
+    tables now; theirs: what is in the file now (someone else saved meanwhile). Entries we added,
+    changed or removed since base are applied on top of theirs; everything else is theirs, so
+    another computer's edits are kept. When both changed the same entry, ours wins.
+    Returns (merged tables, list of 'table/key' entries both sides changed)."""
+    merged, clashes = {}, []
+    for t in TABLES:
+        b, o, th = base.get(t, {}), ours.get(t, {}), dict(theirs.get(t, {}))
+        for key in set(b) | set(o):
+            if o.get(key) == b.get(key):
+                continue                                  # we didn't touch it
+            if key in th and th.get(key) != b.get(key):
+                clashes.append('{}/{}'.format(t, key))
+            if key in o:
+                th[key] = o[key]                          # we added or changed it
+            else:
+                th.pop(key, None)                         # we removed it
+        merged[t] = th
+    return merged, clashes
 
 
 def _now():
@@ -70,6 +98,7 @@ class Library(object):
 
     def load(self):
         self.workholding, self.machines, self.stacks = {}, {}, {}
+        self._base = {t: {} for t in TABLES}
         if not os.path.exists(self.path):
             return
         with open(self.path, 'r', encoding='utf-8') as f:
@@ -79,12 +108,32 @@ class Library(object):
         self.workholding = data.get('workholding', {})
         self.machines = data.get('machines', {})
         self.stacks = data.get('stacks', {})
+        self._base = copy.deepcopy(self._tables())
+
+    def _tables(self):
+        return {'workholding': self.workholding, 'machines': self.machines, 'stacks': self.stacks}
 
     def save(self):
         if self.read_only:
             raise LibraryError(self.read_only)
+        self.merged_clashes = []
+        # Someone else (another computer on a shared drive) may have saved since we loaded:
+        # merge their changes in instead of writing over them.
+        try:
+            with open(self.path, 'r', encoding='utf-8') as f:
+                now = json.load(f)
+        except (OSError, ValueError):
+            now = None
+        base = getattr(self, '_base', None)
+        if now is not None and base is not None:
+            theirs = {t: now.get(t, {}) for t in TABLES}
+            if theirs != base:
+                merged, self.merged_clashes = merge_tables(base, self._tables(), theirs)
+                self.workholding, self.machines, self.stacks = (merged['workholding'],
+                                                                merged['machines'], merged['stacks'])
         atomic_write_json(self.path, {'schema': SCHEMA, 'workholding': self.workholding,
                                       'machines': self.machines, 'stacks': self.stacks})
+        self._base = copy.deepcopy(self._tables())
         for fn in self.after_save:
             fn(self.path)
 
@@ -255,6 +304,11 @@ class Library(object):
             errs.append('"{}" is a {} and cannot be the main workholding.'.format(
                 fixture['name'], nm.KIND_LABELS[fixture['kind']].lower()))
             return errs
+        if fixture['kind'] == nm.CHUCK:
+            # Register accepts chucks, but placing one isn't finished: refuse here rather than fail
+            # halfway through Orient.
+            errs.append('Chuck stacks can\'t be built yet (chuck support isn\'t finished). Use a vise or '
+                        'a fixture for now.')
         fkeys = fixture['joint_origins']
 
         plate = s.get('plate')

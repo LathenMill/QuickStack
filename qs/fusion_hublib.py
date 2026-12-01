@@ -35,13 +35,46 @@ def folder(cfg):
         return None
 
 
+META = CACHE + '.meta.json'      # which hub version the cache came from
+BASE = CACHE + '.base.json'      # the library as downloaded (for merging)
+
+
 def _files(fold):
+    """The library's own file(s): exactly "QuickStack library". Copies or backups with other
+    names ("QuickStack library backup") are never read or deleted."""
     out = []
     for k in range(fold.dataFiles.count):
         df = fold.dataFiles.item(k)
-        if df.name.startswith(FILE_BASE) and (df.fileExtension or '').lower() == 'json':
+        name = (df.name or '').strip()
+        if name.lower().endswith('.json'):
+            name = name[:-5]
+        if name == FILE_BASE and (df.fileExtension or '').lower() == 'json':
             out.append(df)
     return out
+
+
+def _stamp(df):
+    try:
+        return {'id': df.id, 'version': df.versionNumber}
+    except Exception:
+        return {}
+
+
+def _read(path, default=None):
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _remember(df, path):
+    """Record that the cache matches hub file df (and keep a copy to merge against later)."""
+    from .library import atomic_write_json
+    atomic_write_json(META, _stamp(df) if df is not None else {})
+    data = _read(path)
+    if data is not None:
+        atomic_write_json(BASE, data)
 
 
 def _newest(files):
@@ -67,6 +100,7 @@ def fetch(cfg):
         tmp = CACHE + '.download'
         if df.download(tmp, None) and os.path.exists(tmp):
             os.replace(tmp, CACHE)
+            _remember(df, CACHE)
             return CACHE, None
     except Exception:
         trail.step('hub library download failed:\n' + traceback.format_exc())
@@ -99,6 +133,29 @@ def _upload(cfg, path):
     if fold is None:
         raise RuntimeError('The library folder in Fusion was not found.')
     old = _files(fold)
+    # Someone else saved to the hub since we downloaded: merge their changes in first.
+    newest = _newest(old)
+    if newest is not None and _stamp(newest) != (_read(META, {}) or {}):
+        from .library import merge_tables, atomic_write_json, SCHEMA, TABLES
+        tmp = CACHE + '.theirs'
+        if newest.download(tmp, None) and os.path.exists(tmp):
+            theirs, ours = _read(tmp, {}), _read(path, {})
+            base = _read(BASE, {}) or {}
+            merged, clashes = merge_tables({t: base.get(t, {}) for t in TABLES},
+                                           {t: ours.get(t, {}) for t in TABLES},
+                                           {t: theirs.get(t, {}) for t in TABLES})
+            merged['schema'] = SCHEMA
+            atomic_write_json(path, merged)
+            trail.step('hub library: merged a newer copy from Fusion ({} clash(es): {})'.format(
+                len(clashes), ', '.join(clashes)))
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        else:
+            raise RuntimeError('A newer library is in Fusion but could not be downloaded to merge with, '
+                               'so it was not overwritten. Your changes are saved on this computer; '
+                               'save again when online.')
     # Upload under the fixed name so Fusion can version it; keep a single library file.
     named = os.path.join(os.path.dirname(path), FILE_BASE + '.json')
     if os.path.abspath(named) != os.path.abspath(path):
@@ -116,13 +173,16 @@ def _upload(cfg, path):
         import time
         time.sleep(0.1)
     new = fut.dataFile
-    # If Fusion made a separate file instead of a new version, remove the older ones.
+    # If Fusion made a separate file instead of a new version, remove the older ones (same exact
+    # name only, and their contents were merged above).
     for df in old:
         if new is not None and df.id != new.id:
             try:
                 df.deleteMe()
             except Exception:
                 pass
+    if new is not None:
+        _remember(new, named)
 
 
 def start():

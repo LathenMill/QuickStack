@@ -446,3 +446,36 @@ class SeparateCarriageTests(unittest.TestCase):
         self.assertIn('FM_Slide', out)
         self.assertNotIn('FM_JawSeat_A2', out)
         self.assertEqual(r(out['FM_Slide'][1]), (0, 1, 0))                # toward the fixed jaw
+
+
+class UnevenSeatTests(unittest.TestCase):
+    """Self-centering vise whose seats aren't the same distance from FM_Center (e.g. lead-screw
+    ends rigged as seats). The jaws must still close on the stock width, centred."""
+    EVEN = FixedJawTests.KURT
+    UNEVEN = dict(FixedJawTests.KURT, FM_JawSeat_A2=Zup((0, -7, 5), (0, 1, 0)))
+
+    def place(self, vise, w):
+        s = stack()
+        s['plate'] = None
+        return X.layout(s, None, {'name': 'Lang', 'kind': nm.VISE, 'centering': True}, vise,
+                        {'name': 'soft', 'kind': nm.SOFT_JAW}, FixedJawTests.SOFT, w)
+
+    def grips(self, res):
+        g = X.origin(FixedJawTests.SOFT['FM_Grip'])
+        return X.apply(res['occ']['jaw1'], g), X.apply(res['occ']['jaw2'], g)
+
+    def test_uneven_seats_close_on_the_width(self):
+        for w in (2.0, 4.0, 6.0):
+            res = self.place(self.UNEVEN, w)
+            g1, g2 = self.grips(res)
+            self.assertAlmostEqual(abs(g1[1] - g2[1]), w)          # was 6.0 for 4.0 stock before
+            self.assertAlmostEqual((g1[1] + g2[1]) / 2, 0.0)       # centred on FM_Center
+            self.assertAlmostEqual(res['gap'], w)
+            self.assertAlmostEqual(X.origin(res['occ']['stock'])[1], 0.0)
+
+    def test_even_vise_unchanged(self):
+        res = self.place(self.EVEN, 3.0)
+        g1, g2 = self.grips(res)
+        self.assertAlmostEqual(g1[1], 1.5)
+        self.assertAlmostEqual(g2[1], -1.5)
+        self.assertAlmostEqual(res['gap'], 3.0)

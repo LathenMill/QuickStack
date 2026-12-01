@@ -206,31 +206,16 @@ def _loops(segs):
             loops.append(([g[:4] for g in group], group[0][4]))     # full circle / closed spline
             continue
         try:
-            chained = SJ.chain([g[:4] for g in group])
+            # Points in the order the outline runs (not sorted around the centre, which scrambles
+            # L / U / notched shapes and broke the inside tests).
+            chained, poly = SJ.chain_points(group)
         except ValueError:
             continue
-        poly = []
-        for g in group:
-            poly.extend(g[4])
-        loops.append((chained, _order_poly(poly)))
+        loops.append((chained, poly))
     return loops
 
 
-def _order_poly(pts):
-    cx = sum(p[0] for p in pts) / len(pts)
-    cy = sum(p[1] for p in pts) / len(pts)
-    return sorted(pts, key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
-
-
-def _inside(pt, poly):
-    x, y = pt
-    inside = False
-    for k in range(len(poly)):
-        x0, y0 = poly[k - 1]
-        x1, y1 = poly[k]
-        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
-            inside = not inside
-    return inside
+_inside = SJ.inside
 
 
 # ------------------------------------------------------------------ the cut
@@ -387,11 +372,13 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
     # Cut each jaw inside its own component: subtract temporary copies of the cutters (moved into
     # the jaw's coordinates) from a copy of the jaw, then swap the jaw body for the result. Nothing
     # crosses components, which Fusion's Combine refused to do here.
+    jaws_cut = 0
     if cutters:
         tbm = adsk.fusion.TemporaryBRepManager.get()
         for jb in jaw_list:
             try:
                 _cut_jaw(tbm, jb, cutters, cusps, fillet_r, r, notes, blank)
+                jaws_cut += 1
             except Exception as ex:
                 notes.append('Pocket cut into a jaw failed: {}'.format(ex))
         for i, c in enumerate(cutters):
@@ -408,7 +395,7 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
     if reliefs_made == 0 and not notes:
         notes.append('No sharp corners found to relieve.')
     notes.insert(0, notes_band)
-    return reliefs_made, notes
+    return reliefs_made, notes, jaws_cut, len(jaw_list)
 
 
 _REPLACED = '__replaced__'
@@ -726,8 +713,8 @@ class _Controller(object):
         fillet = max(0.0, i.itemById('fillet').value)
         corner_cl = max(0.0, i.itemById('corner_cl').value)
         blank = _blank_jaw(self.lib, self.stack)
-        made, notes = cut_jaws(self.design, jaws, self.held, depth, rest, tool, slices, fillet, corner_cl,
-                               blank=blank)
+        made, notes, jaws_cut, jaw_total = cut_jaws(self.design, jaws, self.held, depth, rest, tool, slices,
+                                                    fillet, corner_cl, blank=blank)
         replaced = any(n.startswith(_REPLACED) for n in notes)
         notes = [n for n in notes if not n.startswith(_REPLACED)]
 
@@ -763,8 +750,15 @@ class _Controller(object):
         trail.step('soft jaws: done')
         um = self.design.unitsManager
         f = lambda cm: um.formatInternalValue(cm, um.defaultLengthUnits, True)
-        msg = 'Soft jaws cut: {} deep, {} relief corner(s) for a {} end mill, jaws at {} opening.'.format(
-            f(depth), made, f(tool), f(opening))
+        if jaws_cut == 0:
+            msg = ('✖ The soft jaws were NOT cut (0 of {} jaws). See below, fix it and run Soft Jaws again.'
+                   .format(jaw_total))
+        elif jaws_cut < jaw_total:
+            msg = ('⚠ Only {} of {} jaws were cut: {} deep, {} relief corner(s) for a {} end mill. See below.'
+                   .format(jaws_cut, jaw_total, f(depth), made, f(tool)))
+        else:
+            msg = 'Soft jaws cut: {} deep, {} relief corner(s) for a {} end mill, jaws at {} opening.'.format(
+                f(depth), made, f(tool), f(opening))
         if notes:
             msg += '\n\nCheck:\n' + '\n'.join(notes)
         _ui().messageBox(msg, 'QuickStack Soft Jaws')

@@ -69,6 +69,14 @@ def save(urn, label, df, bodies, frames):
             path = os.path.join(d, 'body{}.smt'.format(k))
             if tbm.exportToFile([tb], path):
                 names.append({'name': name, 'file': os.path.basename(path)})
+        if len(names) < len(bodies):
+            # A body failed to export: an incomplete copy must not count as current (it could be
+            # missing geometry used for collision checks). Leave no meta, so it's retried next time.
+            try:
+                os.remove(os.path.join(d, 'meta.json'))
+            except OSError:
+                pass
+            return False
         try:
             version = df.versionNumber if df is not None else None
         except Exception:
@@ -90,7 +98,9 @@ def load(urn):
     bodies = []
     for b in m.get('bodies', []):
         got = tbm.createFromFile(os.path.join(_dir(urn), b['file']))
-        for k in range(got.count if got else 0):
+        if not got or got.count == 0:
+            return None                      # a missing body: don't build from a partial copy
+        for k in range(got.count):
             bodies.append((b['name'], got.item(k)))
     if not bodies:
         return None

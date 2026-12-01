@@ -177,11 +177,14 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
 
     g_in_bolt = apply(inv(bolt), origin(grip))[0]     # bolt -> grip, along bolt X
     if holder.get('centering', True):
-        # Self-centering: both jaws travel the same amount toward the centre.
-        c_in_seat = apply(inv(seat1), center)[0]      # seat -> centre, along seat X
-        gap0 = c_in_seat - g_in_bolt
-        slide = gap0 - stock_w / 2.0                   # + closes, - opens
-        slides = {'jaw1': slide, 'jaw2': slide}
+        # Self-centering: each jaw's grip ends half the width from the centre. Worked out per jaw,
+        # so seats that aren't the same distance from FM_Center (lead-screw ends, a carrier) still
+        # close on the stock width; for an even vise both slides are the same, as before.
+        slides = {}
+        for role, seat in (('jaw1', seat1), ('jaw2', seat2)):
+            c_in_seat = apply(inv(seat), center)[0]   # seat -> centre, along seat X
+            slides[role] = c_in_seat - g_in_bolt - stock_w / 2.0   # + closes, - opens
+        slide = slides['jaw1']
     else:
         # Fixed jaw 1 (Kurt-style): jaw 1 stays on its seat; jaw 2 travels the whole way.
         # Grip points along each seat's X at slide 0, and how far apart they are.
@@ -210,6 +213,9 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
 
     # --- stock on jaw 1's grip
     grip_w = mul(occ['jaw1'], grip)
+    grip_2 = origin(mul(occ['jaw2'], grip))
+    u1 = axis(seat1, 0)
+    gap = abs(sum((grip_2[k] - origin(grip_w)[k]) * u1[k] for k in range(3)))
     u = axis(seat1, 0)                                 # toward the centre
     z = axis(grip_w, 2)
     o = tuple(origin(grip_w)[k] + u[k] * stock_w / 2.0 for k in range(3))
@@ -225,7 +231,7 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
                            rotz(off.get('rot_deg', 0))))
     occ['stock'] = stock
     targets['stock'] = (nm.STOCK, stock)
-    return {'occ': occ, 'targets': targets, 'slide': slide}
+    return {'occ': occ, 'targets': targets, 'slide': slide, 'gap': gap}
 
 
 def layout_stack(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop=0.0,

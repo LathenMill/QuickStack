@@ -58,6 +58,7 @@ def _vec(v):
 # ================================================================== New Job
 
 SRC_FILE = 'A file on my computer'
+KEEP_TPL = 'Keep the saved template (not found on this computer)'
 SRC_OPEN = 'The open design (a copy)'
 SRC_PANEL = 'A design in the Data Panel folder (a copy)'
 IMPORT_FILTER = ('CAD files (*.step;*.stp;*.STEP;*.STP;*.iges;*.igs;*.IGES;*.IGS;*.sat;*.SAT;*.smt;*.SMT;'
@@ -170,12 +171,14 @@ def _new_job(source, panel_file, templates=None):
                 ui.messageBox('Open the folder with the design in the Data Panel first.', 'QuickStack')
                 return
             trail.step('New Job: opening {} to copy it'.format(panel_file.name))
-            src_doc = app.documents.open(panel_file, False)
+            from .fusion_stack import open_document
+            src_doc, ours = open_document(app, panel_file)
             try:
                 design = adsk.fusion.Design.cast(src_doc.products.itemByProductType('DesignProductType'))
                 bodies = _source_bodies(design)
             finally:
-                src_doc.close(False)
+                if ours:               # never close a design the user already had open
+                    src_doc.close(False)
             name = panel_file.name
         if bodies is not None and not bodies:
             ui.messageBox('No visible solid bodies found to copy.', 'QuickStack')
@@ -351,9 +354,15 @@ class OrientController(object):
         want.update({k: v for k, v in ft.job_choices(self.design).items() if v})
         prep_file = load_config().get('prep_template')
 
+        self._tpl_want = want
+
         def tpl_dd(key, label):
             d = i.addDropDownCommandInput('tpl_' + key, label, dd)
-            d.listItems.add(ft.NONE, not want.get(key) or want.get(key) not in self.tpls.values())
+            # A template this computer can't see (another PC's library, offline) is kept, not cleared.
+            missing = bool(want.get(key)) and want.get(key) not in self.tpls.values()
+            d.listItems.add(ft.NONE, not want.get(key))
+            if missing:
+                d.listItems.add(KEEP_TPL, True)
             for lab, url in sorted(self.tpls.items(), key=lambda kv: kv[0].lower()):
                 d.listItems.add(lab, url == want.get(key))
             d.tooltip = 'Toolpath template applied when QuickStack first creates this setup. ' \
@@ -517,6 +526,9 @@ class OrientController(object):
         out = {}
         for key in ('op1', 'softjaw', 'op2'):
             item = self.inputs.itemById('tpl_' + key).selectedItem
+            if item is not None and item.name == KEEP_TPL:
+                out[key] = getattr(self, '_tpl_want', {}).get(key, '')
+                continue
             out[key] = self.tpls.get(item.name, '') if item else ''
         return out
 
@@ -741,6 +753,9 @@ class OrientController(object):
         ratio = self.inputs.itemById('dvpct').value / 100.0
         self.fit_error = None
         try:
+            holder = self.lib.item(st['fixture']) if st else None
+            if holder is not None and holder['kind'] == nm.CHUCK:
+                raise ValueError('Chuck stacks can\'t be built yet (chuck support isn\'t finished).')
             if grip['type'] == nm.GRIP_DOVETAIL and getattr(plan, 'shape', 'box') != 'box':
                 raise ValueError('Dovetail jaws need box stock (Relative or Fixed size box).')
             if grip['type'] == nm.GRIP_DOVETAIL:
@@ -820,6 +835,8 @@ class OrientController(object):
                 # Soft jaws sit at their cut opening; the pocket (Soft Jaws button) holds the part.
                 width = jaw.get('cut_opening_cm') or width
             same = group is not None and old_ids.get(key) == st.get('id') and old_held.get(key)
+            if same and not fusion_stack.pieces_match(design, self.lib, st, key):
+                same = False                           # the stack was edited to use other files
             if same and jaw is not None and jaw['kind'] == nm.SOFT_JAW and \
                     not fusion_stack.jaws_are_copies(design, key):
                 same = False                           # linked jaws (older job): Soft Jaws can't re-cut them
@@ -853,7 +870,9 @@ class OrientController(object):
                     trail.step('{} move failed ({}), rebuilding'.format(key, ex))
             # Check the new stack BEFORE taking the old one out.
             problem = None
-            if nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
+            if (self.lib.item(st.get('fixture')) or {}).get('kind') == nm.CHUCK:
+                problem = 'is a chuck stack; chuck support isn\'t finished yet.'
+            elif nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
                 problem = 'has dovetail jaws; pick a flat or soft-jaw stack.'
             else:
                 try:
@@ -1205,6 +1224,14 @@ class OrientController(object):
                'stack_op2': (self._extra_stack('op2') or {}).get('id'),
                'dovetail': {'width_cm': dv.width, 'depth_cm': dv.depth, 'flat_cm': dv.flat} if dv else None,
                'stock_spec': self._stock_spec()}
+        # Keep what other commands saved on the job (Soft Jaws' depth, tool and gap).
+        try:
+            prev = json.loads(design.attributes.itemByName(ATTR, 'job').value)
+        except Exception:
+            prev = {}
+        for key, val in prev.items():
+            if key not in job:
+                job[key] = val
         design.attributes.add(ATTR, 'job', json.dumps(job))
         try:
             from . import fusion_templates as ft
@@ -1631,7 +1658,9 @@ def _save(design, note):
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name + '.f3d')
         em = design.exportManager
-        em.execute(em.createFusionArchiveExportOptions(path))
+        ok = em.execute(em.createFusionArchiveExportOptions(path))
+        if ok is False or not os.path.exists(path):
+            return '\n⚠ The export to {} did not complete. Save the job yourself.'.format(path)
         return '\nExported to {} (not saved to the cloud).'.format(path)
     if doc.dataFile is None:
         name = _job_name(design)

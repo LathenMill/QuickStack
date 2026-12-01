@@ -34,14 +34,19 @@ _handlers = []  # Fusion drops event handlers that aren't referenced
 
 # ------------------------------------------------------------------ config
 
+_CONFIG_NOTES = set()
+
+
 def load_config():
-    for path in (CONFIG_PATH, _OLD_CONFIG):          # the old place, until the first save
+    from . import config_file
+    cfg, note = config_file.load(CONFIG_PATH, _OLD_CONFIG)
+    if note and note not in _CONFIG_NOTES:
+        _CONFIG_NOTES.add(note)                      # tell the user once per session
         try:
-            with open(path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            continue
-    return {}
+            adsk.core.Application.get().userInterface.messageBox(note, 'QuickStack')
+        except Exception:
+            pass
+    return cfg
 
 
 def save_config(cfg):
@@ -214,6 +219,15 @@ def _problems(inputs, state):
     kind = _kind(inputs)
     errs = list(nm.validate(kind, state['fm_keys']))
     warns = []
+    child = nm.child_only(state['fm_keys'])
+    if child and not errs:
+        top_errs = nm.validate(kind, [k for k in state['fm_keys'] if ':' not in k])
+        note = ('{} {} inside a child component. QuickStack places fixtures by the joint origins at the '
+                'top level of the file.'.format(', '.join(child), 'is' if len(child) == 1 else 'are'))
+        if top_errs:          # needed for placement, but placement can't see them: fail now, not in Orient
+            errs.append(note + ' Run Rig on this file (it adds them at the top level) or move them up.')
+        else:
+            warns.append(note + ' They will be ignored.')
     doc, design = state['doc'], state['design']
     if doc.dataFile is None:
         errs.insert(0, 'Save this design first (it needs a URN).')

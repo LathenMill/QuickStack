@@ -51,3 +51,11 @@ class NameTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ChildOriginTests(unittest.TestCase):
+    def test_child_only(self):
+        from qs import names as nm
+        keys = ['FM_Center', 'Jaw:FM_Bolt', 'Jaw:FM_Center', 'Body:Other']
+        self.assertEqual(nm.child_only(keys), ['Jaw:FM_Bolt'])
+        self.assertEqual(nm.child_only(['FM_Bolt', 'FM_Grip']), [])

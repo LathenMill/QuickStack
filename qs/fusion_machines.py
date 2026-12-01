@@ -15,6 +15,25 @@ from .fusion_register import library_path, open_library
 MACHINE_CMD = 'QuickStack_Machine'
 STACK_CMD = 'QuickStack_Stack'
 NEW = '(new)'
+
+def _named(entries):
+    """{label: entry} with a unique label per entry: two fixtures with the same name show as
+    "Name" and "Name (2)" instead of one hiding the other."""
+    out, seen = {}, {}
+    for e in sorted(entries, key=lambda x: (x['name'].lower(), x.get('urn', ''))):
+        n = seen.get(e['name'], 0) + 1
+        seen[e['name']] = n
+        out[e['name'] if n == 1 else '{} ({})'.format(e['name'], n)] = e
+    return out
+
+
+def _label(table, entry):
+    """The label `entry` has in a _named() table."""
+    if entry is None:
+        return None
+    return next((lab for lab, e in table.items() if e.get('urn') == entry.get('urn')), entry['name'])
+
+KEEP_MACHINE = 'Keep the current one (not on this computer)'
 NONE = '(none)'
 _handlers = []
 
@@ -168,6 +187,12 @@ class MachineController(object):
             _length(i, key, val)
         labels = [NONE] + [lab for lab, url in self.fusion_machines]
         cur = next((lab for lab, url in self.fusion_machines if m and url == m.get('fusion_machine')), NONE)
+        # A Fusion machine this computer doesn't have (another PC's library) is kept, not cleared.
+        self._kept_machine = None
+        if m and m.get('fusion_machine') and cur == NONE:
+            self._kept_machine = m['fusion_machine']
+            labels.insert(1, KEEP_MACHINE)
+            cur = KEEP_MACHINE
         _fill(i.itemById('fusion_machine'), labels, cur)
         i.itemById('notes').value = m.get('notes', '') if m else ''
         i.itemById('delete').value = False
@@ -175,6 +200,8 @@ class MachineController(object):
 
     def _fusion_machine_url(self):
         lab = _sel(self.inputs, 'fusion_machine')
+        if lab == KEEP_MACHINE:
+            return getattr(self, '_kept_machine', None) or ''
         return next((url for l, url in self.fusion_machines if l == lab), '')
 
     def changed(self, inp):
@@ -276,8 +303,8 @@ class StackController(object):
         _fill(self.inputs.itemById('stack'), sorted(self.stacks) + [NEW])
         plates = [self.lib.item(u) for u in m.get('plates', []) if self.lib.item(u)] \
             or self.lib.of_kind(nm.PLATE)
-        self.plates = {p['name']: p for p in plates}
-        self.holders = {h['name']: h for h in self.lib.of_kind(*nm.MOUNTABLE)}
+        self.plates = _named(plates)
+        self.holders = _named(self.lib.of_kind(*nm.MOUNTABLE))
         _fill(self.inputs.itemById('holder'), sorted(self.holders))
         self._stack_changed()
 
@@ -289,18 +316,20 @@ class StackController(object):
         i.itemById('notes').value = s.get('notes', '') if s else ''
         plate = (s or {}).get('plate') or {}
         pe = self.lib.item(plate.get('urn')) if plate else None
-        _fill(i.itemById('plate'), [NONE] + sorted(self.plates), pe['name'] if pe else
+        _fill(i.itemById('plate'), [NONE] + sorted(self.plates), _label(self.plates, pe) if pe else
               (sorted(self.plates)[0] if self.plates and not s else NONE))
         if s:
             h = self.lib.item(s['fixture'])
-            _fill(i.itemById('holder'), sorted(self.holders), h['name'] if h else None)
+            _fill(i.itemById('holder'), sorted(self.holders), _label(self.holders, h) if h else None)
             i.itemById('rotation').listItems.item(
                 nm.ROTATIONS.index(plate.get('rotation', 0)) if plate else 0).isSelected = True
-            off = s.get('offsets', {})
-            i.itemById('ox').value = off.get('x_cm', 0.0)
-            i.itemById('oy').value = off.get('y_cm', 0.0)
-            i.itemById('oz').value = off.get('z_cm', 0.0)
-            i.itemById('orot').value = math.radians(off.get('rot_deg', 0.0))
+        # A new stack starts with zero offsets, not the last one viewed (the group is collapsed,
+        # so leftover offsets were easy to miss).
+        off = (s or {}).get('offsets', {})
+        i.itemById('ox').value = off.get('x_cm', 0.0)
+        i.itemById('oy').value = off.get('y_cm', 0.0)
+        i.itemById('oz').value = off.get('z_cm', 0.0)
+        i.itemById('orot').value = math.radians(off.get('rot_deg', 0.0))
         self._holder_changed(s)
         self._plate_changed(plate)
         self._riser_changed((s or {}).get('riser'))
@@ -318,9 +347,9 @@ class StackController(object):
         for key in ('jaws', 'jawpos', 'seat', 'reversed', 'count'):
             i.itemById(key).isVisible = jawed
         if jawed:
-            self.jaws = {j['name']: j for j in self.lib.jaws_for(h['urn'])}
+            self.jaws = _named(self.lib.jaws_for(h['urn']))
             je = self.lib.item(jaws.get('urn')) if jaws else None
-            _fill(i.itemById('jaws'), sorted(self.jaws) or [NONE], je['name'] if je else None)
+            _fill(i.itemById('jaws'), sorted(self.jaws) or [NONE], _label(self.jaws, je) if je else None)
             _fill(i.itemById('jawpos'), sorted(nm.jaw_seats(h['joint_origins'])), jaws.get('position'))
             i.itemById('count').isVisible = h['kind'] == nm.CHUCK
             _fill(i.itemById('count'), [str(c) for c in h.get('jaw_counts', [2])],
@@ -369,7 +398,7 @@ class StackController(object):
         """Riser choices (only with a plate) and which riser receiver the vise goes on."""
         i = self.inputs
         pe = self.plates.get(_sel(i, 'plate'))
-        self.risers = {r['name']: r for r in self.lib.of_kind(nm.RISER)}
+        self.risers = _named(self.lib.of_kind(nm.RISER))
         dd = i.itemById('riser')
         dd.isVisible = pe is not None and bool(self.risers)
         if not dd.isVisible:
@@ -377,7 +406,7 @@ class StackController(object):
             i.itemById('riser_rot').isVisible = False
             return
         if not keep:
-            cur = self.lib.item(riser['urn'])['name'] if riser and self.lib.item(riser['urn']) else NONE
+            cur = _label(self.risers, self.lib.item(riser['urn'])) if riser and self.lib.item(riser['urn']) else NONE
             _fill(dd, [NONE] + sorted(self.risers), cur)
         re_ = self.risers.get(_sel(i, 'riser'))
         pos = i.itemById('riser_pos')
