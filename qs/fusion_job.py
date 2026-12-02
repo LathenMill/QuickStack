@@ -59,6 +59,8 @@ def _vec(v):
 
 SRC_FILE = 'A file on my computer'
 KEEP_TPL = 'Keep the saved template (not found on this computer)'
+GRIP_CUT = 'Cut a dovetail (Prep op)'
+GRIP_EDGE = 'Flat stock on the dovetail edge'
 SRC_OPEN = 'The open design (a copy)'
 SRC_PANEL = 'A design in the Data Panel folder (a copy)'
 IMPORT_FILTER = ('CAD files (*.step;*.stp;*.STEP;*.STP;*.iges;*.igs;*.IGES;*.IGS;*.sat;*.SAT;*.smt;*.SMT;'
@@ -373,6 +375,14 @@ class OrientController(object):
         i.addTextBoxCommandInput('tpl_prep', 'Prep template', os.path.basename(prep_file) if prep_file
                                  else 'Not set (Settings > Dovetail prep template)', 1, True)
         i.addDropDownCommandInput('stack', 'Op 1 stack', dd)
+        # Dovetail jaws can also hold plain flat stock: sitting on the jaw's top flat, gripped by the
+        # dovetail edge (no dovetail cut, no Prep). Remembered per job.
+        og = i.addDropDownCommandInput('op1grip', 'Op 1 grip', dd)
+        og.listItems.add(GRIP_CUT, self._saved_op1_grip() != 'edge')
+        og.listItems.add(GRIP_EDGE, self._saved_op1_grip() == 'edge')
+        og.tooltip = ('Cut a dovetail: the Prep op cuts it and the jaws hold the dovetail.\n'
+                      'Flat stock on the dovetail edge: the stock sits on the jaws\' top flat and the '
+                      'dovetail edge grips its sides. No dovetail, no Prep.')
         tpl_dd('op1', 'Op 1 template')
         i.addDropDownCommandInput('stack_op2', 'Op 2 stack', dd)
         tpl_dd('softjaw', 'Soft jaw template')
@@ -496,13 +506,36 @@ class OrientController(object):
         sel = self.inputs.itemById('stock_solid')
         return adsk.fusion.BRepBody.cast(sel.selection(0).entity) if sel.selectionCount else None
 
-    def _grip(self):
+    def _jaw_grip(self):
         """Grip dict of the selected stack's jaws (flat if no stack / no jaws)."""
         st = self._stack()
         jaw = self.lib.item(st['jaws']['urn']) if st and st.get('jaws') else None
         return nm.grip_of(jaw)
 
+    def _edge_grip(self):
+        """Dovetail jaws holding flat stock on their dovetail edge (this job's choice)."""
+        og = self.inputs.itemById('op1grip') if self.inputs else None
+        return og is not None and og.selectedItem is not None and og.selectedItem.name == GRIP_EDGE
+
+    def _grip(self):
+        """How Op 1 grips this job. Dovetail jaws used on the edge grip like flat jaws: the stock
+        bottom sits on the jaw's top flat, level with the grip, and the jaws close on the full
+        stock width, so the flat-grip path (no dovetail, no Prep) is exactly right."""
+        g = self._jaw_grip()
+        if g['type'] == nm.GRIP_DOVETAIL and self._edge_grip():
+            return {'type': nm.GRIP_FLAT, 'edge_of': 'dovetail'}
+        return g
+
+    def _saved_op1_grip(self):
+        try:
+            return json.loads(self.design.attributes.itemByName(ATTR, 'job').value).get('op1_grip')
+        except Exception:
+            return None
+
     def _dv_visibility(self):
+        og = self.inputs.itemById('op1grip')
+        if og is not None:
+            og.isVisible = self._jaw_grip()['type'] == nm.GRIP_DOVETAIL
         dove = self._grip()['type'] == nm.GRIP_DOVETAIL
         self.inputs.itemById('dvpct').isVisible = dove
         sp = self.inputs.itemById('stack_prep')
@@ -920,6 +953,8 @@ class OrientController(object):
                 fits.append(st['name'])
                 continue
             g = nm.grip_of(self.lib.item(st['jaws']['urn']))
+            if g['type'] == nm.GRIP_DOVETAIL and self._edge_grip():
+                g = {'type': nm.GRIP_FLAT}
             try:
                 if g['type'] == nm.GRIP_DOVETAIL:
                     om.size_dovetail(stock_w, g, ratio, self.lib.clamp_range(st))
@@ -998,7 +1033,7 @@ class OrientController(object):
             self._load_rule()
             self._load_stacks()
             self._dv_visibility()
-        elif inp.id == 'stack':
+        elif inp.id in ('stack', 'op1grip'):
             self._dv_visibility()
         elif inp.id in ('stack_prep', 'stack_op2'):
             self._tpl_visibility()
@@ -1059,6 +1094,8 @@ class OrientController(object):
             lines.append('Prep: {}   template: {}'.format(pick('stack_prep'), i.itemById('tpl_prep').text))
             lines.append('Dovetail width: {}% of stock'.format(i.itemById('dvpct').value))
         lines.append('Op 1: {}   template: {}'.format(pick('stack'), pick('tpl_op1')))
+        if self._grip().get('edge_of') == 'dovetail':
+            lines.append('Op 1 grip: flat stock on the dovetail edge (no dovetail, no Prep)')
         op2 = self._extra_stack('op2')
         if op2 is None:
             lines.append('Op 2: no stack')
@@ -1223,7 +1260,8 @@ class OrientController(object):
                'stack_prep': (self._extra_stack('prep') or {}).get('id'),
                'stack_op2': (self._extra_stack('op2') or {}).get('id'),
                'dovetail': {'width_cm': dv.width, 'depth_cm': dv.depth, 'flat_cm': dv.flat} if dv else None,
-               'stock_spec': self._stock_spec()}
+               'stock_spec': self._stock_spec(),
+               'op1_grip': 'edge' if self._grip().get('edge_of') == 'dovetail' else 'dovetail'}
         # Keep what other commands saved on the job (Soft Jaws' depth, tool and gap).
         try:
             prev = json.loads(design.attributes.itemByName(ATTR, 'job').value)
