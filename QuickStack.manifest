@@ -6,7 +6,7 @@
 	"description": {
 		"": "QuickStack: workholding library, per-machine stacks, STEP-to-programmable jobs."
 	},
-	"version": "0.32.0",
+	"version": "0.32.1",
 	"runOnStartup": true,
 	"supportedOS": "windows|mac",
 	"editEnabled": true
