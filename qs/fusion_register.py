@@ -167,6 +167,20 @@ def _build(cmd):
     cur_grip = nm.grip_of(existing)['type'] if existing else nm.GRIP_FLAT
     for gk, glabel in nm.GRIP_LABELS.items():
         grip_dd.listItems.add(glabel, gk == cur_grip)
+    # Dovetail jaws holding plain flat stock (Orient's "Flat stock on the dovetail edge"): where the
+    # stock sits and where the lip actually touches it, measured once on the jaw model.
+    eg = nm.grip_of(existing) if existing else {}
+    units = design.unitsManager.defaultLengthUnits if design else 'mm'
+    fl = inputs.addValueInput('edge_floor', 'Flat stock: pocket floor below jaw top', units,
+                              adsk.core.ValueInput.createByReal(eg.get('edge_floor_cm',
+                                                                       nm.DOVETAIL_5TH_AXIS['depth_cm'])))
+    fl.tooltip = ('How far the step at the bottom of the dovetail pocket is below the jaw\'s top face. '
+                  'Flat stock sits on that step. Measure it on the jaw (Inspect > Measure).')
+    ins = inputs.addValueInput('edge_inset', 'Flat stock: lip tip back from the corner', units,
+                               adsk.core.ValueInput.createByReal(eg.get('edge_inset_cm', 0.0)))
+    ins.tooltip = ('How far the lip\'s tip (what actually touches the stock) is back from the sharp '
+                   'corner where the jaw top meets the 45° face, measured across the jaw. 0 if the '
+                   'corner is sharp; the chamfer size if it is broken.')
     car = inputs.addDropDownCommandInput('carriage', 'Sliding carrier', adsk.core.DropDownStyles.TextListDropDownStyle)
     carriages = {c['name']: c['urn'] for c in lib.of_kind(nm.CARRIAGE)}
     cur_car = next((n for n, u in carriages.items() if existing and existing.get('carriage') == u), '(none)')
@@ -205,7 +219,10 @@ def _build(cmd):
 def _grip(inputs):
     label = inputs.itemById('grip').selectedItem.name
     if label == nm.GRIP_LABELS[nm.GRIP_DOVETAIL]:
-        return {k: v for k, v in nm.DOVETAIL_5TH_AXIS.items() if k != 'label'}
+        g = {k: v for k, v in nm.DOVETAIL_5TH_AXIS.items() if k != 'label'}
+        g['edge_floor_cm'] = max(0.0, inputs.itemById('edge_floor').value)
+        g['edge_inset_cm'] = max(0.0, inputs.itemById('edge_inset').value)
+        return g
     return None
 
 
@@ -267,6 +284,9 @@ def _refresh(inputs, state):
     inputs.itemById('iface').isVisible = kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW)
     inputs.itemById('counts').isVisible = kind == nm.CHUCK
     inputs.itemById('grip').isVisible = kind == nm.HARD_JAW
+    dove = kind == nm.HARD_JAW and inputs.itemById('grip').selectedItem.name == nm.GRIP_LABELS[nm.GRIP_DOVETAIL]
+    inputs.itemById('edge_floor').isVisible = dove
+    inputs.itemById('edge_inset').isVisible = dove
     inputs.itemById('ranges').isVisible = kind in nm.JAWED
     inputs.itemById('centering').isVisible = kind == nm.VISE
     inputs.itemById('carriage').isVisible = kind == nm.VISE

@@ -511,8 +511,19 @@ class OrientController(object):
         the full stock width. No dovetail is cut and there is no Prep."""
         g = self._jaw_grip()
         if g['type'] == nm.GRIP_DOVETAIL and self._edge_grip():
-            return {'type': nm.GRIP_FLAT, 'edge_of': 'dovetail', 'depth_cm': g['depth_cm']}
+            # Measured on the jaw in Register (defaults: the dovetail depth, a sharp lip).
+            return {'type': nm.GRIP_FLAT, 'edge_of': 'dovetail',
+                    'depth_cm': g.get('edge_floor_cm', g['depth_cm']),
+                    'inset_cm': g.get('edge_inset_cm', 0.0)}
         return g
+
+    def _grip_width(self, plan, dv):
+        """Distance between the jaws' grip points (FM_Grip). Dovetail: the dovetail width. Flat
+        stock on the dovetail edge: the stock width less the lip set-back on each side, so the lip
+        tips (not the sharp corner FM_Grip marks) touch the stock. Otherwise the stock width."""
+        if dv:
+            return dv.width
+        return plan.size[1] - 2.0 * self._grip().get('inset_cm', 0.0)
 
     def _saved_op1_grip(self):
         try:
@@ -786,7 +797,7 @@ class OrientController(object):
             if grip['type'] == nm.GRIP_DOVETAIL:
                 dv = om.size_dovetail(plan.size[1], grip, ratio, clamp)
             elif st and st.get('jaws'):
-                om.check_flat_clamp(plan.size[1], clamp)
+                om.check_flat_clamp(self._grip_width(plan, None), clamp)
         except ValueError as ex:
             pos = (st.get('jaws') or {}).get('position') if st else None
             where = ' (jaws reversed)' if pos == 'R' else ''
@@ -1201,7 +1212,7 @@ class OrientController(object):
                 if self.op1_kept:
                     try:
                         res = fusion_stack.reposition_stack(design, self.lib, stack,
-                                                            dv.width if dv else plan.size[1],
+                                                            self._grip_width(plan, dv),
                                                             dv.depth if dv else self._grip().get('depth_cm', 0.0), key='op1')
                     except Exception as ex:
                         trail.step('op1 move failed ({}), rebuilding'.format(ex))
@@ -1215,7 +1226,7 @@ class OrientController(object):
                             fusion_stack.remove_stack(design, 'op1')
                 if res is None:
                     res = fusion_stack.place_stack(design, self.lib, stack,
-                                                   dv.width if dv else plan.size[1],
+                                                   self._grip_width(plan, dv),
                                                    dv.depth if dv else self._grip().get('depth_cm', 0.0))
                 stack_note = '\nStack "{}": jaws {} {}.'.format(
                     stack['name'], 'opened' if res['slide'] < 0 else 'closed', self._fmt(abs(res['slide'])))
