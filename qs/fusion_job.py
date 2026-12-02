@@ -364,14 +364,14 @@ class OrientController(object):
         i.addTextBoxCommandInput('tpl_prep', 'Prep template', os.path.basename(prep_file) if prep_file
                                  else 'Not set (Settings > Dovetail prep template)', 1, True)
         i.addDropDownCommandInput('stack', 'Op 1 stack', dd)
-        # Dovetail jaws can also hold plain flat stock: sitting on the jaw's top flat, gripped by the
-        # dovetail edge (no dovetail cut, no Prep). Remembered per job.
+        # Dovetail jaws can also hold plain flat stock: sitting on the step at the bottom of the jaw's
+        # dovetail, gripped by the lip edge (no dovetail cut, no Prep). Remembered per job.
         og = i.addDropDownCommandInput('op1grip', 'Op 1 grip', dd)
         og.listItems.add(GRIP_CUT, self._saved_op1_grip() != 'edge')
         og.listItems.add(GRIP_EDGE, self._saved_op1_grip() == 'edge')
         og.tooltip = ('Cut a dovetail: the Prep op cuts it and the jaws hold the dovetail.\n'
-                      'Flat stock on the dovetail edge: the stock sits on the jaws\' top flat and the '
-                      'dovetail edge grips its sides. No dovetail, no Prep.')
+                      'Flat stock on the dovetail edge: the stock sits on the step at the bottom of the '
+                      'jaws\' dovetail and the lip edge grips its sides. No dovetail, no Prep.')
         tpl_dd('op1', 'Op 1 template')
         i.addDropDownCommandInput('stack_op2', 'Op 2 stack', dd)
         tpl_dd('softjaw', 'Soft jaw template')
@@ -505,12 +505,13 @@ class OrientController(object):
         return og is not None and og.selectedItem is not None and og.selectedItem.name == GRIP_EDGE
 
     def _grip(self):
-        """How Op 1 grips this job. Dovetail jaws used on the edge grip like flat jaws: the stock
-        bottom sits on the jaw's top flat, level with the grip, and the jaws close on the full
-        stock width, so the flat-grip path (no dovetail, no Prep) is exactly right."""
+        """How Op 1 grips this job. Dovetail jaws on the edge: plain flat stock sits on the step at
+        the bottom of the jaws' dovetail pocket (one dovetail depth below the lip edge, where a
+        dovetailed block's bottom would be) and the lip edge grips its sides, so the jaws close on
+        the full stock width. No dovetail is cut and there is no Prep."""
         g = self._jaw_grip()
         if g['type'] == nm.GRIP_DOVETAIL and self._edge_grip():
-            return {'type': nm.GRIP_FLAT, 'edge_of': 'dovetail'}
+            return {'type': nm.GRIP_FLAT, 'edge_of': 'dovetail', 'depth_cm': g['depth_cm']}
         return g
 
     def _saved_op1_grip(self):
@@ -729,16 +730,20 @@ class OrientController(object):
         """Stock plan for the chosen stock mode. Raises ValueError when the part doesn't fit."""
         mode, i = self._mode(), self.inputs
         val = lambda k: max(0.0, i.itemById(k).value)
-        dovetail = grip['type'] == nm.GRIP_DOVETAIL
+        # Dovetail, or flat stock on the dovetail edge: either way the stock reaches one dovetail
+        # depth down into the jaws' pocket, below the material under the part.
+        dovetail = grip['type'] == nm.GRIP_DOVETAIL or grip.get('edge_of') == 'dovetail'
         if mode == om.MODE_REL_BOX:
             rule = self._rule()
-            if dovetail:   # the dovetail is cut below the material under the part
+            if dovetail:   # the dovetail (or the pocket the stock sits in) is below the material under the part
                 rule = om.StockRule(rule.xy, rule.top, rule.bottom + grip['depth_cm'], rule.round_to)
             return om.plan_stock(lo, hi, rule)
         if mode == om.MODE_FIX_BOX:
             plan = om.plan_fixed_box(lo, hi, (val('fx'), val('fy'), val('fz')), val('top'))
             if dovetail and plan.face_bottom < grip['depth_cm'] - 1e-9:
-                raise ValueError('Not enough stock under the part for the .080 dovetail.')
+                raise ValueError('Not enough stock under the part for the .080 dovetail.' if grip['type'] ==
+                                 nm.GRIP_DOVETAIL else 'Not enough stock under the part to reach down into '
+                                 'the dovetail jaws.')
             return plan
         if mode in (om.MODE_REL_CYL, om.MODE_FIX_CYL):
             fixed = mode == om.MODE_FIX_CYL
@@ -776,7 +781,7 @@ class OrientController(object):
             holder = self.lib.item(st['fixture']) if st else None
             if holder is not None and holder['kind'] == nm.CHUCK:
                 raise ValueError('Chuck stacks can\'t be built yet (chuck support isn\'t finished).')
-            if grip['type'] == nm.GRIP_DOVETAIL and getattr(plan, 'shape', 'box') != 'box':
+            if (grip['type'] == nm.GRIP_DOVETAIL or grip.get('edge_of')) and getattr(plan, 'shape', 'box') != 'box':
                 raise ValueError('Dovetail jaws need box stock (Relative or Fixed size box).')
             if grip['type'] == nm.GRIP_DOVETAIL:
                 dv = om.size_dovetail(plan.size[1], grip, ratio, clamp)
@@ -1197,7 +1202,7 @@ class OrientController(object):
                     try:
                         res = fusion_stack.reposition_stack(design, self.lib, stack,
                                                             dv.width if dv else plan.size[1],
-                                                            dv.depth if dv else 0.0, key='op1')
+                                                            dv.depth if dv else self._grip().get('depth_cm', 0.0), key='op1')
                     except Exception as ex:
                         trail.step('op1 move failed ({}), rebuilding'.format(ex))
                         res = None
@@ -1211,7 +1216,7 @@ class OrientController(object):
                 if res is None:
                     res = fusion_stack.place_stack(design, self.lib, stack,
                                                    dv.width if dv else plan.size[1],
-                                                   dv.depth if dv else 0.0)
+                                                   dv.depth if dv else self._grip().get('depth_cm', 0.0))
                 stack_note = '\nStack "{}": jaws {} {}.'.format(
                     stack['name'], 'opened' if res['slide'] < 0 else 'closed', self._fmt(abs(res['slide'])))
                 if res.get('span'):

@@ -127,6 +127,21 @@ class DovetailLayoutTests(unittest.TestCase):
         self.assertEqual(r(st), r((0, 0, grip_z - 0.2032)))
         self.assertAlmostEqual(res['slide'], 3.1188 - dv.width / 2)
 
+    def test_flat_stock_on_the_dovetail_edge(self):
+        """Edge grip: plain stock on the step at the bottom of the jaws' dovetail pocket (one
+        dovetail depth below the lip edge), the lip edges closed on the full stock width."""
+        A = 2.5 * IN
+        depth = nm.DOVETAIL_5TH_AXIS['depth_cm']
+        res = X.layout(stack(), PLATE, {'name': 'V562X', 'kind': nm.VISE}, V562X,
+                       {'name': 'V5 jaw', 'kind': nm.HARD_JAW}, V5JAW, A, depth)
+        occ = res['occ']
+        grip_z = 10 + (7.4274 - 0.0635)
+        g1 = X.apply(occ['jaw1'], X.origin(V5JAW['FM_Grip']))
+        g2 = X.apply(occ['jaw2'], X.origin(V5JAW['FM_Grip']))
+        self.assertAlmostEqual(abs(g1[0] - g2[0]), A)                     # lips on the stock sides
+        st = X.origin(occ['stock'])
+        self.assertEqual(r(st), r((0, 0, grip_z - depth)))                # bottom on the pocket step
+
     def test_dovetail_sizing(self):
         from qs import orient as o
         g = nm.DOVETAIL_5TH_AXIS
