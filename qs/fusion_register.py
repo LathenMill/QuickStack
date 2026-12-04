@@ -71,6 +71,14 @@ def open_library():
         path, ro = fusion_hublib.fetch(cfg)
         lib = Library(path)
         lib.read_only = ro
+        if ro and ro not in _CONFIG_NOTES:              # say so once per session, never silently
+            _CONFIG_NOTES.add(ro)
+            try:
+                adsk.core.Application.get().userInterface.messageBox(
+                    '{}\n\nChanges to the library can\'t be saved until Fusion can reach the library '
+                    'folder again.'.format(ro), 'QuickStack')
+            except Exception:
+                pass
         lib.after_save.append(fusion_hublib.queue_upload)
         return lib
     return Library(cfg.get('library_path') or DEFAULT_PATH)

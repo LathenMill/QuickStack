@@ -86,12 +86,24 @@ def _newest(files):
     return max(files, key=stamp) if files else None
 
 
+def _offline(cfg, why):
+    """(path, read-only reason) when the hub can't be reached: the last downloaded copy, or if there
+    isn't one yet, the library on disk, never an empty library."""
+    if os.path.exists(CACHE):
+        return CACHE, why + ' Using the last downloaded copy, read-only.'
+    disk = cfg.get('library_path') or os.path.join(os.path.expanduser('~'), 'Documents', 'QuickStack',
+                                                    'library.json')
+    if os.path.exists(disk):
+        trail.step('hub library: offline and no downloaded copy; using the disk library ' + disk)
+        return disk, why + ' Using the library on this computer, read-only.'
+    return CACHE, why + ' No copy of the library is on this computer yet.'
+
+
 def fetch(cfg):
     """Download the hub library to the cache. Returns (path, read_only_reason or None)."""
     fold = folder(cfg)
     if fold is None:
-        return CACHE, ('The library folder in Fusion could not be found (offline?). Using the last '
-                       'downloaded copy, read-only.')
+        return _offline(cfg, 'The library folder in Fusion could not be reached (offline?).')
     try:
         df = _newest(_files(fold))
         if df is None:
@@ -104,7 +116,7 @@ def fetch(cfg):
             return CACHE, None
     except Exception:
         trail.step('hub library download failed:\n' + traceback.format_exc())
-    return CACHE, 'Could not download the library from Fusion (offline?). Using the last copy, read-only.'
+    return _offline(cfg, 'Could not download the library from Fusion (offline?).')
 
 
 def queue_upload(path):
@@ -183,6 +195,12 @@ def _upload(cfg, path):
                 pass
     if new is not None:
         _remember(new, named)
+    # Keep the offline copy current: it's what QuickStack opens when Fusion can't be reached.
+    if os.path.abspath(named) != os.path.abspath(CACHE):
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        with open(named, 'r', encoding='utf-8') as f, open(CACHE + '.tmp', 'w', encoding='utf-8') as g:
+            g.write(f.read())
+        os.replace(CACHE + '.tmp', CACHE)
 
 
 def start():
