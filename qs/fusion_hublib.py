@@ -107,7 +107,20 @@ def fetch(cfg):
     try:
         df = _newest(_files(fold))
         if df is None:
-            return CACHE, None                 # empty folder: the first save uploads the library
+            # No library in the Fusion folder yet (a first upload that never finished, or a new
+            # folder): use the newest copy on this computer and upload it, never an empty library.
+            if not os.path.exists(CACHE):
+                disk = cfg.get('library_path') or os.path.join(os.path.expanduser('~'), 'Documents',
+                                                               'QuickStack', 'library.json')
+                if os.path.exists(disk):
+                    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+                    with open(disk, 'r', encoding='utf-8') as f, open(CACHE, 'w', encoding='utf-8') as g:
+                        g.write(f.read())
+                    trail.step('hub library: folder has no library yet; using ' + disk)
+            if os.path.exists(CACHE):
+                trail.step('hub library: uploading the library to the empty Fusion folder')
+                queue_upload(CACHE)
+            return CACHE, None
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
         tmp = CACHE + '.download'
         if df.download(tmp, None) and os.path.exists(tmp):
