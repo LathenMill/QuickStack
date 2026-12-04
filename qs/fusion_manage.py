@@ -100,7 +100,7 @@ class _Controller(object):
         t.addStringValueInput('w_name', 'Name', '')
         _buttons(t, (('b_w_rename', 'Rename'), ('b_w_del', 'Remove from library')))
 
-        i.addTextBoxCommandInput('lib', '', 'Library: ' + self.lib.path, 2, True)
+        i.addTextBoxCommandInput('lib', '', _where(self.lib), 3, True)
         self.cmd.setDialogInitialSize(460, 560)
         try:
             self.cmd.okButtonText = 'Close'
@@ -370,6 +370,26 @@ class _Created(adsk.core.CommandCreatedEventHandler):
             _handlers.extend(hs)
         except Exception:
             _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+def _where(lib):
+    """Where the library lives, in words: the Fusion folder when that's on (the path is only the
+    copy on this computer), else the file on disk."""
+    try:
+        from .fusion_register import load_config
+        cfg = load_config()
+        if cfg.get('hub_library') and cfg.get('hub_library_folder_id'):
+            line = 'Library: in Fusion, ' + (cfg.get('hub_library_folder_name') or 'the chosen folder')
+            if getattr(lib, 'read_only', None):
+                line += ' (offline: read-only copy on this computer)'
+            elif not (lib.workholding or lib.machines or lib.stacks):
+                # First open on a computer: the download runs right after this dialog closes.
+                line += ('\nEmpty here because this computer hasn\'t downloaded it yet: close this and '
+                         'open Library again in a few seconds.')
+            return line
+    except Exception:
+        pass
+    return 'Library: on this computer, ' + lib.path
 
 
 def start(panel, resources):
