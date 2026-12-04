@@ -1966,6 +1966,8 @@ _DEFS = [
 def start(panel, resources):
     ui = _ui()
     for cmd_id, name, tip, folder, created_cls in _DEFS:
+        from .fusion_ui import clear_command
+        clear_command(ui, cmd_id)
         cd = ui.commandDefinitions.itemById(cmd_id)
         if cd is None:
             cd = ui.commandDefinitions.addButtonDefinition(cmd_id, name, tip,

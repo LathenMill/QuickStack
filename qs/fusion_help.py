@@ -48,6 +48,8 @@ class _Created(adsk.core.CommandCreatedEventHandler):
 
 def start(panel, resources):
     ui = _ui()
+    from .fusion_ui import clear_command
+    clear_command(ui, CMD_ID)
     cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
         CMD_ID, 'Help', 'How to use QuickStack: setting up workholding, stacks and jobs.',
         os.path.join(resources, 'help'))

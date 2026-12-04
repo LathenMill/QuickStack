@@ -377,6 +377,8 @@ class _Execute(adsk.core.CommandEventHandler):
 
 def start(panel, resources):
     ui = adsk.core.Application.get().userInterface
+    from .fusion_ui import clear_command
+    clear_command(ui, CMD_ID)
     cmd_def = ui.commandDefinitions.itemById(CMD_ID)
     if cmd_def is None:
         cmd_def = ui.commandDefinitions.addButtonDefinition(

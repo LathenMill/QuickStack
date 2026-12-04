@@ -391,6 +391,8 @@ class _Created(adsk.core.CommandCreatedEventHandler):
 
 def start(panel, resources):
     ui = _ui()
+    from .fusion_ui import clear_command
+    clear_command(ui, CMD_ID)
     cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
         CMD_ID, 'Rig', 'Click through a plate, vise, jaw or fixture to create its FM_ joint origins.',
         os.path.join(resources, 'rig'))

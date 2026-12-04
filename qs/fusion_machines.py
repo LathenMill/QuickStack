@@ -74,6 +74,8 @@ def _length(inputs, input_id, cm):
 
 def _cmd_def(cmd_id, name, tip, resources, folder):
     ui = _ui()
+    from .fusion_ui import clear_command
+    clear_command(ui, cmd_id)
     cd = ui.commandDefinitions.itemById(cmd_id)
     if cd is None:
         cd = ui.commandDefinitions.addButtonDefinition(
