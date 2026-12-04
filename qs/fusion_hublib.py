@@ -1,8 +1,8 @@
 """Library in Fusion: the library file lives in a hub folder (Data Panel) instead of on disk.
 
-Every open downloads the latest copy to a local cache; every save uploads it again. Fusion does
-not allow uploads inside a command, so uploads are queued and run from a custom event right after
-the command ends. Offline, the cached copy is used read-only.
+Dialogs open this computer's copy (Fusion won't list a folder's files inside a command); right
+after each command a custom event downloads anything newer and uploads local saves, merging when
+both changed. Offline, the copy here is used read-only.
 """
 
 import json
@@ -99,37 +99,82 @@ def _offline(cfg, why):
     return CACHE, why + ' No copy of the library is on this computer yet.'
 
 
+REFRESH = '__refresh__'
+_waits = [0]
+_timer = [False]
+
+
+def _busy():
+    """A command (dialog) is running."""
+    try:
+        return (_app().userInterface.activeCommand or 'SelectCommand') != 'SelectCommand'
+    except Exception:
+        return False
+
+
 def fetch(cfg):
-    """Download the hub library to the cache. Returns (path, read_only_reason or None)."""
+    """The library to open now: (path, read_only_reason or None).
+
+    Runs while a command is opening, where Fusion refuses to list a folder's files
+    ("InternalValidationError: status.isOk() && files"), so it never touches the hub here: it
+    opens the copy on this computer and queues a refresh that runs right after the command
+    (downloading anything newer, uploading local changes, merging both)."""
+    if folder(cfg) is None:
+        return _offline(cfg, 'The library folder in Fusion could not be reached (offline?).')
+    if not os.path.exists(CACHE):
+        # First use on this computer: start from the library on disk (the refresh merges it with
+        # what's in Fusion).
+        disk = cfg.get('library_path') or os.path.join(os.path.expanduser('~'), 'Documents', 'QuickStack',
+                                                        'library.json')
+        if os.path.exists(disk):
+            os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+            with open(disk, 'r', encoding='utf-8') as f, open(CACHE, 'w', encoding='utf-8') as g:
+                g.write(f.read())
+            trail.step('hub library: no copy here yet; starting from ' + disk)
+    queue_refresh()
+    return CACHE, None
+
+
+def queue_refresh():
+    if REFRESH not in _pending:
+        _pending.append(REFRESH)
+    try:
+        _app().fireCustomEvent(EVENT_ID, REFRESH)
+    except Exception:
+        pass
+
+
+def _tables(data):
+    from .library import TABLES
+    return {t: (data or {}).get(t, {}) for t in TABLES}
+
+
+def _refresh(cfg):
+    """After a command: bring this computer's copy and the Fusion folder in line."""
     fold = folder(cfg)
     if fold is None:
-        return _offline(cfg, 'The library folder in Fusion could not be reached (offline?).')
-    try:
-        df = _newest(_files(fold))
-        if df is None:
-            # No library in the Fusion folder yet (a first upload that never finished, or a new
-            # folder): use the newest copy on this computer and upload it, never an empty library.
-            if not os.path.exists(CACHE):
-                disk = cfg.get('library_path') or os.path.join(os.path.expanduser('~'), 'Documents',
-                                                               'QuickStack', 'library.json')
-                if os.path.exists(disk):
-                    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-                    with open(disk, 'r', encoding='utf-8') as f, open(CACHE, 'w', encoding='utf-8') as g:
-                        g.write(f.read())
-                    trail.step('hub library: folder has no library yet; using ' + disk)
-            if os.path.exists(CACHE):
-                trail.step('hub library: uploading the library to the empty Fusion folder')
-                queue_upload(CACHE)
-            return CACHE, None
+        return
+    newest = _newest(_files(fold))
+    if newest is None:
+        if os.path.exists(CACHE):
+            trail.step('hub library: Fusion folder has no library yet; uploading this computer\'s')
+            _upload(cfg, CACHE)
+        return
+    ours = _read(CACHE)
+    local_edits = ours is not None and _tables(ours) != _tables(_read(BASE, {}))
+    if _stamp(newest) == (_read(META, {}) or {}):
+        if local_edits:                       # saved here but never uploaded (e.g. offline)
+            _upload(cfg, CACHE)
+        return
+    if local_edits:                           # both changed: _upload merges theirs in, then uploads
+        _upload(cfg, CACHE)
+        return
+    tmp = CACHE + '.download'
+    if newest.download(tmp, None) and os.path.exists(tmp):
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-        tmp = CACHE + '.download'
-        if df.download(tmp, None) and os.path.exists(tmp):
-            os.replace(tmp, CACHE)
-            _remember(df, CACHE)
-            return CACHE, None
-    except Exception:
-        trail.step('hub library download failed:\n' + traceback.format_exc())
-    return _offline(cfg, 'Could not download the library from Fusion (offline?).')
+        os.replace(tmp, CACHE)
+        _remember(newest, CACHE)
+        trail.step('hub library: downloaded the newer copy from Fusion')
 
 
 def queue_upload(path):
@@ -146,6 +191,27 @@ class _Upload(adsk.core.CustomEventHandler):
         from .fusion_register import load_config
         while _pending:
             path = _pending.pop(0)
+            if path == REFRESH:
+                if _busy() and _waits[0] < 300:
+                    # A dialog is still open (Fusion would refuse to list the folder): try again in
+                    # 2 s, from a timer thread (fireCustomEvent is safe to call from any thread).
+                    _pending.insert(0, REFRESH)
+                    if not _timer[0]:                   # one retry timer at a time
+                        _timer[0] = True
+                        _waits[0] += 1
+                        import threading
+
+                        def again():
+                            _timer[0] = False
+                            _app().fireCustomEvent(EVENT_ID, REFRESH)
+                        threading.Timer(2.0, again).start()
+                    return
+                _waits[0] = 0
+                try:
+                    _refresh(load_config())
+                except Exception:
+                    trail.step('hub library refresh failed:\n' + traceback.format_exc())
+                continue
             try:
                 _upload(load_config(), path)
             except Exception:
