@@ -194,7 +194,26 @@ def _new_job(source, panel_file, templates=None):
         except Exception:
             prefs = None
         try:
-            doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+            try:
+                doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+            except RuntimeError as ex:
+                # Offline (air-gap), Fusion refuses to let an add-in create a design ("status.isOk()
+                # && files"). A design the user made with File > New Design still works: use it.
+                doc = _empty_open_design(app)
+                if doc is None:
+                    trail.step('New Job: Fusion would not create a design ({})'.format(ex))
+                    ui.messageBox('Fusion won\'t let QuickStack create a new design right now (this '
+                                  'happens offline).\n\nDo File > New Design yourself, then run New Job '
+                                  'again: it will use that empty design.', 'QuickStack')
+                    return
+                trail.step('New Job: using the empty design that is open ({})'.format(ex))
+                if old is not None and old != adsk.core.DefaultModelingOrientations.ZUpModelingOrientation:
+                    ui.messageBox('QuickStack is using the design you created, but your default modeling '
+                                  'orientation is not Z up, so this design is Y up and the setups may '
+                                  'come out turned.\n\nSet Preferences > General > Design > Default '
+                                  'modeling orientation to Z up, then make a new design and run New Job '
+                                  'again.', 'QuickStack')
+                    return
         finally:
             if prefs is not None and old is not None:
                 try:
@@ -233,6 +252,28 @@ def _new_job(source, panel_file, templates=None):
         ui.commandDefinitions.itemById(ORIENT_CMD).execute()
     except Exception:
         ui.messageBox('New Job failed:\n' + traceback.format_exc(), 'QuickStack')
+
+
+def _empty_open_design(app):
+    """The active document if it's a new, never-saved, empty design (File > New Design), else None."""
+    try:
+        doc = app.activeDocument
+        if doc is None or doc.isSaved:
+            return None
+        try:
+            if doc.dataFile is not None:          # already a cloud file
+                return None
+        except Exception:
+            pass                                  # never saved: no data file to ask about
+        design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+        root = design.rootComponent if design else None
+        if root is None or root.occurrences.count or root.bRepBodies.count or root.sketches.count:
+            return None
+        if design.attributes.itemByName(ATTR, 'source_name'):
+            return None
+        return doc
+    except Exception:
+        return None
 
 
 def _import_file(app, path, comp):
