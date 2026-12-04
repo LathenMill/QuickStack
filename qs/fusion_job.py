@@ -323,14 +323,14 @@ class OrientController(object):
         dd = adsk.core.DropDownStyles.TextListDropDownStyle
         root_inputs = i
         # The result first: it's what you check after every change.
-        i.addTextBoxCommandInput('readout', 'Result', '', 6, True)
         go = i.addGroupCommandInput('g_orient', 'Orientation')
         i = go.children
 
         face = i.addSelectionInput('face', 'Face', 'Pick a flat face of the part')
         face.addSelectionFilter('PlanarFaces')
         face.setSelectionLimits(0, 1)
-        mode = i.addDropDownCommandInput('mode', 'That face', dd)
+        mode = i.addDropDownCommandInput('mode', 'Face is', dd)
+        mode.tooltip = 'Whether the picked face sits down on the jaws or faces up to the spindle.'
         mode.listItems.add(MODE_DOWN, True)
         mode.listItems.add(MODE_UP, False)
         edge = i.addSelectionInput('xedge', 'X along', 'Pick a straight edge to run along machine X')
@@ -339,9 +339,9 @@ class OrientController(object):
 
         res = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources')
         # Plain buttons (not check boxes) fire inputChanged on every click.
-        i.addBoolValueInput('turn_l', 'Turn 90° left', False, os.path.join(res, 'turn_l'), False)
-        i.addBoolValueInput('turn_r', 'Turn 90° right', False, os.path.join(res, 'turn_r'), False)
-        i.addBoolValueInput('flip', 'Flip over', False, os.path.join(res, 'flip'), False)
+        i.addBoolValueInput('turn_l', 'Turn ↺', False, os.path.join(res, 'turn_l'), False).tooltip = 'Turn 90° left'
+        i.addBoolValueInput('turn_r', 'Turn ↻', False, os.path.join(res, 'turn_r'), False).tooltip = 'Turn 90° right'
+        i.addBoolValueInput('flip', 'Flip', False, os.path.join(res, 'flip'), False).tooltip = 'Flip the part over'
 
         i = root_inputs.addGroupCommandInput('g_hold', 'Machine, stacks and templates').children
         names = sorted(self.machines)
@@ -354,6 +354,7 @@ class OrientController(object):
                     self.saved_o = om.Orientation(*[tuple(r) for r in rows])
             except (ValueError, TypeError):
                 pass
+        go.isExpanded = self.saved_o is None          # re-runs: the part is already oriented
         last_machine = None
         if last:
             try:
@@ -401,45 +402,56 @@ class OrientController(object):
                         'Existing setups are not changed.'
             return d
 
-        i.addDropDownCommandInput('stack_prep', 'Prep stack', dd)
-        i.addTextBoxCommandInput('tpl_prep', 'Prep template', os.path.basename(prep_file) if prep_file
+        i.addDropDownCommandInput('stack_prep', 'Prep', dd).tooltip = 'Prep stack (holds the raw block)'
+        i.addTextBoxCommandInput('tpl_prep', 'Template', os.path.basename(prep_file) if prep_file
                                  else 'Not set (Settings > Dovetail prep template)', 1, True)
-        i.addDropDownCommandInput('stack', 'Op 1 stack', dd)
+        i.addDropDownCommandInput('stack', 'Op 1', dd).tooltip = 'Op 1 stack'
         # Dovetail jaws can also hold plain flat stock: sitting on the step at the bottom of the jaw's
         # dovetail, gripped by the lip edge (no dovetail cut, no Prep). Remembered per job.
-        og = i.addDropDownCommandInput('op1grip', 'Op 1 grip', dd)
+        og = i.addDropDownCommandInput('op1grip', 'Grip', dd)
         og.listItems.add(GRIP_CUT, self._saved_op1_grip() != 'edge')
         og.listItems.add(GRIP_EDGE, self._saved_op1_grip() == 'edge')
         og.tooltip = ('Cut a dovetail: the Prep op cuts it and the jaws hold the dovetail.\n'
                       'Flat stock on the dovetail edge: the stock sits on the step at the bottom of the '
                       'jaws\' dovetail and the lip edge grips its sides. No dovetail, no Prep.')
-        tpl_dd('op1', 'Op 1 template')
-        i.addDropDownCommandInput('stack_op2', 'Op 2 stack', dd)
-        tpl_dd('softjaw', 'Soft jaw template')
-        tpl_dd('op2', 'Op 2 template')
+        tpl_dd('op1', 'Template')
+        i.addDropDownCommandInput('stack_op2', 'Op 2', dd).tooltip = 'Op 2 stack (holds the part after the flip)'
+        tpl_dd('softjaw', 'Soft jaw')
+        tpl_dd('op2', 'Template')
         self._load_stacks()
         self._load_extra_stacks()
         self._tpl_visibility()
-        dv = i.addIntegerSpinnerCommandInput('dvpct', 'Dovetail width % of stock', 50, 100, 1, 75)
-        dv.tooltip = '5th Axis recommends at least 75%. Flats are kept at .250" minimum.'
+        dv = i.addIntegerSpinnerCommandInput('dvpct', 'Dovetail %', 50, 100, 1, 75)
+        dv.tooltip = 'Dovetail width as a % of the stock. 5th Axis recommends at least 75%. Flats are kept at .250" minimum.'
 
         i = root_inputs
-        g = i.addGroupCommandInput('g_stock', 'Stock').children
-        sm = g.addDropDownCommandInput('stock_mode', 'Stock mode', dd)
+        gs = i.addGroupCommandInput('g_stock', 'Stock')
+        gs.isExpanded = False                         # the machine's allowances usually just work
+        g = gs.children
+        sm = g.addDropDownCommandInput('stock_mode', 'Mode', dd)
         for k, (key, label) in enumerate(om.MODE_LABELS):
             sm.listItems.add(label, k == 0)
-        ax = g.addDropDownCommandInput('cyl_axis', 'Bar axis', dd)
+        ax = g.addDropDownCommandInput('cyl_axis', 'Axis', dd)
         ax.listItems.add(AXIS_LABELS[om.AXIS_X], True)
         ax.listItems.add(AXIS_LABELS[om.AXIS_Z], False)
         V = lambda key, label: g.addValueInput(key, label, units, adsk.core.ValueInput.createByReal(0.0))
         V('fx', 'Stock X'); V('fy', 'Stock Y'); V('fz', 'Stock Z')
         V('cdia', 'Diameter'); V('clen', 'Length')
-        V('xy', 'Per side X/Y'); V('radial', 'Radial stock'); V('ends', 'Each end')
-        V('top', 'Top'); V('bottom', 'Bottom'); V('round', 'Round up to')
-        sol = g.addSelectionInput('stock_solid', 'Stock body',
+        V('xy', 'Per side'); V('radial', 'Radial'); V('ends', 'Each end')
+        V('top', 'Top'); V('bottom', 'Bottom'); V('round', 'Round to')
+        g.itemById('xy').tooltip = 'Stock added on each side in X and Y'
+        g.itemById('radial').tooltip = 'Stock added around a bar'
+        g.itemById('round').tooltip = 'Round the stock size up to this step'
+        sol = g.addSelectionInput('stock_solid', 'Body',
                                   'The stock body (its own component, not inside Part)')
         sol.addSelectionFilter('SolidBodies')
         sol.setSelectionLimits(0, 1)
+        # Result at the bottom, collapsed. Problems still show, in a line just above it.
+        stl = root_inputs.addTextBoxCommandInput('status', '', '', 2, True)
+        stl.isVisible = False
+        gr = root_inputs.addGroupCommandInput('g_result', 'Result')
+        gr.isExpanded = False
+        gr.children.addTextBoxCommandInput('readout', '', '', 6, True)
         try:
             self.cmd.okButtonText = 'Build'
         except Exception:
@@ -1050,6 +1062,15 @@ class OrientController(object):
         if getattr(self, 'fit_error', None):
             lines.append('✖ ' + self.fit_error)
         self.inputs.itemById('readout').text = '\n'.join(lines)
+        self._status([ln for ln in lines if ln.startswith('✖') or
+                      (ln.startswith('⚠') and not (msg and ln == '⚠ ' + msg))])
+
+    def _status(self, problems):
+        """Problems show above the collapsed Result, so nothing important is hidden."""
+        stl = self.inputs.itemById('status')
+        if stl is not None:
+            stl.text = '\n'.join(problems)
+            stl.isVisible = bool(problems)
 
     # ---------------------------------------------------------- events
 
@@ -1072,6 +1093,15 @@ class OrientController(object):
             self._tpl_visibility()
         elif inp.id in ('face', 'xedge', 'mode'):
             self.turns, self.flipped = 0, False   # new picks start a fresh orientation
+            if inp.id == 'face':
+                # Like Fusion's own commands: once the face is picked, go straight to X along.
+                try:
+                    face = adsk.core.SelectionCommandInput.cast(inp)
+                    edge = self.inputs.itemById('xedge')
+                    if face.selectionCount == 1 and edge.selectionCount == 0:
+                        edge.hasFocus = True
+                except Exception:
+                    pass
         self.refresh()
 
     def refresh(self):
@@ -1080,6 +1110,7 @@ class OrientController(object):
             self._readout(self.compute(strict=False))
         except Exception as ex:
             self.inputs.itemById('readout').text = '✖ {}'.format(ex)
+            self._status(['✖ {}'.format(ex)])
 
     def _clear_cg(self):
         if self.cg is not None:
