@@ -145,16 +145,14 @@ class _Controller(object):
                 self.cfg['hub_library'] = False
                 msgs.append('Library in Fusion is OFF: choose its hub folder first.')
             else:
+                # Save the choice first. Fusion won't list a folder's files while a command is
+                # running, so the sync (download, or first upload, merging both) runs right after
+                # this dialog closes, and then reports what it found.
+                save_config(self.cfg)
                 from . import fusion_hublib
-                fold = fusion_hublib.folder(self.cfg)
-                if fold is not None and not fusion_hublib._files(fold):
-                    # First time: upload the library this computer has been using.
-                    src = self.cfg.get('library_path') or DEFAULT_PATH
-                    if os.path.exists(src):
-                        fusion_hublib.queue_upload(src)
-                        msgs.append('Uploading your library to {} …'.format(self.cfg['hub_library_folder_name']))
-                else:
-                    msgs.append('Library: in Fusion, ' + self.cfg['hub_library_folder_name'])
+                fusion_hublib.queue_refresh(report=True)
+                msgs.append('Library: in Fusion, {} (syncing after this closes …)'.format(
+                    self.cfg['hub_library_folder_name']))
             save_config(self.cfg)
         if self.cfg.get('local_jobs'):
             if not self.cfg.get('local_folder'):
@@ -165,7 +163,8 @@ class _Controller(object):
                 msgs.append('Jobs: on this computer, exported to ' + self.cfg['local_folder'])
         else:
             msgs.append('Jobs folder: ' + _folder_label(self.cfg))
-        msgs.append('Library: ' + (self.cfg.get('library_path') or DEFAULT_PATH))
+        if not (self.cfg.get('hub_library') and self.cfg.get('hub_library_folder_id')):
+            msgs.append('Library: on this computer, ' + (self.cfg.get('library_path') or DEFAULT_PATH))
         msgs.append('Prep template: ' + (self.cfg.get('prep_template') or 'not set'))
         _ui().messageBox('\n'.join(msgs), 'QuickStack settings')
 

@@ -102,6 +102,7 @@ def _offline(cfg, why):
 REFRESH = '__refresh__'
 _waits = [0]
 _timer = [False]
+_report = [False]       # tell the user what the next refresh found
 
 
 def _busy():
@@ -135,7 +136,9 @@ def fetch(cfg):
     return CACHE, None
 
 
-def queue_refresh():
+def queue_refresh(report=False):
+    if report:
+        _report[0] = True
     if REFRESH not in _pending:
         _pending.append(REFRESH)
     try:
@@ -147,6 +150,34 @@ def queue_refresh():
 def _tables(data):
     from .library import TABLES
     return {t: (data or {}).get(t, {}) for t in TABLES}
+
+
+def _show_report(cfg, err):
+    """After Settings: say what the Fusion folder holds and what this computer now has."""
+    lines = ['Library folder in Fusion: ' + (cfg.get('hub_library_folder_name') or '?')]
+    try:
+        fold = folder(cfg)
+        if fold is None:
+            lines.append('✖ This computer can\'t open that folder (offline, or this account has no '
+                         'access to that project).')
+        else:
+            files = _files(fold)
+            if files:
+                df = _newest(files)
+                lines.append('Found "{}" (version {}).'.format(df.name, df.versionNumber))
+            else:
+                lines.append('No QuickStack library in that folder yet: this computer\'s was uploaded.')
+    except Exception as ex:
+        lines.append('✖ Could not read the folder: {}'.format(ex))
+    data = _read(CACHE, {}) or {}
+    lines.append('This computer now has {} fixtures, {} machines and {} stacks.'.format(
+        len(data.get('workholding', {})), len(data.get('machines', {})), len(data.get('stacks', {}))))
+    if err:
+        lines.append('✖ The sync failed; the log (QuickStack_orient.log) has the details.')
+    try:
+        _app().userInterface.messageBox('\n'.join(lines), 'QuickStack library')
+    except Exception:
+        pass
 
 
 def _refresh(cfg):
@@ -207,10 +238,15 @@ class _Upload(adsk.core.CustomEventHandler):
                         threading.Timer(2.0, again).start()
                     return
                 _waits[0] = 0
+                err = None
                 try:
                     _refresh(load_config())
                 except Exception:
-                    trail.step('hub library refresh failed:\n' + traceback.format_exc())
+                    err = traceback.format_exc()
+                    trail.step('hub library refresh failed:\n' + err)
+                if _report[0]:
+                    _report[0] = False
+                    _show_report(load_config(), err)
                 continue
             try:
                 _upload(load_config(), path)
