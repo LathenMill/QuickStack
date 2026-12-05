@@ -290,7 +290,14 @@ def size_dovetail(stock_w, grip, ratio=None, clamp=None):
     if (stock_w - width) / 2.0 < depth:
         raise ValueError('Flats are shallower than the dovetail depth; the flanks would break out.')
     if width < 0.75 * stock_w - 1e-9 and not any('vise max' in w for w in warnings):
-        warnings.append('Dovetail under 75% of the stock width: check support for the finished part.')
+        narrow = [w for w in warnings if w.startswith('Stock is too narrow for')]
+        if narrow:
+            # One line for cause and effect, not two.
+            warnings.remove(narrow[0])
+            warnings.append('Dovetail is {:.0%} of the stock, not {:.0%} (stock too narrow for the minimum '
+                            'flats): check support for the finished part.'.format(width / stock_w, ratio))
+        else:
+            warnings.append('Dovetail under 75% of the stock width: check support for the finished part.')
     return Dovetail(stock_w, depth, width, (stock_w - width) / 2.0, warnings)
 
 

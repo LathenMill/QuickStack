@@ -398,12 +398,12 @@ class OrientController(object):
                 d.listItems.add(KEEP_TPL, True)
             for lab, url in sorted(self.tpls.items(), key=lambda kv: kv[0].lower()):
                 d.listItems.add(lab, url == want.get(key))
-            d.tooltip = 'Toolpath template applied when QuickStack first creates this setup. ' \
+            d.tooltip = 'Toolpath template (the ops) applied when QuickStack first creates this setup. ' \
                         'Existing setups are not changed.'
             return d
 
         i.addDropDownCommandInput('stack_prep', 'Prep', dd).tooltip = 'Prep stack (holds the raw block)'
-        i.addTextBoxCommandInput('tpl_prep', 'Template', os.path.basename(prep_file) if prep_file
+        i.addTextBoxCommandInput('tpl_prep', 'Ops', os.path.basename(prep_file) if prep_file
                                  else 'Not set (Settings > Dovetail prep template)', 1, True)
         i.addDropDownCommandInput('stack', 'Op 1', dd).tooltip = 'Op 1 stack'
         # Dovetail jaws can also hold plain flat stock: sitting on the step at the bottom of the jaw's
@@ -414,15 +414,17 @@ class OrientController(object):
         og.tooltip = ('Cut a dovetail: the Prep op cuts it and the jaws hold the dovetail.\n'
                       'Flat stock on the dovetail edge: the stock sits on the step at the bottom of the '
                       'jaws\' dovetail and the lip edge grips its sides. No dovetail, no Prep.')
-        tpl_dd('op1', 'Template')
+        # Right under Grip: it's Op 1's dovetail.
+        dv = i.addIntegerSpinnerCommandInput('dvpct', 'DT %', 50, 100, 1, 75)
+        dv.tooltip = ('Dovetail width as a % of the stock. 5th Axis recommends at least 75%. Flats are kept '
+                      'at .250" minimum.')
+        tpl_dd('op1', 'Ops')
         i.addDropDownCommandInput('stack_op2', 'Op 2', dd).tooltip = 'Op 2 stack (holds the part after the flip)'
         tpl_dd('softjaw', 'Soft jaw')
-        tpl_dd('op2', 'Template')
+        tpl_dd('op2', 'Ops')
         self._load_stacks()
         self._load_extra_stacks()
         self._tpl_visibility()
-        dv = i.addIntegerSpinnerCommandInput('dvpct', 'Dovetail %', 50, 100, 1, 75)
-        dv.tooltip = 'Dovetail width as a % of the stock. 5th Axis recommends at least 75%. Flats are kept at .250" minimum.'
 
         i = root_inputs
         gs = i.addGroupCommandInput('g_stock', 'Stock')
@@ -1061,9 +1063,10 @@ class OrientController(object):
             lines.append('⚠ ' + msg)
         if getattr(self, 'fit_error', None):
             lines.append('✖ ' + self.fit_error)
-        self.inputs.itemById('readout').text = '\n'.join(lines)
-        self._status([ln for ln in lines if ln.startswith('✖') or
-                      (ln.startswith('⚠') and not (msg and ln == '⚠ ' + msg))])
+        problems = [ln for ln in lines if ln.startswith('✖') or
+                    (ln.startswith('⚠') and not (msg and ln == '⚠ ' + msg))]
+        self.inputs.itemById('readout').text = '\n'.join(ln for ln in lines if ln not in problems)
+        self._status(problems)
 
     def _status(self, problems):
         """Problems show above the collapsed Result, so nothing important is hidden."""
@@ -1071,6 +1074,10 @@ class OrientController(object):
         if stl is not None:
             stl.text = '\n'.join(problems)
             stl.isVisible = bool(problems)
+            try:                                      # tall enough to read without scrolling
+                stl.numRows = max(1, min(6, sum(1 + len(p) // 55 for p in problems)))
+            except Exception:
+                pass
 
     # ---------------------------------------------------------- events
 
