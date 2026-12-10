@@ -1710,11 +1710,13 @@ def _save(design, note):
     if folder:
         # Never saved to the cloud: export the whole job as .f3d to the local folder, under a
         # name this job keeps, so two jobs with the same part name don't overwrite each other.
+        from .names import safe_file_name
+        folder = os.path.normpath(os.path.expanduser(folder))
         a = design.attributes.itemByName(ATTR, 'export_name')
-        if a:
+        if a and a.value and safe_file_name(a.value) == a.value:
             name = a.value
         else:
-            base = ''.join(c if c not in '\\/:*?"<>|' else '_' for c in _job_name(design))
+            base = safe_file_name(_job_name(design))
             name, n = base, 2
             # Jobs from before 0.30 already export under the plain name: keep using it.
             fresh = design.attributes.itemByName(ATTR, 'export_fresh') is not None
@@ -1722,12 +1724,34 @@ def _save(design, note):
                 name = '{} ({})'.format(base, n)
                 n += 1
             design.attributes.add(ATTR, 'export_name', name)
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except Exception:
+            return '\n⚠ The local jobs folder {} could not be made. Save the job yourself.'.format(folder)
         path = os.path.join(folder, name + '.f3d')
+        trail.step('Save: exporting to {!r}'.format(path))
         em = design.exportManager
-        ok = em.execute(em.createFusionArchiveExportOptions(path))
+        try:
+            ok = em.execute(em.createFusionArchiveExportOptions(path))
+        except Exception:                        # the job is built: warn, don't fail Orient
+            trail.step('Save: export refused\n' + traceback.format_exc())
+            ok = False
+            # Retry once under a plain-letters name (Fusion is pickier than Windows about names).
+            plain = safe_file_name(''.join(c if (c.isascii() and (c.isalnum() or c in ' -_()')) else '_'
+                                           for c in name))
+            if plain != name:
+                try:
+                    path = os.path.join(folder, plain + '.f3d')
+                    trail.step('Save: retrying as {!r}'.format(path))
+                    ok = em.execute(em.createFusionArchiveExportOptions(path))
+                    if ok is not False and os.path.exists(path):
+                        design.attributes.add(ATTR, 'export_name', plain)
+                except Exception:
+                    trail.step('Save: retry refused\n' + traceback.format_exc())
+                    ok = False
         if ok is False or not os.path.exists(path):
-            return '\n⚠ The export to {} did not complete. Save the job yourself.'.format(path)
+            return ('\n⚠ Fusion refused to export the job to {}. The job is built; save it yourself '
+                    '(File > Export, .f3d).'.format(path))
         return '\nExported to {} (not saved to the cloud).'.format(path)
     if doc.dataFile is None:
         name = _job_name(design)

@@ -264,3 +264,17 @@ def parse_ranges(text):
 def format_ranges(ranges_cm):
     return ', '.join('{} {:g}-{:g}'.format(k, round(v[0] * 10, 3), round(v[1] * 10, 3))
                      for k, v in sorted((ranges_cm or {}).items()))
+
+
+_RESERVED = {'CON', 'PRN', 'AUX', 'NUL'} | {'COM%d' % k for k in range(1, 10)} | {'LPT%d' % k for k in range(1, 10)}
+
+
+def safe_file_name(name, fallback='QuickStack Job', limit=80):
+    """A name Windows and macOS both accept as a file name (no extension): no \\ / : * ? " < > |,
+    no control characters, no trailing dots or spaces, not a reserved device name, not too long."""
+    s = ' '.join((name or '').split())          # tabs/newlines/runs of spaces -> one space
+    s = ''.join('_' if (c in '\\/:*?"<>|' or ord(c) < 32) else c for c in s)
+    s = s[:limit].rstrip(' .')
+    if not s or s.upper().split('.')[0] in _RESERVED:
+        s = fallback if not s else '_' + s
+    return s
