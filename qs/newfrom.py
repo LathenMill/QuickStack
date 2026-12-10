@@ -50,7 +50,7 @@ def check(parent_job, setup_ops, file_path, exists):
     operation count} for the parent's QuickStack setups."""
     errs = []
     if not parent_job:
-        errs.append('Pick a parent job: an open QuickStack job that has been oriented.')
+        errs.append('Pick a parent job: an open QuickStack job, or a job .f3d file on this computer.')
     elif not parent_job.get('machine') and not parent_job.get('machine_name'):
         errs.append('The parent job has no machine saved. Run Orient Part on it first.')
     if not any(n for n in (setup_ops or {}).values()):

@@ -19,6 +19,7 @@ from . import trail
 from . import newfrom as NF
 
 ATTR = 'QuickStack'
+BROWSE = 'Pick a job file on this computer (.f3d)...'
 _handlers = []
 
 
@@ -93,9 +94,9 @@ def created(args):
         pj = i.addDropDownCommandInput('parent', 'Parent', dd)
         for k, (lab, _) in enumerate(jobs):
             pj.listItems.add(lab, k == 0)
-        if not jobs:
-            pj.listItems.add('(open the programmed job first)', True)
-        pj.tooltip = 'The job to copy: an open QuickStack job that has been oriented and programmed.'
+        pj.listItems.add(BROWSE, not jobs)
+        pj.tooltip = ('The job to copy: an open QuickStack job, or a job saved as an .f3d file on this '
+                      'computer (opened as a copy; the file is not changed).')
         nm_in = i.addStringValueInput('job_name', 'Name', '')
         nm_in.tooltip = 'Name of the new job. Leave blank to use the new part\'s file name.'
         od = i.addDropDownCommandInput('orient', 'Orient', dd)
@@ -116,7 +117,13 @@ def created(args):
             def notify(self, a):
                 inp = a.command.commandInputs
                 sel = inp.itemById('parent').selectedItem
-                _build(state['jobs'].get(sel.name) if sel else None,
+                if sel and sel.name == BROWSE:
+                    doc = _open_job_file()
+                    if doc is None:
+                        return
+                else:
+                    doc = state['jobs'].get(sel.name) if sel else None
+                _build(doc,
                        inp.itemById('job_name').value.strip(),
                        inp.itemById('orient').selectedItem.name == NF.KEEP_ORIENTATION)
 
@@ -125,6 +132,34 @@ def created(args):
         _handlers.append(h)
     except Exception:
         _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+
+def _open_job_file():
+    """Ask for a job saved on this computer and open it as a new, unsaved copy (the file itself is
+    only read). Returns the document, or None if cancelled or it couldn't be opened."""
+    app, ui = _app(), _ui()
+    dlg = ui.createFileDialog()
+    dlg.title = 'QuickStack: programmed job to copy'
+    dlg.filter = 'Fusion archive (*.f3d)'
+    if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
+        return None
+    path = dlg.filename
+    trail.step('New From Job: opening {}'.format(path))
+    try:
+        im = app.importManager
+        doc = im.importToNewDocument(im.createFusionArchiveImportOptions(path))
+    except Exception:
+        trail.step('New From Job: open failed\n' + traceback.format_exc())
+        doc = None
+    if doc is None:
+        ui.messageBox('Could not open {}.\n\nOpen it with File > Open instead, then run New From Job '
+                      'and pick it from the Parent list.'.format(os.path.basename(path)), 'QuickStack')
+        return None
+    if _job_of(doc) is None:
+        ui.messageBox('{} is not a QuickStack job (no Orient Part settings in it). It was opened as an '
+                      'unsaved copy; close it without saving.'.format(os.path.basename(path)), 'QuickStack')
+        return None
+    return doc
 
 
 def _build(parent_doc, job_name, keep_orientation):
