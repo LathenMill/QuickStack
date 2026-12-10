@@ -129,6 +129,19 @@
       <p>Choose where the part comes from: <b>a file on your computer</b> (STEP, IGES, SAT, SMT or .f3d), <b>the design you have open</b>, or <b>a design in the folder open in the Data Panel</b>. It's always copied into a new job, so the customer's model is never changed, and Orient opens.</p>
     </div>
   </details></li>
+  <li><details>
+    <summary><img src="../resources/newfrom/32x32.png" alt="">Start from a job that's already programmed <span class="why">New From Job</span></summary>
+    <div class="body">
+      <p>For a part that's like one you've already programmed (extra or missing features, even mirrored). Open the programmed job, then click <b>New From Job</b>.</p>
+      <ol>
+        <li><b>Parent:</b> the programmed job (the active one by default). <b>Name:</b> the new job's name (blank uses the new part's file name). <b>Orient:</b> <i>Keep the parent's</i> when the new part is modelled the same way round; <i>Re-pick</i> for mirrored or turned parts.</li>
+        <li><b>Build</b> asks for the new part file, then opens <b>Orient Part</b> with the parent's machine, stacks, grip and stock settings already chosen. Check the stock for the new part's size and click <b>Build</b>.</li>
+        <li>Each new setup gets the parent's own operations (its tools and feeds, not the shop templates), not generated. Prep's dovetail toolpaths are resized for the new dovetail as usual.</li>
+        <li>The result lists every operation that came over without its picks (contours, faces, edges, holes): re-pick those, delete the operations this part doesn't need, then right-click each setup &gt; <b>Generate</b>.</li>
+      </ol>
+      <p>The parent job is only read: it's never changed, saved or closed. Soft jaws aren't reused: run <b>Soft Jaws</b> on the new part (it gets the parent's OP2 Softjaws operations and settings).</p>
+    </div>
+  </details></li>
   <li><details open>
     <summary><img src="../resources/orient/32x32.png" alt="">Orient, pick the stack, Build <span class="why">Orient Part</span></summary>
     <div class="body">

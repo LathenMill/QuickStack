@@ -579,6 +579,9 @@ def _job_template(cam, setup, key, notes):
     try:
         from . import fusion_templates as ft
         from .fusion_register import active_design, load_config
+        # New From Job: the parent job's own operations come first.
+        if ft.apply_captured(setup, active_design(), key, notes):
+            return
         url = ft.job_choices(active_design()).get(key)
         if url and ft.apply(cam, setup, url, False, notes):
             # Not generated from QuickStack: generating from the API crashed Fusion on OP2 Softjaws
@@ -628,6 +631,14 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
             trail.step('setups: Prep stock and WCS kept as they are')
         if created and had_op1:
             _move_first(cam, prep, notes)
+        if created:
+            # New From Job: the parent's Prep operations go in first; filling the prep template
+            # afterwards then re-picks and resizes them for this job's dovetail.
+            try:
+                from . import fusion_templates as ft
+                ft.apply_captured(prep, design, 'prep', notes)
+            except Exception as ex:
+                notes.append('Prep: the parent job\'s operations were not applied: {}'.format(ex))
         if prep_fixtures:
             trail.step('setups: Prep fixtures')
             if prep_new:
@@ -918,7 +929,7 @@ def build_softjaw_setup(design):
                 _assign_machine(setup, op2.machine, notes)
         except Exception:
             pass
-    url = ft.job_choices(design).get('softjaw')
+    url = None if ft.apply_captured(setup, design, 'softjaw', notes) else ft.job_choices(design).get('softjaw')
     if url:
         # Not generated here: generating this setup's toolpaths from QuickStack has crashed
         # Fusion twice. One click for the user (right-click the setup > Generate).

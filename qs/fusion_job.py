@@ -19,6 +19,7 @@ from .fusion_register import library_path, open_library
 from . import trail
 
 NEWJOB_CMD = 'QuickStack_NewJob'
+NEWFROM_CMD = 'QuickStack_NewFromJob'
 ORIENT_CMD = 'QuickStack_Orient'
 ATTR = 'QuickStack'
 PART_NAME = 'Part'
@@ -140,7 +141,8 @@ def _source_bodies(design):
     return out
 
 
-def _new_job(source, panel_file, templates=None):
+def _new_job(source, panel_file, templates=None, seed=None, job_name=None):
+    """seed / job_name: from New From Job (the parent's settings, and the name the user typed)."""
     app, ui = _app(), _ui()
     try:
         lib = open_library()
@@ -156,7 +158,7 @@ def _new_job(source, panel_file, templates=None):
             if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
                 return
             path = dlg.filename
-            name = os.path.splitext(os.path.basename(path))[0]
+            name = job_name or os.path.splitext(os.path.basename(path))[0]
         elif source == SRC_OPEN:
             design = adsk.fusion.Design.cast(app.activeDocument.products.itemByProductType('DesignProductType'))
             if design is None:
@@ -245,6 +247,9 @@ def _new_job(source, panel_file, templates=None):
             bf.name = 'Customer model'
         design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
         design.attributes.add(ATTR, 'export_fresh', '1')     # gets its own export file name
+        if seed:
+            # New From Job: Orient takes its defaults from the parent; setups get its operations.
+            design.attributes.add(ATTR, 'seed', json.dumps(seed))
         if templates:
             from . import fusion_templates
             fusion_templates.save_job_choices(design, templates)
@@ -345,7 +350,10 @@ class OrientController(object):
 
         i = root_inputs.addGroupCommandInput('g_hold', 'Machine, stacks and templates').children
         names = sorted(self.machines)
-        last = self.design.attributes.itemByName(ATTR, 'job')
+        # A job's own record, or for a job made with New From Job, its parent's settings (defaults
+        # only: the job is still built as new).
+        last = self.design.attributes.itemByName(ATTR, 'job') or self.design.attributes.itemByName(ATTR, 'seed')
+        self.seeded = last is not None and last.name == 'seed'
         self.saved_o = None
         if last:
             try:
@@ -581,10 +589,12 @@ class OrientController(object):
         return plan.size[1] - 2.0 * self._grip().get('inset_cm', 0.0)
 
     def _saved_op1_grip(self):
-        try:
-            return json.loads(self.design.attributes.itemByName(ATTR, 'job').value).get('op1_grip')
-        except Exception:
-            return None
+        for name in ('job', 'seed'):
+            try:
+                return json.loads(self.design.attributes.itemByName(ATTR, name).value).get('op1_grip')
+            except Exception:
+                continue
+        return None
 
     def _dv_visibility(self):
         og = self.inputs.itemById('op1grip')
@@ -729,7 +739,9 @@ class OrientController(object):
                     except om.OrientationError as ex:
                         msg = str(ex)
                 if not getattr(self, 'adjust', False):
-                    msg = msg or 'Using the job\'s current orientation. Pick a face to change it.'
+                    msg = msg or ('Using the parent job\'s orientation. Pick a face to change it.'
+                                  if getattr(self, 'seeded', False) else
+                                  'Using the job\'s current orientation. Pick a face to change it.')
             else:
                 o = om.IDENTITY
                 if x_dir is not None:
@@ -1269,6 +1281,13 @@ class OrientController(object):
         for key, val in prev.items():
             if key not in job:
                 job[key] = val
+        if 'softjaw' not in job:                  # New From Job: the parent's Soft Jaws settings
+            try:
+                sj = json.loads(design.attributes.itemByName(ATTR, 'seed').value).get('softjaw')
+                if sj:
+                    job['softjaw'] = sj
+            except Exception:
+                pass
         design.attributes.add(ATTR, 'job', json.dumps(job))
         try:
             from . import fusion_templates as ft
@@ -2032,9 +2051,17 @@ class _AdjustCreated(_OrientCreated):
 
 ADJUST_CMD = 'QuickStack_AdjustStock'
 
+class _NewFromCreated(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        from . import fusion_newfrom
+        fusion_newfrom.created(args)
+
+
 _DEFS = [
     (NEWJOB_CMD, 'New Job', 'Start a job from a file, the open design or a Data Panel design (always a copy).', 'newjob',
      _NewJobCreated),
+    (NEWFROM_CMD, 'New From Job', 'Start a new part from a job that is already programmed: same machine, '
+                                  'stacks, stock settings and operations.', 'newfrom', _NewFromCreated),
     (ORIENT_CMD, 'Orient Part', 'Orient the part on the machine and size the stock.', 'orient',
      _OrientCreated),
     (ADJUST_CMD, 'Adjust Stock', 'Change the stock size or stack of an oriented job, keeping its orientation '

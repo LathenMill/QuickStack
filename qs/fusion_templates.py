@@ -4,6 +4,7 @@ Choices are stored on the job (design attribute 'templates': {setup key: templat
 applied when Orient / Soft Jaws first create that setup. Existing setups are never touched."""
 
 import json
+import os
 
 import adsk.core
 import adsk.cam
@@ -119,3 +120,74 @@ def apply(cam, setup, url, generate, notes, label=None):
         except Exception as ex:
             notes.append('{}: toolpaths not generated: {}'.format(label, ex))
     return ops
+
+
+# ---------------------------------------------------------------- New From Job: captured operations
+
+# seed id -> {slot: CAMTemplate}, for this session. Each one is also saved as a template file, so
+# OP2 Softjaws (made later, by Soft Jaws) still gets it after Fusion restarts.
+CAPTURED = {}
+
+
+def _captured_dir(seed_id):
+    return os.path.join(os.path.expanduser('~'), 'Documents', 'QuickStack', 'new-from-job', seed_id)
+
+
+def capture(setup, seed_id, slot):
+    """A template of every operation in `setup` (the parent's real operations, so tool and feed
+    edits come over), kept in memory and saved to a file. Returns the operation count."""
+    ops = [op for op in setup.allOperations]
+    if not ops:
+        return 0
+    tpl = adsk.cam.CAMTemplate.createFromOperations(ops)
+    CAPTURED.setdefault(seed_id, {})[slot] = tpl
+    try:
+        d = _captured_dir(seed_id)
+        os.makedirs(d, exist_ok=True)
+        tpl.save(os.path.join(d, slot + '.f3dhsm-template'))
+    except Exception as ex:
+        trail.step('templates: captured {} kept in memory only ({})'.format(slot, ex))
+    return len(ops)
+
+
+def _seed(design):
+    try:
+        return json.loads(design.attributes.itemByName(ATTR, 'seed').value)
+    except Exception:
+        return None
+
+
+def captured_for(design, slot):
+    """The parent's operations for this setup slot, if this job was made with New From Job."""
+    seed = _seed(design)
+    if not seed:
+        return None, None
+    tpl = CAPTURED.get(seed.get('id'), {}).get(slot)
+    if tpl is None:
+        path = os.path.join(_captured_dir(seed.get('id', '')), slot + '.f3dhsm-template')
+        if os.path.exists(path):
+            try:
+                tpl = adsk.cam.CAMTemplate.createFromFile(path)
+            except Exception as ex:
+                trail.step('templates: could not reload captured {} ({})'.format(slot, ex))
+    return tpl, seed
+
+
+def apply_captured(setup, design, slot, notes):
+    """Apply the parent's operations to a NEW setup (never generated). True when applied."""
+    tpl, seed = captured_for(design, slot)
+    if tpl is None:
+        return False
+    from . import newfrom
+    trail.step('templates: applying the parent job\'s operations to {}'.format(setup.name))
+    try:
+        inp = adsk.cam.CreateFromCAMTemplateInput.create()
+        inp.camTemplate = tpl
+        setup.createFromCAMTemplate2(inp)
+    except Exception as ex:
+        notes.append('{}: the parent job\'s operations were not applied: {}'.format(setup.name, ex))
+        return False
+    notes.append('Operations from {} added to {} (not generated): delete the ones this part doesn\'t '
+                 'need, then right-click > Generate.'.format(seed.get('parent', 'the parent job'), setup.name))
+    notes.extend(newfrom.repick_notes(seed, slot))
+    return True
