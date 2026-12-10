@@ -65,6 +65,13 @@ SRC_OPEN = 'The open design (a copy)'
 SRC_PANEL = 'A design in the Data Panel folder (a copy)'
 IMPORT_FILTER = ('CAD files (*.step;*.stp;*.STEP;*.STP;*.iges;*.igs;*.IGES;*.IGS;*.sat;*.SAT;*.smt;*.SMT;'
                  '*.f3d;*.F3D);;All files (*.*)')
+# Fusion's add-in API imports these straight from disk (no cloud). Anything else (SolidWorks, Parasolid,
+# Inventor, CATIA, NX, Creo...) only opens through Fusion's cloud translator: File > Open it first.
+LOCAL_CAD = ('.step', '.stp', '.iges', '.igs', '.sat', '.smt', '.f3d')
+ANY_CAD_FILTER = ('CAD files (*.step;*.stp;*.iges;*.igs;*.sat;*.smt;*.f3d;*.x_t;*.x_b;*.sldprt;*.sldasm;'
+                  '*.ipt;*.iam;*.catpart;*.catproduct;*.prt;*.asm;*.3dm;*.jt;*.dwg;*.STEP;*.STP;*.IGES;*.IGS;'
+                  '*.SAT;*.SMT;*.F3D;*.X_T;*.X_B;*.SLDPRT;*.SLDASM;*.IPT;*.IAM;*.CATPart;*.CATPRODUCT;*.PRT;'
+                  '*.ASM;*.3DM;*.JT;*.DWG);;All files (*.*)')
 
 
 class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
@@ -141,8 +148,9 @@ def _source_bodies(design):
     return out
 
 
-def _new_job(source, panel_file, templates=None, seed=None, job_name=None):
-    """seed / job_name: from New From Job (the parent's settings, and the name the user typed)."""
+def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_path=None):
+    """seed / job_name / part_path: from New From Job (the parent's settings, the name the user typed,
+    and the part file already picked in its dialog)."""
     app, ui = _app(), _ui()
     try:
         lib = open_library()
@@ -152,12 +160,15 @@ def _new_job(source, panel_file, templates=None, seed=None, job_name=None):
         trail.start('New Job: ' + source)
         path, bodies, name = None, None, None
         if source == SRC_FILE:
-            dlg = ui.createFileDialog()
-            dlg.title = 'QuickStack: part to program'
-            dlg.filter = IMPORT_FILTER
-            if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
-                return
-            path = dlg.filename
+            if part_path:
+                path = part_path
+            else:
+                dlg = ui.createFileDialog()
+                dlg.title = 'QuickStack: part to program'
+                dlg.filter = IMPORT_FILTER
+                if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
+                    return
+                path = dlg.filename
             name = job_name or os.path.splitext(os.path.basename(path))[0]
         elif source == SRC_OPEN:
             design = adsk.fusion.Design.cast(app.activeDocument.products.itemByProductType('DesignProductType'))
@@ -168,7 +179,7 @@ def _new_job(source, panel_file, templates=None, seed=None, job_name=None):
                 ui.messageBox('That is already a QuickStack job. Use Orient Part on it instead.', 'QuickStack')
                 return
             bodies = _source_bodies(design)
-            name = re.sub(r' v\d+$', '', app.activeDocument.name)     # drop Fusion's version suffix
+            name = job_name or re.sub(r' v\d+$', '', app.activeDocument.name)   # drop Fusion's version suffix
         else:
             if panel_file is None:
                 ui.messageBox('Open the folder with the design in the Data Panel first.', 'QuickStack')

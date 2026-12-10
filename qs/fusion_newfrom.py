@@ -20,6 +20,7 @@ from . import newfrom as NF
 
 ATTR = 'QuickStack'
 BROWSE = 'Pick a job file on this computer (.f3d)...'
+PART_FILE = 'A file on this computer (pick below)'
 _handlers = []
 
 
@@ -52,6 +53,40 @@ def _open_jobs():
             out.append((doc.name, doc))
     out.sort(key=lambda x: (x[1] != active, x[0].lower()))
     return out
+
+
+def _open_designs():
+    """[(label, document)] of open designs that aren't QuickStack jobs: a part opened with File > Open
+    (any format Fusion reads, SolidWorks and Parasolid included)."""
+    app = _app()
+    out = []
+    for k in range(app.documents.count):
+        doc = app.documents.item(k)
+        try:
+            design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+        except Exception:
+            design = None
+        if design is not None and _job_of(doc) is None:
+            out.append(('Open: ' + doc.name, doc))
+    return out
+
+
+def _part_errors(part_doc, part_path):
+    """Why the picked part can't be used (checked before anything is made)."""
+    from .fusion_job import LOCAL_CAD
+    if part_doc is not None:
+        return [] if part_doc.isValid else ['The picked part design was closed. Pick it again.']
+    if not part_path:
+        return ['Pick the new part: Choose part file, or a design you have open.']
+    if not os.path.exists(part_path):
+        return ['The new part file was not found: {}'.format(part_path)]
+    ext = os.path.splitext(part_path)[1].lower()
+    if ext not in LOCAL_CAD:
+        return ['{} is a {} file. Fusion only opens that through its cloud translator, which an add-in '
+                'can\'t do from a file on disk. Open it with File > Open (or upload it to the Data Panel and '
+                'open it), then run New From Job and pick it under Part.\n(Opened straight from disk: STEP, '
+                'IGES, SAT, SMT, F3D.)'.format(os.path.basename(part_path), ext)]
+    return []
 
 
 def _cam_of(doc):
@@ -97,6 +132,15 @@ def created(args):
         pj.listItems.add(BROWSE, not jobs)
         pj.tooltip = ('The job to copy: an open QuickStack job, or a job saved as an .f3d file on this '
                       'computer (opened as a copy; the file is not changed).')
+        parts = _open_designs()
+        pd = i.addDropDownCommandInput('part', 'Part', dd)
+        pd.listItems.add(PART_FILE, True)
+        for lab, _ in parts:
+            pd.listItems.add(lab, False)
+        pd.tooltip = ('The new part: a STEP, IGES, SAT, SMT or F3D file, or any design you have open. For '
+                      'SolidWorks, Parasolid, Inventor and other formats, open the file with File > Open first.')
+        i.addTextBoxCommandInput('part_file', 'File', 'No file chosen', 1, True)
+        i.addBoolValueInput('part_browse', 'Choose part file…', False, '', False)
         nm_in = i.addStringValueInput('job_name', 'Name', '')
         nm_in.tooltip = 'Name of the new job. Leave blank to use the new part\'s file name.'
         od = i.addDropDownCommandInput('orient', 'Orient', dd)
@@ -104,18 +148,66 @@ def created(args):
         od.listItems.add(NF.REPICK_ORIENTATION, False)
         od.tooltip = ('Keep the parent\'s: the new part sits the same way (it must be modelled the same '
                       'way round). Re-pick: Orient Part opens for new face and X picks (mirrored parts).')
-        i.addTextBoxCommandInput('note', '', 'Build asks for the new part file, then opens Orient Part with '
+        i.addTextBoxCommandInput('note', '', 'Build opens Orient Part for the new part with '
                                  'the parent\'s machine, stacks and stock settings. The parent job is not '
                                  'changed.', 3, True)
-        state = {'jobs': dict(jobs)}
+        state = {'jobs': dict(jobs), 'parts': dict(parts), 'path': None}
         try:
             cmd.okButtonText = 'Build'
         except Exception:
             pass
 
+        class Changed(adsk.core.InputChangedEventHandler):
+            def notify(self, a):
+                try:
+                    inp = a.input
+                    if inp.id != 'part_browse':
+                        return
+                    from .fusion_job import ANY_CAD_FILTER
+                    dlg = _ui().createFileDialog()
+                    dlg.title = 'QuickStack: new part'
+                    dlg.filter = ANY_CAD_FILTER
+                    if dlg.showOpen() == adsk.core.DialogResults.DialogOK:
+                        state['path'] = dlg.filename
+                        ins = a.inputs
+                        ins.itemById('part_file').text = os.path.basename(dlg.filename)
+                        part = ins.itemById('part')
+                        for k in range(part.listItems.count):
+                            it = part.listItems.item(k)
+                            it.isSelected = it.name == PART_FILE
+                        errs = _part_errors(None, dlg.filename)
+                        if errs:                      # say so now, not at Build
+                            _ui().messageBox('\n'.join(errs), 'QuickStack')
+                except Exception:
+                    _ui().messageBox(traceback.format_exc(), 'QuickStack')
+
+        class Validate(adsk.core.ValidateInputsEventHandler):
+            def notify(self, a):
+                try:
+                    ins = a.inputs
+                    file_mode = ins.itemById('part').selectedItem.name == PART_FILE
+                    ins.itemById('part_file').isVisible = file_mode
+                    ins.itemById('part_browse').isVisible = file_mode
+                    if file_mode and not state['path']:
+                        a.areInputsValid = False      # Build waits for a part
+                except Exception:
+                    pass
+
+        hc, hv = Changed(), Validate()
+        cmd.inputChanged.add(hc)
+        cmd.validateInputs.add(hv)
+        _handlers.extend([hc, hv])
+
         class Execute(adsk.core.CommandEventHandler):
             def notify(self, a):
                 inp = a.command.commandInputs
+                psel = inp.itemById('part').selectedItem
+                part_doc = state['parts'].get(psel.name) if psel and psel.name != PART_FILE else None
+                part_path = None if part_doc is not None else state['path']
+                errs = _part_errors(part_doc, part_path)
+                if errs:                              # before the parent file is opened or anything made
+                    _ui().messageBox('\n'.join(errs), 'QuickStack')
+                    return
                 sel = inp.itemById('parent').selectedItem
                 if sel and sel.name == BROWSE:
                     doc = _open_job_file()
@@ -125,7 +217,8 @@ def created(args):
                     doc = state['jobs'].get(sel.name) if sel else None
                 _build(doc,
                        inp.itemById('job_name').value.strip(),
-                       inp.itemById('orient').selectedItem.name == NF.KEEP_ORIENTATION)
+                       inp.itemById('orient').selectedItem.name == NF.KEEP_ORIENTATION,
+                       part_doc, part_path)
 
         h = Execute()
         cmd.execute.add(h)
@@ -162,7 +255,7 @@ def _open_job_file():
     return doc
 
 
-def _build(parent_doc, job_name, keep_orientation):
+def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None):
     ui = _ui()
     try:
         trail.start('New From Job')
@@ -206,7 +299,12 @@ def _build(parent_doc, job_name, keep_orientation):
         except Exception:
             choices = {}
         trail.step('New From Job: parent {}, {} setups captured'.format(parent_name, len(repick)))
-        from .fusion_job import _new_job, SRC_FILE
-        _new_job(SRC_FILE, None, templates=choices or None, seed=seed, job_name=job_name or None)
+        from .fusion_job import _new_job, SRC_FILE, SRC_OPEN
+        if part_doc is not None:
+            part_doc.activate()                  # New Job copies the active design's bodies; never closed
+            _new_job(SRC_OPEN, None, templates=choices or None, seed=seed, job_name=job_name or None)
+        else:
+            _new_job(SRC_FILE, None, templates=choices or None, seed=seed, job_name=job_name or None,
+                     part_path=part_path)
     except Exception:
         ui.messageBox('New From Job failed:\n' + traceback.format_exc(), 'QuickStack')
