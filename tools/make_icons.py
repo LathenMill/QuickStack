@@ -101,6 +101,21 @@ def icon_newjob(d):
     plus_badge(d, 48, 46, 12)
 
 
+def arrow_badge(d, cx=50, cy=14, r=12):
+    d.ellipse([(cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u], fill=GREEN, outline=OUTLINE, width=LW)
+    w = 3.2
+    d.rectangle([(cx - 7) * u, (cy - w / 2) * u, (cx + 1) * u, (cy + w / 2) * u], fill=WHITE)
+    d.polygon(P((cx + 7.5, cy), (cx, cy - 6.5), (cx, cy + 6.5)), fill=WHITE)
+
+
+def icon_newfrom(d):
+    poly(d, [(4, 2), (28, 2), (38, 12), (38, 46), (4, 46)], GRAY)       # the programmed job, behind
+    poly(d, [(14, 12), (38, 12), (48, 22), (48, 60), (14, 60)], WHITE)  # the new job
+    poly(d, [(38, 12), (38, 22), (48, 22)], GRAY)                      # fold
+    block(d, 19, 38, 16, 12, 5)                                         # part
+    arrow_badge(d, 48, 46, 12)
+
+
 def icon_orient(d):
     block(d, 21, 32, 18, 14, 7)                                         # part
     arc_arrow(d, 32, 34, 24, 160, 380, BLUE, width=5.5, head=12)       # 3/4 turn around it
@@ -196,12 +211,15 @@ def icon_softjaws(d):
 
 ICONS = {'softjaws': icon_softjaws, 'help': icon_help, 'rig': icon_rig, 'register': icon_register, 'machine': icon_machine, 'stack': icon_stack,
          'newjob': icon_newjob, 'orient': icon_orient, 'adjuststock': icon_adjuststock, 'library': icon_library,
-         'settings': icon_settings, 'turn_l': icon_turn_l, 'turn_r': icon_turn_r, 'flip': icon_flip}
+         'newfrom': icon_newfrom, 'settings': icon_settings, 'turn_l': icon_turn_l, 'turn_r': icon_turn_r, 'flip': icon_flip}
 
 SIZES = (('16x16.png', 16), ('32x32.png', 32), ('16x16@2x.png', 32), ('32x32@2x.png', 64))
 
 if __name__ == '__main__':
+    only = sys.argv[2:]
     for name, fn in ICONS.items():
+        if only and name not in only:
+            continue
         im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
         fn(ImageDraw.Draw(im))
         folder = os.path.join(OUT, name)
