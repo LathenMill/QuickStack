@@ -64,3 +64,15 @@ class SeedExtras(unittest.TestCase):
         s = NF.build_seed(dict(job, dv_pct=80), 'P', True, {}, 'id1')
         self.assertEqual(s['dv_pct'], 80)
         self.assertNotIn('dv_pct', NF.build_seed({'machine': 'm1'}, 'P', True, {}, 'id1'))
+
+
+class Slots(unittest.TestCase):
+    def test_slots(self):
+        from qs.newfrom import slots_for, check
+        self.assertEqual(slots_for(['Prep', 'Op 1', 'Op 2', 'OP2 Softjaws']),
+                         {'Prep': 'prep', 'Op 1': 'op1', 'Op 2': 'op2', 'OP2 Softjaws': 'softjaw'})
+        self.assertEqual(slots_for(['Setup1', 'Setup2']), {'Setup1': 'op1', 'Setup2': 'op2'})
+        self.assertEqual(slots_for(['OP10', 'OP20 soft jaws', 'Probe']),
+                         {'OP10': 'op1', 'OP20 soft jaws': 'softjaw', 'Probe': 'op2'})
+        self.assertEqual(slots_for(['A', 'B', 'C']), {'A': 'op1', 'B': 'op2'})
+        self.assertEqual(check({}, {'A': 3}, None, lambda p: True, plain=True), [])

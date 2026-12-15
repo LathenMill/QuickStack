@@ -79,13 +79,24 @@ def _open_jobs():
         elif _job_of(doc) is not None:
             why = 'QuickStack job'
             out.append((name, doc))
+        elif _op_count(doc) > 0:
+            why = 'programmed, not a QuickStack job (machine and stacks picked in Orient)'
+            out.append((name + '  (programmed, not QuickStack)', doc))
         elif design.attributes.itemByName(ATTR, 'source_name') is not None:
-            why = 'QuickStack job never oriented (run Orient Part on it first)'
+            why = 'QuickStack job never oriented or programmed'
         else:
-            why = 'not a QuickStack job'
+            why = 'no operations, not a QuickStack job'
         trail.step('New From Job: open document {!r}: {}'.format(name, why))
     out.sort(key=lambda x: (x[0] != active_name, x[0].lower()))
     return out
+
+
+def _op_count(doc):
+    cam = _cam_of(doc)
+    try:
+        return cam.allOperations.count if cam is not None else 0
+    except Exception:
+        return 0
 
 
 def _saved_jobs():
@@ -113,7 +124,7 @@ def _open_designs():
             design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
         except Exception:
             design = None
-        if design is not None and _job_of(doc) is None:
+        if design is not None and _job_of(doc) is None and _op_count(doc) == 0:
             out.append(('Open: ' + doc.name, doc))
     return out
 
@@ -289,7 +300,7 @@ def _open_job_file(path=None):
     app, ui = _app(), _ui()
     if path is None:
         dlg = ui.createFileDialog()
-        dlg.title = 'QuickStack: programmed job to copy'
+        dlg.title = 'QuickStack: the PARENT job to copy (.f3d), not the new part'
         dlg.filter = 'Fusion archive (*.f3d)'
         if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
             return None
@@ -305,8 +316,8 @@ def _open_job_file(path=None):
         ui.messageBox('Could not open {}.\n\nOpen it with File > Open instead, then run New From Job '
                       'and pick it from the Parent list.'.format(os.path.basename(path)), 'QuickStack')
         return None
-    if _job_of(doc) is None:
-        ui.messageBox('{} is not a QuickStack job (no Orient Part settings in it). It was opened as an '
+    if _job_of(doc) is None and _op_count(doc) == 0:
+        ui.messageBox('{} has no QuickStack settings and no operations to copy. It was opened as an '
                       'unsaved copy; close it without saving.'.format(os.path.basename(path)), 'QuickStack')
         return None
     return doc
@@ -317,15 +328,16 @@ def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None
     try:
         trail.step('New From Job: Build')
         job = _job_of(parent_doc) if parent_doc is not None else None
+        plain = parent_doc is not None and job is None     # programmed without QuickStack
         cam = _cam_of(parent_doc) if parent_doc is not None else None
-        setups = {}
+        setups, slot_of = {}, {}
         if cam is not None:
-            for k in range(cam.setups.count):
-                s = cam.setups.item(k)
-                if NF.key_for(s.name):
-                    setups[s.name] = s
+            all_setups = [cam.setups.item(k) for k in range(cam.setups.count)]
+            slot_of = NF.slots_for([s.name for s in all_setups])
+            setups = {s.name: s for s in all_setups if s.name in slot_of}
+            trail.step('New From Job: parent setups -> {}'.format(slot_of))
         counts = {n: s.allOperations.count for n, s in setups.items()}
-        errs = NF.check(job, counts, None, os.path.exists)
+        errs = NF.check(job, counts, None, os.path.exists, plain=plain)
         if parent_doc is not None and cam is None:
             errs.append('The parent job\'s Manufacture data could not be read. Open its Manufacture '
                         'workspace once, then try again.')
@@ -338,7 +350,7 @@ def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None
         from . import fusion_templates as ft
         repick = {}
         for name, s in setups.items():
-            slot = NF.key_for(name)
+            slot = slot_of[name]
             trail.step('New From Job: capturing {} ({} operations)'.format(name, counts[name]))
             if not ft.capture(s, seed_id, slot):
                 continue
@@ -349,8 +361,8 @@ def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None
                     items.append('{} > {}: {}'.format(name, op.name, ', '.join(titles)))
             repick[slot] = items
         parent_name = parent_doc.name
-        seed = NF.build_seed(job, parent_name, keep_orientation, repick, seed_id,
-                             ops={NF.key_for(n): counts[n] for n in setups if NF.key_for(n) in repick})
+        seed = NF.build_seed(job or {}, parent_name, keep_orientation, repick, seed_id,
+                             ops={slot_of[n]: counts[n] for n in setups if slot_of[n] in repick})
         trail.step('New From Job: seed {}'.format(json.dumps({k: v for k, v in seed.items() if k != 'repick'})))
         try:
             parent_design = adsk.fusion.Design.cast(parent_doc.products.itemByProductType('DesignProductType'))
