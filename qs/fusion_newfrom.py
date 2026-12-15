@@ -335,6 +335,10 @@ def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None
         if cam is not None:
             for k in range(cam.setups.count):
                 s = cam.setups.item(k)
+                try:
+                    trail.step('New From Job: parent setup {!r}: {} operations'.format(s.name, s.allOperations.count))
+                except Exception:
+                    pass
                 if NF.key_for(s.name):
                     setups[s.name] = s
         counts = {n: s.allOperations.count for n, s in setups.items()}

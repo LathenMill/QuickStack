@@ -45,7 +45,8 @@ class SeedTests(unittest.TestCase):
         ok = N.check(PARENT, {'Op 1': 5}, '/x.step', lambda p: True)
         self.assertEqual(ok, [])
         self.assertTrue(N.check(None, {'Op 1': 5}, None, lambda p: True))
-        self.assertTrue(N.check(PARENT, {'Op 1': 0, 'Op 2': 0}, None, lambda p: True))
+        self.assertEqual(N.check(PARENT, {'Op 1': 0, 'Op 2': 0}, None, lambda p: True), [])
+        self.assertEqual(N.check(PARENT, {}, None, lambda p: True), [])
         self.assertTrue(N.check(PARENT, {'Op 1': 2}, '/missing.step', lambda p: False))
         self.assertTrue(N.check({'stack': 's1'}, {'Op 1': 2}, None, lambda p: True))
 

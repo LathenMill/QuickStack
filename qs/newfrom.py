@@ -64,8 +64,8 @@ def check(parent_job, setup_ops, file_path, exists):
         errs.append('Pick a parent job: an open QuickStack job, or a job .f3d file on this computer.')
     elif not parent_job.get('machine') and not parent_job.get('machine_name'):
         errs.append('The parent job has no machine saved. Run Orient Part on it first.')
-    if not any(n for n in (setup_ops or {}).values()):
-        errs.append('The parent job has no operations in Prep, Op 1, Op 2 or OP2 Softjaws to copy.')
+    # No operations is fine: the machine, stacks and stock settings still come over, and setups without
+    # parent operations get their normal template.
     if file_path is not None and not exists(file_path):
         errs.append('The new part file was not found: {}'.format(file_path))
     return errs
