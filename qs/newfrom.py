@@ -23,37 +23,6 @@ def key_for(setup_name):
     return dict(SETUP_KEYS).get(setup_name)
 
 
-def slots_for(setup_names):
-    """{setup name: slot} for a parent's setups. QuickStack names match exactly. A job programmed
-    without QuickStack is matched by name (softjaw, prep, op1 / setup1, op2 / setup2...), then the rest
-    in order to Op 1 and Op 2. Setups past that are left out."""
-    out, used = {}, set()
-    for n in setup_names:
-        k = key_for(n)
-        if k and k not in used:
-            out[n] = k
-            used.add(k)
-    for n in setup_names:
-        if n in out:
-            continue
-        flat = ''.join(c for c in n.lower() if c.isalnum())
-        k = ('softjaw' if 'softjaw' in flat or 'softjaws' in flat else
-             'prep' if 'prep' in flat else
-             'op1' if any(t in flat for t in ('op1', 'operation1', 'setup1', 'op10')) else
-             'op2' if any(t in flat for t in ('op2', 'operation2', 'setup2', 'op20')) else None)
-        if k and k not in used:
-            out[n] = k
-            used.add(k)
-    for n in setup_names:
-        if n in out:
-            continue
-        k = next((s for s in ('op1', 'op2') if s not in used), None)
-        if k:
-            out[n] = k
-            used.add(k)
-    return out
-
-
 def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None, ops=None):
     """The seed dict for the new job.
 
@@ -87,13 +56,11 @@ def repick_notes(seed, slot):
         seed.get('parent', 'the parent job'), '; '.join(items))]
 
 
-def check(parent_job, setup_ops, file_path, exists, plain=False):
+def check(parent_job, setup_ops, file_path, exists):
     """Every reason New From Job can't start, before anything is created. setup_ops: {setup name:
     operation count} for the parent's QuickStack setups."""
     errs = []
-    if plain:
-        pass                              # programmed without QuickStack: machine and stacks picked in Orient
-    elif not parent_job:
+    if not parent_job:
         errs.append('Pick a parent job: an open QuickStack job, or a job .f3d file on this computer.')
     elif not parent_job.get('machine') and not parent_job.get('machine_name'):
         errs.append('The parent job has no machine saved. Run Orient Part on it first.')
