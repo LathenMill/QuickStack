@@ -8,14 +8,26 @@ PATH = os.path.join(os.environ.get('TEMP') or os.environ.get('TMPDIR') or os.pat
                     'QuickStack_orient.log')
 
 
+KEEP_UNTIL = [None]
+
+
+def keep(minutes=30):
+    """Append instead of starting a new log for a while: New From Job's lines (what it found in the
+    parent) stay in the same log as the New Job and Orient runs it leads into."""
+    KEEP_UNTIL[0] = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
+
+
 def start(title):
+    mode = 'w'
+    if KEEP_UNTIL[0] is not None and datetime.datetime.now() < KEEP_UNTIL[0]:
+        mode = 'a'
     try:
         from . import __version__
         title = '{}  (QuickStack {})'.format(title, __version__)
     except Exception:
         pass
     try:
-        with open(PATH, 'w', encoding='utf-8') as f:
+        with open(PATH, mode, encoding='utf-8') as f:
             f.write('{}  {}\n'.format(datetime.datetime.now().isoformat(timespec='seconds'), title))
     except Exception:
         pass

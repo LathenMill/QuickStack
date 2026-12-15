@@ -171,7 +171,9 @@ def created(args):
         cmd = args.command
         i = cmd.commandInputs
         dd = adsk.core.DropDownStyles.TextListDropDownStyle
+        trail.KEEP_UNTIL[0] = None
         trail.start('New From Job: dialog')
+        trail.keep()
         jobs = _open_jobs()
         saved = _saved_jobs()
         pj = i.addDropDownCommandInput('parent', 'Parent', dd)
