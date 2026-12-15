@@ -32,10 +32,26 @@ def _ui():
     return _app().userInterface
 
 
+def _design_of(doc):
+    try:
+        d = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+        if d is not None:
+            return d
+    except Exception:
+        pass
+    try:                                   # the active document, whichever workspace is showing
+        if doc == _app().activeDocument:
+            from .fusion_register import active_design
+            return active_design()
+    except Exception:
+        pass
+    return None
+
+
 def _job_of(doc):
     """The QuickStack job record of an open document, or None."""
     try:
-        design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+        design = _design_of(doc)
         a = design.attributes.itemByName(ATTR, 'job') if design else None
         return json.loads(a.value) if a else None
     except Exception:
@@ -43,16 +59,47 @@ def _job_of(doc):
 
 
 def _open_jobs():
-    """[(label, document)] of open QuickStack jobs, the active one first."""
+    """[(label, document)] of open QuickStack jobs, the active one first. Every open document and
+    why it was or wasn't listed goes to the log."""
     app = _app()
     out = []
-    active = app.activeDocument
+    try:
+        active_name = app.activeDocument.name
+    except Exception:
+        active_name = None
     for k in range(app.documents.count):
         doc = app.documents.item(k)
-        if _job_of(doc) is not None:
-            out.append((doc.name, doc))
-    out.sort(key=lambda x: (x[1] != active, x[0].lower()))
+        try:
+            name = doc.name
+        except Exception:
+            name = '?'
+        design = _design_of(doc)
+        if design is None:
+            why = 'no design could be read'
+        elif _job_of(doc) is not None:
+            why = 'QuickStack job'
+            out.append((name, doc))
+        elif design.attributes.itemByName(ATTR, 'source_name') is not None:
+            why = 'QuickStack job never oriented (run Orient Part on it first)'
+        else:
+            why = 'not a QuickStack job'
+        trail.step('New From Job: open document {!r}: {}'.format(name, why))
+    out.sort(key=lambda x: (x[0] != active_name, x[0].lower()))
     return out
+
+
+def _saved_jobs():
+    """[(label, path)] of jobs exported to the local jobs folder (Keep jobs local), newest first."""
+    try:
+        from .fusion_job import local_jobs
+        folder = local_jobs()
+        if not folder or not os.path.isdir(folder):
+            return []
+        files = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith('.f3d')]
+        files.sort(key=os.path.getmtime, reverse=True)
+        return [('Saved: ' + os.path.splitext(os.path.basename(f))[0], f) for f in files[:40]]
+    except Exception:
+        return []
 
 
 def _open_designs():
@@ -125,13 +172,18 @@ def created(args):
         cmd = args.command
         i = cmd.commandInputs
         dd = adsk.core.DropDownStyles.TextListDropDownStyle
+        trail.start('New From Job: dialog')
         jobs = _open_jobs()
+        saved = _saved_jobs()
         pj = i.addDropDownCommandInput('parent', 'Parent', dd)
         for k, (lab, _) in enumerate(jobs):
             pj.listItems.add(lab, k == 0)
-        pj.listItems.add(BROWSE, not jobs)
-        pj.tooltip = ('The job to copy: an open QuickStack job, or a job saved as an .f3d file on this '
-                      'computer (opened as a copy; the file is not changed).')
+        for k, (lab, _) in enumerate(saved):
+            pj.listItems.add(lab, not jobs and k == 0)
+        pj.listItems.add(BROWSE, not jobs and not saved)
+        pj.tooltip = ('The job to copy: an open QuickStack job (it must have been through Orient Part), a '
+                      'job in your local jobs folder, or any job .f3d on this computer. Saved files open '
+                      'as a copy; the file is not changed.')
         parts = _open_designs()
         pd = i.addDropDownCommandInput('part', 'Part', dd)
         pd.listItems.add(PART_FILE, True)
@@ -151,7 +203,7 @@ def created(args):
         i.addTextBoxCommandInput('note', '', 'Build opens Orient Part for the new part with '
                                  'the parent\'s machine, stacks and stock settings. The parent job is not '
                                  'changed.', 3, True)
-        state = {'jobs': dict(jobs), 'parts': dict(parts), 'path': None}
+        state = {'jobs': dict(jobs), 'saved': dict(saved), 'parts': dict(parts), 'path': None}
         try:
             cmd.okButtonText = 'Build'
         except Exception:
@@ -209,7 +261,11 @@ def created(args):
                     _ui().messageBox('\n'.join(errs), 'QuickStack')
                     return
                 sel = inp.itemById('parent').selectedItem
-                if sel and sel.name == BROWSE:
+                if sel and sel.name in state['saved']:
+                    doc = _open_job_file(state['saved'][sel.name])
+                    if doc is None:
+                        return
+                elif sel and sel.name == BROWSE:
                     doc = _open_job_file()
                     if doc is None:
                         return
@@ -227,16 +283,17 @@ def created(args):
         _ui().messageBox(traceback.format_exc(), 'QuickStack')
 
 
-def _open_job_file():
-    """Ask for a job saved on this computer and open it as a new, unsaved copy (the file itself is
-    only read). Returns the document, or None if cancelled or it couldn't be opened."""
+def _open_job_file(path=None):
+    """Open a job saved on this computer (asking for it when no path is given) as a new, unsaved
+    copy; the file itself is only read. Returns the document, or None if cancelled or not opened."""
     app, ui = _app(), _ui()
-    dlg = ui.createFileDialog()
-    dlg.title = 'QuickStack: programmed job to copy'
-    dlg.filter = 'Fusion archive (*.f3d)'
-    if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
-        return None
-    path = dlg.filename
+    if path is None:
+        dlg = ui.createFileDialog()
+        dlg.title = 'QuickStack: programmed job to copy'
+        dlg.filter = 'Fusion archive (*.f3d)'
+        if dlg.showOpen() != adsk.core.DialogResults.DialogOK:
+            return None
+        path = dlg.filename
     trail.step('New From Job: opening {}'.format(path))
     try:
         im = app.importManager
@@ -258,7 +315,7 @@ def _open_job_file():
 def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None):
     ui = _ui()
     try:
-        trail.start('New From Job')
+        trail.step('New From Job: Build')
         job = _job_of(parent_doc) if parent_doc is not None else None
         cam = _cam_of(parent_doc) if parent_doc is not None else None
         setups = {}
