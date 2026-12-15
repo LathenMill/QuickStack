@@ -52,3 +52,15 @@ class SeedTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SeedExtras(unittest.TestCase):
+    def test_ops_and_dv_pct(self):
+        from qs import newfrom as NF
+        job = {'machine': 'm1', 'dovetail': {'width_cm': 7.5}, 'stock_cm': [12.0, 10.0, 3.0]}
+        s = NF.build_seed(job, 'P', True, {}, 'id1', ops={'op1': 4, 'op2': 0})
+        self.assertEqual(s['ops'], {'op1': 4})
+        self.assertEqual(s['dv_pct'], 75)
+        s = NF.build_seed(dict(job, dv_pct=80), 'P', True, {}, 'id1')
+        self.assertEqual(s['dv_pct'], 80)
+        self.assertNotIn('dv_pct', NF.build_seed({'machine': 'm1'}, 'P', True, {}, 'id1'))

@@ -292,7 +292,9 @@ def _build(parent_doc, job_name, keep_orientation, part_doc=None, part_path=None
                     items.append('{} > {}: {}'.format(name, op.name, ', '.join(titles)))
             repick[slot] = items
         parent_name = parent_doc.name
-        seed = NF.build_seed(job, parent_name, keep_orientation, repick, seed_id)
+        seed = NF.build_seed(job, parent_name, keep_orientation, repick, seed_id,
+                             ops={NF.key_for(n): counts[n] for n in setups if NF.key_for(n) in repick})
+        trail.step('New From Job: seed {}'.format(json.dumps({k: v for k, v in seed.items() if k != 'repick'})))
         try:
             parent_design = adsk.fusion.Design.cast(parent_doc.products.itemByProductType('DesignProductType'))
             choices = ft.job_choices(parent_design)

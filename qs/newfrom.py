@@ -11,7 +11,9 @@ SETUP_KEYS = (('Prep', 'prep'), ('Op 1', 'op1'), ('Op 2', 'op2'), ('OP2 Softjaws
 
 # Job settings Orient uses for its defaults.
 CARRY = ('machine', 'machine_name', 'stack', 'stack_name', 'stack_prep', 'stack_op2', 'stock_spec',
-         'op1_grip', 'softjaw')
+         'op1_grip', 'softjaw', 'dv_pct')
+
+PARENT_OPS = "Parent job's operations"
 
 KEEP_ORIENTATION = "Keep the parent's"
 REPICK_ORIENTATION = 'Re-pick (mirrored or turned parts)'
@@ -21,7 +23,7 @@ def key_for(setup_name):
     return dict(SETUP_KEYS).get(setup_name)
 
 
-def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None):
+def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None, ops=None):
     """The seed dict for the new job.
 
     parent_job: the parent's job record (dict). repick: {slot: ['Op name: Geometry, ...']} for
@@ -33,6 +35,15 @@ def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None):
     seed['parent'] = parent_name
     seed['id'] = seed_id or uuid.uuid4().hex[:12]
     seed['repick'] = {k: list(v) for k, v in (repick or {}).items() if v}
+    seed['ops'] = {k: int(n) for k, n in (ops or {}).items() if n}   # slot -> operations captured
+    if 'dv_pct' not in seed and (parent_job.get('dovetail') or {}).get('width_cm') and parent_job.get('stock_cm'):
+        # Jobs from before 0.35.5 didn't save DT %: work it out from the dovetail and stock widths.
+        try:
+            pct = int(round(100.0 * parent_job['dovetail']['width_cm'] / parent_job['stock_cm'][1]))
+            if 50 <= pct <= 100:
+                seed['dv_pct'] = pct
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            pass
     return seed
 
 
