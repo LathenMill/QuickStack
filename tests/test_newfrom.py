@@ -65,3 +65,13 @@ class SeedExtras(unittest.TestCase):
         s = NF.build_seed(dict(job, dv_pct=80), 'P', True, {}, 'id1')
         self.assertEqual(s['dv_pct'], 80)
         self.assertNotIn('dv_pct', NF.build_seed({'machine': 'm1'}, 'P', True, {}, 'id1'))
+
+
+class RenamedSetups(unittest.TestCase):
+    def test_case_and_spaces(self):
+        from qs.newfrom import key_for
+        for n, k in (('OP1', 'op1'), ('op 1', 'op1'), ('Op-2', 'op2'), ('PREP', 'prep'),
+                     ('OP2 SOFTJAWS', 'softjaw'), ('Op2Softjaws', 'softjaw')):
+            self.assertEqual(key_for(n), k)
+        self.assertIsNone(key_for('OP3'))
+        self.assertIsNone(key_for('Setup1'))

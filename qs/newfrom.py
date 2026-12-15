@@ -19,8 +19,14 @@ KEEP_ORIENTATION = "Keep the parent's"
 REPICK_ORIENTATION = 'Re-pick (mirrored or turned parts)'
 
 
+def _flat(name):
+    return ''.join(c for c in (name or '').lower() if c.isalnum())
+
+
 def key_for(setup_name):
-    return dict(SETUP_KEYS).get(setup_name)
+    """Slot for a parent setup, ignoring case, spaces and punctuation: 'OP1', 'op 1' and 'Op-1' are
+    all Op 1 (users rename QuickStack's setups)."""
+    return {_flat(n): k for n, k in SETUP_KEYS}.get(_flat(setup_name))
 
 
 def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None, ops=None):
