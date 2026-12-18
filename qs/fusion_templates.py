@@ -69,6 +69,9 @@ def list_templates():
     return uniq
 
 
+PARENT = 'parent'      # saved choice: use the parent job's operations (New From Job)
+
+
 def job_choices(design):
     """{setup key: template url} saved on the job by New Job."""
     try:
@@ -175,6 +178,9 @@ def captured_for(design, slot):
 
 def apply_captured(setup, design, slot, notes):
     """Apply the parent's operations to a NEW setup (never generated). True when applied."""
+    choice = job_choices(design).get(slot)
+    if choice not in (None, PARENT):          # Orient picked a template, or None, for this setup
+        return False
     tpl, seed = captured_for(design, slot)
     if tpl is None:
         return False

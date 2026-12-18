@@ -45,10 +45,33 @@ class SeedTests(unittest.TestCase):
         ok = N.check(PARENT, {'Op 1': 5}, '/x.step', lambda p: True)
         self.assertEqual(ok, [])
         self.assertTrue(N.check(None, {'Op 1': 5}, None, lambda p: True))
-        self.assertTrue(N.check(PARENT, {'Op 1': 0, 'Op 2': 0}, None, lambda p: True))
+        self.assertEqual(N.check(PARENT, {'Op 1': 0, 'Op 2': 0}, None, lambda p: True), [])
+        self.assertEqual(N.check(PARENT, {}, None, lambda p: True), [])
         self.assertTrue(N.check(PARENT, {'Op 1': 2}, '/missing.step', lambda p: False))
         self.assertTrue(N.check({'stack': 's1'}, {'Op 1': 2}, None, lambda p: True))
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SeedExtras(unittest.TestCase):
+    def test_ops_and_dv_pct(self):
+        from qs import newfrom as NF
+        job = {'machine': 'm1', 'dovetail': {'width_cm': 7.5}, 'stock_cm': [12.0, 10.0, 3.0]}
+        s = NF.build_seed(job, 'P', True, {}, 'id1', ops={'op1': 4, 'op2': 0})
+        self.assertEqual(s['ops'], {'op1': 4})
+        self.assertEqual(s['dv_pct'], 75)
+        s = NF.build_seed(dict(job, dv_pct=80), 'P', True, {}, 'id1')
+        self.assertEqual(s['dv_pct'], 80)
+        self.assertNotIn('dv_pct', NF.build_seed({'machine': 'm1'}, 'P', True, {}, 'id1'))
+
+
+class RenamedSetups(unittest.TestCase):
+    def test_case_and_spaces(self):
+        from qs.newfrom import key_for
+        for n, k in (('OP1', 'op1'), ('op 1', 'op1'), ('Op-2', 'op2'), ('PREP', 'prep'),
+                     ('OP2 SOFTJAWS', 'softjaw'), ('Op2Softjaws', 'softjaw')):
+            self.assertEqual(key_for(n), k)
+        self.assertIsNone(key_for('OP3'))
+        self.assertIsNone(key_for('Setup1'))

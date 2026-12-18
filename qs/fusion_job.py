@@ -59,6 +59,7 @@ def _vec(v):
 
 SRC_FILE = 'A file on my computer'
 KEEP_TPL = 'Keep the saved template (not found on this computer)'
+from .newfrom import PARENT_OPS  # noqa: E402
 GRIP_CUT = 'Cut a dovetail (Prep op)'
 GRIP_EDGE = 'Flat stock on the dovetail edge'
 SRC_OPEN = 'The open design (a copy)'
@@ -375,11 +376,21 @@ class OrientController(object):
                 pass
         go.isExpanded = self.saved_o is None          # re-runs: the part is already oriented
         last_machine = None
+        self.last_rec = {}
         if last:
             try:
-                last_machine = json.loads(last.value).get('machine_name')
-            except ValueError:
+                self.last_rec = json.loads(last.value)
+                last_machine = self.last_rec.get('machine_name')
+                # By id first: a machine renamed in Library is still the one.
+                by_id = next((n for n in names if self.machines[n].get('id') == self.last_rec.get('machine')),
+                             None)
+                last_machine = by_id or last_machine
+            except (ValueError, AttributeError):
                 pass
+            if self.seeded:
+                trail.step('Orient: defaults from the parent job: ' + ', '.join(
+                    '{}={}'.format(k, self.last_rec.get(k)) for k in
+                    ('machine_name', 'stack_name', 'stack_prep', 'stack_op2', 'op1_grip', 'dv_pct', 'ops')))
         md = i.addDropDownCommandInput('machine', 'Machine', dd)
         for n in names:
             md.listItems.add(n, n == (last_machine if last_machine in names else names[0]))
@@ -411,18 +422,25 @@ class OrientController(object):
         def tpl_dd(key, label):
             d = i.addDropDownCommandInput('tpl_' + key, label, dd)
             # A template this computer can't see (another PC's library, offline) is kept, not cleared.
-            missing = bool(want.get(key)) and want.get(key) not in self.tpls.values()
-            d.listItems.add(ft.NONE, not want.get(key))
+            missing = bool(want.get(key)) and want.get(key) != ft.PARENT and want.get(key) not in self.tpls.values()
+            # New From Job: the parent's own operations go in this setup (they win over a template).
+            parent = bool(want.get(key) == ft.PARENT or
+                          (self.seeded and (self.last_rec.get('ops') or {}).get(key)))
+            if parent:
+                d.listItems.add(PARENT_OPS, True)
+            d.listItems.add(ft.NONE, not parent and not want.get(key))
             if missing:
-                d.listItems.add(KEEP_TPL, True)
+                d.listItems.add(KEEP_TPL, not parent)
             for lab, url in sorted(self.tpls.items(), key=lambda kv: kv[0].lower()):
-                d.listItems.add(lab, url == want.get(key))
+                d.listItems.add(lab, not parent and url == want.get(key))
             d.tooltip = 'Toolpath template (the ops) applied when QuickStack first creates this setup. ' \
                         'Existing setups are not changed.'
             return d
 
         i.addDropDownCommandInput('stack_prep', 'Prep', dd).tooltip = 'Prep stack (holds the raw block)'
-        i.addTextBoxCommandInput('tpl_prep', 'Ops', os.path.basename(prep_file) if prep_file
+        prep_ops = self.seeded and (self.last_rec.get('ops') or {}).get('prep')
+        i.addTextBoxCommandInput('tpl_prep', 'Ops', PARENT_OPS + ' (resized to this dovetail)' if prep_ops
+                                 else os.path.basename(prep_file) if prep_file
                                  else 'Not set (Settings > Dovetail prep template)', 1, True)
         i.addDropDownCommandInput('stack', 'Op 1', dd).tooltip = 'Op 1 stack'
         # Dovetail jaws can also hold plain flat stock: sitting on the step at the bottom of the jaw's
@@ -434,7 +452,11 @@ class OrientController(object):
                       'Flat stock on the dovetail edge: the stock sits on the step at the bottom of the '
                       'jaws\' dovetail and the lip edge grips its sides. No dovetail, no Prep.')
         # Right under Grip: it's Op 1's dovetail.
-        dv = i.addIntegerSpinnerCommandInput('dvpct', 'DT %', 50, 100, 1, 75)
+        try:
+            dv_start = int(self.last_rec.get('dv_pct') or 75)
+        except (TypeError, ValueError):
+            dv_start = 75
+        dv = i.addIntegerSpinnerCommandInput('dvpct', 'DT %', 50, 100, 1, min(100, max(50, dv_start)))
         dv.tooltip = ('Dovetail width as a % of the stock. 5th Axis recommends at least 75%. Flats are kept '
                       'at .250" minimum.')
         tpl_dd('op1', 'Ops')
@@ -634,6 +656,9 @@ class OrientController(object):
         out = {}
         for key in ('op1', 'softjaw', 'op2'):
             item = self.inputs.itemById('tpl_' + key).selectedItem
+            if item is not None and item.name == PARENT_OPS:
+                out[key] = ft.PARENT
+                continue
             if item is not None and item.name == KEEP_TPL:
                 out[key] = getattr(self, '_tpl_want', {}).get(key, '')
                 continue
@@ -1283,7 +1308,8 @@ class OrientController(object):
                'stack_op2': (self._extra_stack('op2') or {}).get('id'),
                'dovetail': {'width_cm': dv.width, 'depth_cm': dv.depth, 'flat_cm': dv.flat} if dv else None,
                'stock_spec': self._stock_spec(),
-               'op1_grip': 'edge' if self._grip().get('edge_of') == 'dovetail' else 'dovetail'}
+               'op1_grip': 'edge' if self._grip().get('edge_of') == 'dovetail' else 'dovetail',
+               'dv_pct': self.inputs.itemById('dvpct').value}
         # Keep what other commands saved on the job (Soft Jaws' depth, tool and gap).
         try:
             prev = json.loads(design.attributes.itemByName(ATTR, 'job').value)

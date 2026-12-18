@@ -583,7 +583,7 @@ def _job_template(cam, setup, key, notes):
         if ft.apply_captured(setup, active_design(), key, notes):
             return
         url = ft.job_choices(active_design()).get(key)
-        if url and ft.apply(cam, setup, url, False, notes):
+        if url and url != ft.PARENT and ft.apply(cam, setup, url, False, notes):
             # Not generated from QuickStack: generating from the API crashed Fusion on OP2 Softjaws
             # and is untested here. One click for the user.
             notes.append('Template toolpaths added to {}: right-click it > Generate.'.format(setup.name))
@@ -930,6 +930,8 @@ def build_softjaw_setup(design):
         except Exception:
             pass
     url = None if ft.apply_captured(setup, design, 'softjaw', notes) else ft.job_choices(design).get('softjaw')
+    if url == ft.PARENT:
+        url = None
     if url:
         # Not generated here: generating this setup's toolpaths from QuickStack has crashed
         # Fusion twice. One click for the user (right-click the setup > Generate).
