@@ -144,6 +144,7 @@ def plan(kind, picks, pattern='96', reversible=False):
 
     picks: 'up' (vector), 'x' (vector) and, by kind,
       plate:   mount, wcs, receivers [points]
+      adapter: mount, wcs, spots [points] (none: one Center spot at the top-face centre)
       vise:    stud, center, seat1, seat2
       jaw:     bolt, grip, grip_rev (optional)
       carrier: bolt (position A), face_normal, bolt_b (optional, position B), slide (optional)
@@ -151,6 +152,10 @@ def plan(kind, picks, pattern='96', reversible=False):
     """
     up, x = _unit(picks['up']), picks.get('x') or picks.get('face_normal')
     out = {}
+    # pattern None: a vise / fixture that only bolts down gets FM_Bottom instead of a stud.
+    bottom = nm.BOTTOM if pattern is None else nm.stud_name(pattern)
+    if pattern is None and kind in (nm.PLATE, nm.RISER):
+        raise RigError('A zero-point plate or riser needs its stud pattern (96 or 52).')
     if kind == nm.PLATE:
         out[nm.PLATE_MOUNT] = frame(picks['mount'], x, up)
         out[nm.PLATE_WCS] = frame(picks['wcs'], x, up)
@@ -159,8 +164,14 @@ def plan(kind, picks, pattern='96', reversible=False):
             raise RigError('Pick at least one receiver.')
         for name, p in zip(position_names(recv, x, up), recv):
             out[nm.receiver_name(name, pattern)] = frame(p, x, up)
+    elif kind == nm.ADAPTER:
+        out[nm.PLATE_MOUNT] = frame(picks['mount'], x, up)
+        out[nm.PLATE_WCS] = frame(picks['wcs'], x, up)
+        spots = list(picks.get('spots') or []) or [picks['wcs']]
+        for name, p in zip(position_names(spots, x, up), spots):
+            out[nm.spot_name(name)] = frame(p, x, up)
     elif kind == nm.VISE:
-        out[nm.stud_name(pattern)] = frame(picks['stud'], x, up)
+        out[bottom] = frame(picks['stud'], x, up)
         out[nm.CENTER] = frame(picks['center'], x, up)
         seats = ((1, 'seat1'),) if picks.get('ways') is not None else ((1, 'seat1'), (2, 'seat2'))
         for n, key in seats:
@@ -204,7 +215,7 @@ def plan(kind, picks, pattern='96', reversible=False):
     elif kind == nm.FIXTURE:
         out[nm.MOUNT] = frame(picks['mount'], x, up)
         if picks.get('stud') is not None:
-            out[nm.stud_name(pattern)] = frame(picks['stud'], x, up)
+            out[bottom] = frame(picks['stud'], x, up)
     else:
         raise RigError('Rig does not handle "{}" yet.'.format(kind))
     keys = list(out)

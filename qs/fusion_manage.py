@@ -135,6 +135,9 @@ class _Controller(object):
             return
         name = lambda urn: (self.lib.item(urn) or {}).get('name', 'missing!')
         lines = ['Machine: ' + self.lib.machines.get(st['machine'], {}).get('name', 'missing!')]
+        a = st.get('adapter')
+        if a:
+            lines.append('Adapter plate: {} · {} · {}°'.format(name(a['urn']), a['position'], a.get('rotation', 0)))
         p = st.get('plate')
         if p:
             lines.append('Plate: {} · {} {} · {}°'.format(name(p['urn']), p['position'], p['pattern'],

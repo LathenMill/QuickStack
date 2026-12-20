@@ -343,6 +343,9 @@ def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, pre
     riser = lib.item(stack['riser']['urn']) if stack.get('riser') else None
     if stack.get('riser') and riser is None:
         raise RuntimeError('The stack\'s riser is no longer in the library.')
+    adapter = lib.item(stack['adapter']['urn']) if stack.get('adapter') else None
+    if stack.get('adapter') and adapter is None:
+        raise RuntimeError('The stack\'s adapter plate is no longer in the library.')
 
     remove_stack(design, key)
     _COPY_CACHE.clear()          # copies always come from the current library files
@@ -353,6 +356,8 @@ def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, pre
         # Soft jaws always come in as copies (bodies in their own base feature), so Soft Jaws can
         # re-cut the same body in place; linked jaws can't be, and replacing them breaks setups.
         return _insert(design, urn, role, label, key, copy=preview or (soft and role.startswith('jaw')))
+    if adapter:
+        occs['adapter'] = ins(adapter['urn'], 'adapter', adapter['name'])
     if plate:
         occs['plate'] = ins(plate['urn'], 'plate', plate['name'])
     if riser:
@@ -378,11 +383,12 @@ def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, pre
     res = X.layout_stack(stack, frames_of(occs['plate']) if plate else None, holder,
                    frames_of(occs['holder']), jaw, frames_of(occs['jaw1']) if jaw else None,
                    stock_w, drop, frames_of(occs['riser']) if riser else None,
-                   frames_of(occs['carriage2']) if 'carriage2' in occs else None)
+                   frames_of(occs['carriage2']) if 'carriage2' in occs else None,
+                   frames_of(occs['adapter']) if adapter else None)
     if held is not None:
         res = X.place_held(res, held)     # Prep / Op 2: around the block or part where it already is
 
-    for role in ('plate', 'riser', 'holder', 'jaw1', 'jaw2', 'carriage1', 'carriage2',
+    for role in ('adapter', 'plate', 'riser', 'holder', 'jaw1', 'jaw2', 'carriage1', 'carriage2',
                  'riser_b', 'holder_b', 'jaw1_b', 'jaw2_b', 'carriage1_b', 'carriage2_b'):
         if role not in occs:
             continue
@@ -485,7 +491,7 @@ def pieces_match(design, lib, stack, key):
         return True
     holder = lib.item(stack.get('fixture')) or {}
     one = lambda part: (stack.get(part) or {}).get('urn')
-    want = {'holder': stack.get('fixture'), 'plate': one('plate'), 'riser': one('riser'),
+    want = {'holder': stack.get('fixture'), 'adapter': one('adapter'), 'plate': one('plate'), 'riser': one('riser'),
             'riser_b': one('riser'), 'jaw1': one('jaws'), 'jaw2': one('jaws'),
             'carriage1': holder.get('carriage'), 'carriage2': holder.get('carriage')}
     for native in group.component.occurrences:
@@ -508,6 +514,7 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
     plate = lib.item(stack['plate']['urn']) if stack.get('plate') else None
     jaw = lib.item(stack['jaws']['urn']) if stack.get('jaws') else None
     riser = lib.item(stack['riser']['urn']) if stack.get('riser') else None
+    adapter = lib.item(stack['adapter']['urn']) if stack.get('adapter') else None
     if holder is None or stack.get('plate2'):
         return None                                   # two-vise stacks: rebuild
     occs = {}
@@ -515,7 +522,8 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
         a = native.attributes.itemByName(ATTR, ROLE_ATTR)
         if a:
             occs[a.value] = native
-    want_roles = {'holder'} | ({'plate'} if plate else set()) | ({'riser'} if riser else set())
+    want_roles = {'holder'} | ({'plate'} if plate else set()) | ({'riser'} if riser else set()) \
+        | ({'adapter'} if adapter else set())
     if holder['kind'] == nm.VISE:
         want_roles |= {'jaw1', 'jaw2'}
         carriage = lib.item(holder.get('carriage')) if holder.get('carriage') else None
@@ -532,7 +540,8 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
     res = X.layout_stack(stack, frames_of(px['plate']) if plate else None, holder,
                          frames_of(px['holder']), jaw, frames_of(px['jaw1']) if jaw else None,
                          stock_w, drop, frames_of(px['riser']) if riser else None,
-                         frames_of(px['carriage2']) if 'carriage2' in px else None)
+                         frames_of(px['carriage2']) if 'carriage2' in px else None,
+                         frames_of(px['adapter']) if adapter else None)
     if held is not None:
         res = X.place_held(res, held)
     trail.step('stack {}: moving the placed pieces (no rebuild)'.format(key))

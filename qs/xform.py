@@ -6,8 +6,11 @@ axes and column 3 the origin, so world = M * p. Units are cm (Fusion's internal 
 layout() works out where every piece of a stack goes, from the joint-origin frames read out of
 the library files (each in its own file's coordinates):
 
-  plate   FM_PlateMount at the world origin, axes = world
-  holder  its FM_ZP_<pattern> stud on the plate receiver, turned by the stack rotation
+  adapter FM_PlateMount at the world origin, axes = world (optional: an adapter plate on the
+          pallet, under everything else)
+  plate   FM_PlateMount at the world origin, or on the adapter's spot (FM_AP_<position>)
+  holder  its FM_ZP_<pattern> stud on the plate receiver, turned by the stack rotation; with no
+          plate, its bottom point (FM_Bottom or a stud) on the adapter spot or the world origin
   jaws    FM_Bolt on the seats, slid along seat X so the grips are StockY apart
   stock   FM_Stock on jaw 1's grip, centred between the jaws, Y across the jaws, Z up
 """
@@ -111,11 +114,12 @@ def _get(frames, name, what):
 
 
 def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop=0.0,
-           riser_frames=None, carriage_frames=None):
+           riser_frames=None, carriage_frames=None, adapter_frames=None):
     """Desired world transforms.
 
     Returns {'occ': {role: occurrence transform}, 'targets': {role: (fm_name, world frame of
-    that FM origin)}, 'slide': jaw slide in cm}. Roles: plate, holder, jaw1, jaw2, stock.
+    that FM origin)}, 'slide': jaw slide in cm}. Roles: adapter, plate, riser, holder, jaw1, jaw2,
+    carriage1, carriage2, stock.
 
     stock_w is what the jaws close on (stock width, or the dovetail width for dovetail jaws);
     drop is how far the stock bottom sits below the grip (the dovetail depth, else 0).
@@ -124,11 +128,24 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
     plate = stack.get('plate')
     off = stack.get('offsets') or {}
 
+    # --- adapter plate: on the pallet; whatever comes next sits on its spot
+    base = ident()                                      # where the next piece's bottom goes
+    adapter = stack.get('adapter')
+    if adapter:
+        if adapter_frames is None:
+            raise LayoutError('The stack has an adapter plate but its file was not read.')
+        mount = _get(adapter_frames, nm.PLATE_MOUNT, 'The adapter plate')
+        occ['adapter'] = inv(mount)                     # FM_PlateMount -> world origin
+        targets['adapter'] = (nm.PLATE_MOUNT, ident())
+        spot = mul(occ['adapter'], _get(adapter_frames, nm.spot_name(adapter.get('position')),
+                                        'The adapter plate'))
+        base = mul(spot, rotz(adapter.get('rotation', 0)))
+
     # --- plate and holder
     if plate_frames is not None:
         mount = _get(plate_frames, nm.PLATE_MOUNT, 'The plate')
-        occ['plate'] = inv(mount)                       # FM_PlateMount -> world origin
-        targets['plate'] = (nm.PLATE_MOUNT, ident())
+        occ['plate'] = mul(base, inv(mount))            # FM_PlateMount -> world origin / adapter spot
+        targets['plate'] = (nm.PLATE_MOUNT, base)
         recv_name = nm.receiver_name(plate['position'], plate['pattern'])
         recv = mul(occ['plate'], _get(plate_frames, recv_name, 'The plate'))
         stud_world = mul(recv, rotz(plate.get('rotation', 0)))
@@ -148,12 +165,16 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
         occ['holder'] = mul(stud_world, inv(_get(holder_frames, stud_name, holder['name'])))
         targets['holder'] = (stud_name, stud_world)
     else:
-        # No plate: the vise / fixture sits on the machine table with its bottom centre (its stud
-        # origin) on the machine origin, like a plate's FM_PlateMount.
-        stud = next((k for k in holder_frames if nm.studs([k])), None)
-        if stud is not None:
-            occ['holder'] = inv(holder_frames[stud])
-            targets['holder'] = (nm.leaf(stud), ident())
+        # No zero-point plate: the vise / fixture bolts down by its bottom point (FM_Bottom or its
+        # stud origin) on the adapter's spot, or on the machine origin like a plate's FM_PlateMount.
+        bottom = nm.bottom_point(list(holder_frames))
+        if bottom is not None:
+            occ['holder'] = mul(base, inv(holder_frames[bottom]))
+            targets['holder'] = (nm.leaf(bottom), base)
+        elif adapter:
+            raise LayoutError('{} has no bottom point to bolt onto the adapter plate. Rig it again '
+                              '(pattern "None (bolts down)" if it has no zero-point studs).'.format(
+                                  holder['name']))
         else:
             occ['holder'] = ident()
             targets['holder'] = (None, ident())
@@ -259,23 +280,23 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
 
 
 def layout_stack(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop=0.0,
-                 riser_frames=None, carriage_frames=None):
+                 riser_frames=None, carriage_frames=None, adapter_frames=None):
     """layout() for one vise, or both vises of a two-vise stack (stack['plate2'])."""
     if not stack.get('plate2'):
         res = layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop,
-                     riser_frames, carriage_frames)
+                     riser_frames, carriage_frames, adapter_frames)
         res['span'] = 0.0
         return res
     if plate_frames is None:
         raise LayoutError('A two-vise stack needs a zero point plate.')
     a = layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop, riser_frames,
-               carriage_frames)
+               carriage_frames, adapter_frames)
     p2 = stack['plate2']
     s2 = dict(stack)
     s2['plate'] = dict(stack['plate'], position=p2['position'],
                        rotation=p2.get('rotation', stack['plate'].get('rotation', 0)))
     b = layout(s2, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop, riser_frames,
-               carriage_frames)
+               carriage_frames, adapter_frames)
 
     sa, sb = a['occ']['stock'], b['occ']['stock']
     xa, ya, za = axis(sa, 0), axis(sa, 1), axis(sa, 2)

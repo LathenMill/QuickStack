@@ -7,12 +7,19 @@ name found inside a child component is reported as "Child:FM_Name"; leaf() strip
 Kinds and their required joint origins:
   plate     FM_PlateMount (sits on the machine), FM_WCS (work offset, top center),
             receivers FM_ZP_<position>_<pattern>   e.g. FM_ZP_Center_96, FM_ZP_A_52
+  adapter   FM_PlateMount (sits on the machine pallet), FM_WCS (top center), mounting spots
+            FM_AP_<position> (e.g. FM_AP_Center) where a vise, fixture or zero-point plate bolts on
   vise      FM_Center, FM_JawSeat_<pos><n> (X toward center), optional FM_BaseTop,
-            studs FM_ZP_<pattern> on the underside if it mounts on a plate
+            studs FM_ZP_<pattern> on the underside if it mounts on a plate, or FM_Bottom
+            (bottom center) if it only bolts down
   chuck     FM_Center, ONE FM_JawSeat_A1, studs FM_ZP_<pattern>; jaw counts set at register
   hard_jaw  FM_Bolt, FM_Grip, optional FM_GripRev, FM_Grip2/3, FM_GripRev2/3
   soft_jaw  FM_Bolt, FM_Grip
-  fixture   FM_Mount (bottom center of the stock), studs FM_ZP_<pattern> if on a plate
+  fixture   FM_Mount (bottom center of the stock), studs FM_ZP_<pattern> if on a plate, or
+            FM_Bottom if it only bolts down
+
+On an adapter plate's spot a vise / fixture sits by its bottom point: FM_Bottom, else its stud
+origin (FM_ZP_<pattern>, which is the bottom center too). A zero-point plate sits by FM_PlateMount.
   carriage  FM_Bolt (jaw position A), optional FM_Bolt_<pos> for more jaw positions on the
             carrier (e.g. FM_Bolt_B), optional FM_Slide (its bottom, on the vise ways)
 """
@@ -20,6 +27,7 @@ Kinds and their required joint origins:
 import re
 
 PLATE = 'plate'
+ADAPTER = 'adapter'
 VISE = 'vise'
 CHUCK = 'chuck'
 HARD_JAW = 'hard_jaw'
@@ -27,12 +35,14 @@ SOFT_JAW = 'soft_jaw'
 FIXTURE = 'fixture'
 RISER = 'riser'
 CARRIAGE = 'carriage'
-KINDS = (PLATE, RISER, VISE, CHUCK, HARD_JAW, SOFT_JAW, FIXTURE, CARRIAGE)
+KINDS = (PLATE, ADAPTER, RISER, VISE, CHUCK, HARD_JAW, SOFT_JAW, FIXTURE, CARRIAGE)
+MACHINE_PLATES = (PLATE, ADAPTER)    # what a machine lists as living on its table / pallet
 JAWED = (VISE, CHUCK)
 JAWS = (HARD_JAW, SOFT_JAW)
 MOUNTABLE = (VISE, CHUCK, FIXTURE)
 KIND_LABELS = {
     PLATE: 'Zero-point plate',
+    ADAPTER: 'Adapter plate (bolts to the pallet; things bolt to it)',
     VISE: 'Vise (takes jaws)',
     CHUCK: 'Centering chuck',
     HARD_JAW: 'Hard jaw',
@@ -50,6 +60,7 @@ BOLT = 'FM_Bolt'
 GRIP = 'FM_Grip'
 GRIP_REV = 'FM_GripRev'
 MOUNT = 'FM_Mount'
+BOTTOM = 'FM_Bottom'        # bottom center of a vise / fixture that bolts down (no zero-point studs)
 SLIDE = 'FM_Slide'          # vise ways / carriage bottom: where a separate carriage rides
 STOCK = 'FM_Stock'          # in the job: bottom center of the stock, Z up
 
@@ -80,6 +91,7 @@ _RECEIVER_RE = re.compile(r'^FM_ZP_([A-Za-z0-9]+)_(\d+)$', re.IGNORECASE)
 _STUD_RE = re.compile(r'^FM_ZP_(\d+)$', re.IGNORECASE)
 _SEAT_RE = re.compile(r'^FM_JawSeat_([A-Za-z]+)_?(\d+)$', re.IGNORECASE)
 _CARRIER_BOLT_RE = re.compile(r'^FM_Bolt_([A-Za-z]+)$', re.IGNORECASE)
+_SPOT_RE = re.compile(r'^FM_AP_([A-Za-z0-9]+)$', re.IGNORECASE)
 
 
 def leaf(key):
@@ -132,6 +144,30 @@ def studs(keys):
 
 def stud_name(pattern):
     return 'FM_ZP_{}'.format(pattern)
+
+
+def adapter_spots(keys):
+    """Mounting spot positions on an adapter plate, ['Center', 'Left', ...], from FM_AP_<position>."""
+    out = []
+    for k in keys:
+        m = _SPOT_RE.match(leaf(k))
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return sorted(out, key=lambda p: (p.lower() != 'center', p.lower()))
+
+
+def spot_name(position):
+    return 'FM_AP_{}'.format(position)
+
+
+def bottom_point(keys):
+    """The joint origin a vise / fixture bolts down by (on an adapter spot or the table):
+    FM_Bottom, else its first stud origin FM_ZP_<pattern>. None when it has neither."""
+    key = find(keys, BOTTOM)
+    if key is not None:
+        return key
+    pats = studs(keys)
+    return find(keys, stud_name(pats[0])) if pats else None
 
 
 def jaw_seats(keys):
@@ -247,6 +283,8 @@ def suggest_kind(keys):
     """Best guess at a file's kind from its joint origins."""
     if plate_receivers(keys) and studs(keys) and not has(keys, PLATE_MOUNT):
         return RISER
+    if adapter_spots(keys):
+        return ADAPTER
     if has(keys, PLATE_MOUNT) or plate_receivers(keys):
         return PLATE
     if has(keys, BOLT):
@@ -274,6 +312,11 @@ def validate(kind, keys):
         need(PLATE_WCS)
         if not plate_receivers(keys):
             errs.append('No receivers. Name them FM_ZP_<position>_<pattern>, e.g. FM_ZP_Center_96.')
+    elif kind == ADAPTER:
+        need(PLATE_MOUNT)
+        need(PLATE_WCS)
+        if not adapter_spots(keys):
+            errs.append('No mounting spots. Name them FM_AP_<position>, e.g. FM_AP_Center.')
     elif kind == VISE:
         need(CENTER)
         seats = jaw_seats(keys)

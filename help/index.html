@@ -71,7 +71,7 @@
   <li><details>
     <summary><img src="../resources/rig/32x32.png" alt="">Rig a fixture <span class="why">Rig</span></summary>
     <div class="body">
-      <p>Open the vendor model of a plate, riser, vise or jaw. Delete anything that isn't that one piece and ground what's left. Then click <b>Rig</b>.</p>
+      <p>Open the vendor model of a plate, adapter plate, riser, vise or jaw. Delete anything that isn't that one piece and ground what's left. Then click <b>Rig</b>.</p>
       <ol>
         <li><b>Type</b>: what the file is.</li>
         <li><b>Up</b>: a face that points up as it sits on the machine. <b>X along</b>: a straight edge along machine X (on a vise, along the jaw travel).</li>
@@ -84,8 +84,9 @@
             <li>Fusion lets a face be clicked in only one box, so the top face can't also be <b>Up</b>. On a plate, leave <b>Up</b> empty: it's taken from the top face.</li>
           </ul>
         </li>
+        <li><b>Adapter plate</b> (bolts to the machine pallet; a vise, fixture or zero-point plate bolts to it): bottom face (or the locating spigot's edge) and top face. There's no stud pattern to pick. Leave <b>Up</b> and <b>Mounting spots</b> empty for one spot, <i>Center</i>, in the middle of the top face. For more spots, click a point or circular edge at the middle of each; they're named Left / Center / Right along X.</li>
         <li><b>Riser</b>: bottom face (or each stud where it meets the face), then the top receiver's 4 holes at their top edges.</li>
-        <li><b>Vise</b>: bottom face, top center, and <b>Jaw 1 mount</b> / <b>Jaw 2 mount</b>: where each jaw bolts on (a face, or both jaw screw holes; on a self-centering vise with no jaw mounts, the two ends of the lead screw). On a Kurt-style vise make jaw 1 the <b>fixed</b> jaw. Tick <i>Jaws can be reversed</i> if they can.</li>
+        <li><b>Vise</b>: bottom face, top center, and <b>Jaw 1 mount</b> / <b>Jaw 2 mount</b>: where each jaw bolts on (a face, or both jaw screw holes; on a self-centering vise with no jaw mounts, the two ends of the lead screw). On a Kurt-style vise make jaw 1 the <b>fixed</b> jaw. Tick <i>Jaws can be reversed</i> if they can. The bottom center is also where it sits when bolted onto an adapter plate; a vise with no zero-point studs uses <b>Stud pattern</b> <i>None (bolts down)</i>.</li>
         <li><b>Sliding carrier</b> (the part a Kurt's moving jaw rides on): its own file. Rig it: Up, the jaw screw holes (<b>Mounting point</b>), the jaw face, and its <b>Bottom face</b>. In the vise file (base only) tick <i>Jaw 2 rides on a separate sliding carrier file</i> and pick the <b>Slide surface</b> instead of Jaw 2 mount. Register the carrier, then pick it as the vise's <i>Sliding carrier</i>.</li>
         <li><b>Carrier with two jaw positions</b> (e.g. a self-centering vise whose carriers take the jaw in two places): rig the carrier with the first set of jaw screw holes as <b>Mounting point</b> and the second set as <b>Mounting point, position B</b>. The vise needs only its A seats (tick <i>Jaws can be reversed</i> for R). Register the vise with this carrier as its <i>Sliding carrier</i>: stacks can then pick jaw position A or B, with <i>Reversed jaws</i> on either. The jaws land the same either way; the carrier is placed so the jaw sits on the holes of the chosen position.</li>
         <li><b>Jaw</b>: its <b>Mounting point</b> (the same spot you picked as the jaw mount on the vise) and its <b>Clamping edge</b>. For a dovetail jaw, pick the 45° face and the jaw top face.</li>
@@ -112,7 +113,7 @@
   <li><details>
     <summary><img src="../resources/machine/32x32.png" alt="">Set up a machine <span class="why">Machine</span></summary>
     <div class="body">
-      <p>Name it, tick the plates that live on it, pick its <b>Fusion machine</b> from your machine library (assigned to Prep, Op 1 and Op 2 so simulation, 3+2 tool angles and the post use the real machine), and set how stock is sized for new jobs: material per side, on top (default .020"), under the part, and the size to round up to.</p>
+      <p>Name it, tick the plates that live on it (zero-point and adapter plates), pick its <b>Fusion machine</b> from your machine library (assigned to Prep, Op 1 and Op 2 so simulation, 3+2 tool angles and the post use the real machine), and set how stock is sized for new jobs: material per side, on top (default .020"), under the part, and the size to round up to.</p>
     </div>
   </details></li>
   <li><details>
@@ -120,6 +121,7 @@
     <div class="body">
       <p>A stack is a complete setup you pick per job: plate and position, rotation, optional riser, vise, jaws, jaw position (A or R) and where the part sits.</p>
       <ul>
+        <li><b>Adapter plate</b> (shown when the machine has one): pick it, its <i>Mounting spot</i> and <i>Rotation on adapter</i>. Then either leave <b>Zero-point plate</b> at (none) to bolt the vise or fixture straight onto the adapter, or pick a zero-point plate that sits on the adapter, with the vise on its receiver as usual.</li>
         <li><b>Second vise on this plate</b> holds one long stock across two vises.</li>
         <li><b>Riser</b> lifts the vise; choose which riser receiver it sits on. <i>Rotation on plate</i> turns the riser, <i>Vise rotation on riser</i> turns the vise on top of it.</li>
         <li>The check must say <i>Ready to save</i>. Make the Left / Right / reversed versions with <b>Library → Duplicate</b>.</li>
@@ -230,11 +232,12 @@
 <div class="table-wrap"><table>
   <tr><th>Type</th><th>Origins (Z up as it sits in use)</th></tr>
   <tr><td>Plate</td><td><code>FM_PlateMount</code>, <code>FM_WCS</code>, <code>FM_ZP_Center_96</code> …</td></tr>
+  <tr><td>Adapter plate</td><td><code>FM_PlateMount</code>, <code>FM_WCS</code>, mounting spots <code>FM_AP_Center</code> …</td></tr>
   <tr><td>Riser</td><td><code>FM_ZP_96</code> underneath, <code>FM_ZP_Center_96</code> on top</td></tr>
-  <tr><td>Vise</td><td><code>FM_ZP_96</code>, <code>FM_Center</code>, <code>FM_JawSeat_A1/A2</code>, <code>R1/R2</code>; or <code>A1</code> + <code>FM_Slide</code> (ways) with a separate carriage</td></tr>
+  <tr><td>Vise</td><td><code>FM_ZP_96</code> (or <code>FM_Bottom</code> if it only bolts down), <code>FM_Center</code>, <code>FM_JawSeat_A1/A2</code>, <code>R1/R2</code>; or <code>A1</code> + <code>FM_Slide</code> (ways) with a separate carriage</td></tr>
   <tr><td>Jaw</td><td><code>FM_Bolt</code>, <code>FM_Grip</code>, <code>FM_GripRev</code></td></tr>
   <tr><td>Carriage</td><td><code>FM_Bolt</code> at the jaw screw holes, X out of the jaw face; <code>FM_Slide</code> on its bottom</td></tr>
-  <tr><td>Fixture</td><td><code>FM_Mount</code></td></tr>
+  <tr><td>Fixture</td><td><code>FM_Mount</code>; <code>FM_ZP_96</code> or <code>FM_Bottom</code> to sit on a plate or adapter plate</td></tr>
 </table></div>
 
 <footer>This guide ships with QuickStack, in the add-in's <code>help</code> folder.</footer>

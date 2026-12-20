@@ -16,17 +16,22 @@ from .fusion_register import active_design
 CMD_ID = 'QuickStack_Rig'
 _handlers = []
 
-KINDS = [(nm.PLATE, 'Zero-point plate'), (nm.RISER, 'Riser'), (nm.VISE, 'Vise'), (nm.HARD_JAW, 'Jaw'),
+KINDS = [(nm.PLATE, 'Zero-point plate'), (nm.ADAPTER, 'Adapter plate'), (nm.RISER, 'Riser'),
+         (nm.VISE, 'Vise'), (nm.HARD_JAW, 'Jaw'),
          (nm.CARRIAGE, 'Sliding carrier'),
          (nm.FIXTURE, 'Fixture (one fixed spot)')]
+NO_PATTERN = 'None (bolts down)'     # stud pattern choice for a vise / fixture with no zero-point studs
 LOC_FILTERS = ('PlanarFaces', 'CircularEdges', 'LinearEdges', 'Vertices', 'SketchPoints',
                'ConstructionPoints')
 
 # id, label, prompt, kinds, min, max
 PICKS = [
-    ('mount', 'Mounting face (bottom)', 'Bottom face, or the locating bore/point it sits on', (nm.PLATE, nm.FIXTURE), 1, 1),
-    ('wcs', 'Top face', 'Top face of the plate', (nm.PLATE,), 1, 1),
+    ('mount', 'Mounting face (bottom)', 'Bottom face, or the locating bore/point it sits on',
+     (nm.PLATE, nm.ADAPTER, nm.FIXTURE), 1, 1),
+    ('wcs', 'Top face', 'Top face of the plate', (nm.PLATE, nm.ADAPTER), 1, 1),
     ('receivers', 'Receivers', 'Each receiver: its circular edge, top face or a point', (nm.PLATE, nm.RISER), 1, 10),
+    ('spots', 'Mounting spots', 'Optional: where each thing bolts on (a point, circular edge or face). '
+     'Empty = one spot at the middle of the top face', (nm.ADAPTER,), 0, 10),
     ('stud', 'Bottom center (studs)', 'The bottom face, or click each stud: their average is the pattern center',
      (nm.VISE, nm.RISER), 1, 8),
     ('center', 'Vise center (between jaws)', 'Top center of the vise (face, edge or point)', (nm.VISE,), 1, 1),
@@ -67,6 +72,17 @@ EXPLAIN = {
     (nm.FIXTURE, 'mount'): 'Click where the bottom center of the stock (or part) sits on the fixture: '
                            'a face, edge or point. The stock is placed there.',
     'wcs': 'Click the top face of the plate. Its center becomes the plate\'s top-center point.',
+    (nm.ADAPTER, 'up'): 'Optional: leave it empty and the Top face tells QuickStack which way is up.',
+    (nm.ADAPTER, 'mount'): 'Click the bottom face where it sits on the machine pallet, or the locating '
+                           'bore / spigot edge it sits on (better when the bottom face isn\'t symmetric).',
+    'spots': 'Optional: leave it empty for ONE mounting spot at the middle of the top face (named '
+             'Center), where a vise, fixture or zero-point plate bolts on. For more than one, click a '
+             'point or circular edge at the middle of each spot on the top face; they are named '
+             'Left / Center / Right along X.',
+    (nm.VISE, 'pattern'): 'The zero-point stud spacing on its underside (96 or 52 mm), or None if it '
+                          'only bolts down (onto an adapter plate or the table).',
+    (nm.FIXTURE, 'pattern'): 'The zero-point stud spacing on its underside (96 or 52 mm), or None if it '
+                             'only bolts down (onto an adapter plate or the table).',
     (nm.PLATE, 'up'): 'Optional for a plate: leave it empty and the Top face tells QuickStack which way is '
                       'up. (Fusion lets a face be clicked in one box only, so this saves hunting for '
                       'another upward face.)',
@@ -77,7 +93,8 @@ EXPLAIN = {
     'receivers': 'Click every receiver hole at its top edge (the circle). Each group of 4 holes on '
                  'the pattern square becomes one receiver, named Left / Center / Right along X.',
     'stud': 'Click the bottom face, or click each stud where it meets the bottom. With studs, their '
-            'average is the pattern center, so click all of them.',
+            'average is the pattern center, so click all of them. This is also where it sits when it '
+            'bolts onto an adapter plate.',
     'center': 'Click the top of the vise body in the middle, halfway between the jaws (a face, edge '
               'or point there). It marks the vise\'s center.',
     'seat1': 'Where JAW 1 bolts onto the vise: click both jaw screw holes (their average is used), or '
@@ -104,7 +121,8 @@ EXPLAIN = {
             'the step). For a dovetail jaw, click the 45\u00b0 face AND the jaw top face.',
     'grip_rev': 'Optional, for jaws that can be turned around: the same as Clamping edge, on the '
                 'other side of the jaw.',
-    'fstud': 'Optional: if it mounts on a zero-point plate, click the bottom face or each stud.',
+    'fstud': 'Optional: if it mounts on a zero-point plate or bolts onto an adapter plate, click the '
+             'bottom face or each stud (pattern None if it only bolts down).',
 }
 
 
@@ -189,9 +207,7 @@ class _Controller(object):
         xs = i.addSelectionInput('xdir', 'X along', 'Click a straight edge along machine X')
         xs.addSelectionFilter('LinearEdges')
         xs.setSelectionLimits(1, 1)
-        pat = i.addDropDownCommandInput('pattern', 'Stud pattern', adsk.core.DropDownStyles.TextListDropDownStyle)
-        pat.listItems.add('96', True)
-        pat.listItems.add('52', False)
+        i.addDropDownCommandInput('pattern', 'Stud pattern', adsk.core.DropDownStyles.TextListDropDownStyle)
         for pid, label, prompt, kinds, lo, hi in PICKS:
             s = i.addSelectionInput(pid, label, prompt)
             for f in LOC_FILTERS:
@@ -216,7 +232,7 @@ class _Controller(object):
             inp.setSelectionLimits(lo if kind in kinds else 0, hi)
         # A plate's Top face can stand in for Up and for a single center receiver, since Fusion
         # won't let one face be picked in two boxes.
-        i.itemById('up').setSelectionLimits(0 if kind == nm.PLATE else 1, 1)
+        i.itemById('up').setSelectionLimits(0 if kind in (nm.PLATE, nm.ADAPTER) else 1, 1)
         i.itemById('receivers').setSelectionLimits(1 if kind == nm.RISER else 0, 10)
         sep = kind == nm.VISE and i.itemById('separate').value
         i.itemById('separate').isVisible = kind == nm.VISE
@@ -224,7 +240,16 @@ class _Controller(object):
         i.itemById('seat2').setSelectionLimits(1 if kind == nm.VISE and not sep else 0, 4)
         i.itemById('ways').isVisible = sep
         i.itemById('ways').setSelectionLimits(1 if sep else 0, 1)
-        i.itemById('pattern').isVisible = kind in (nm.PLATE, nm.RISER, nm.VISE, nm.FIXTURE)
+        pat = i.itemById('pattern')
+        pat.isVisible = kind in (nm.PLATE, nm.RISER, nm.VISE, nm.FIXTURE)
+        # Only something that can bolt down may have no stud pattern.
+        want = ['96', '52'] + ([NO_PATTERN] if kind in (nm.VISE, nm.FIXTURE) else [])
+        have = [pat.listItems.item(k).name for k in range(pat.listItems.count)]
+        if have != want:
+            cur = pat.selectedItem.name if pat.selectedItem else '96'
+            pat.listItems.clear()
+            for name in want:
+                pat.listItems.add(name, name == (cur if cur in want else '96'))
         xs = i.itemById('xdir')
         xs.isVisible = kind != nm.CARRIAGE
         xs.setSelectionLimits(0 if kind == nm.CARRIAGE else 1, 1)
@@ -244,6 +269,10 @@ class _Controller(object):
         tip = {
             nm.PLATE: 'Rig the plate as it sits on the table. Hide anything that isn\'t the plate so '
                       'clicks land on the right faces.',
+            nm.ADAPTER: 'An adapter plate bolts to the machine pallet, and a vise, fixture or zero-point '
+                        'plate bolts to it (no zero-point pattern of its own). Rig it as it sits on the '
+                        'pallet. Fusion lets a face be clicked in one box only, so leave Up and Mounting '
+                        'spots empty to take both from the Top face.',
             nm.RISER: 'Rig it as it sits on the plate. The top receiver is where the vise studs go.',
             nm.VISE: 'Self-centering vise without jaw mounts (e.g. Lang): use the two ends of the lead '
                      'screw as Jaw 1 and Jaw 2 mount. Both jaws are slid to the opening, so where the '
@@ -274,7 +303,8 @@ class _Controller(object):
 
     def valid(self):
         kind, i = self._kind(), self.inputs
-        if not i.itemById('up').selectionCount and not (kind == nm.PLATE and i.itemById('wcs').selectionCount):
+        if not i.itemById('up').selectionCount and not (kind in (nm.PLATE, nm.ADAPTER)
+                                                        and i.itemById('wcs').selectionCount):
             return False
         if kind != nm.CARRIAGE and not i.itemById('xdir').selectionCount:
             return False
@@ -322,6 +352,10 @@ class _Controller(object):
                 picks['wcs'] = _location(self._ents('wcs')[0])
                 recv = self._ents('receivers')
                 picks['receivers'] = [_location(e) for e in recv] if recv else [picks['wcs']]
+            elif kind == nm.ADAPTER:
+                picks['mount'] = _location(self._ents('mount')[0])
+                picks['wcs'] = _location(self._ents('wcs')[0])
+                picks['spots'] = [_location(e) for e in self._ents('spots')]
             elif kind == nm.RISER:
                 picks['stud'] = _center(self._ents('stud'))
                 picks['receivers'] = [_location(e) for e in self._ents('receivers')]
@@ -349,19 +383,21 @@ class _Controller(object):
                 st = self._ents('fstud')
                 picks['stud'] = _center(st) if st else None
             pattern = self.inputs.itemById('pattern').selectedItem.name
+            pattern = None if pattern == NO_PATTERN else pattern
             plan = R.plan(kind, picks, pattern, self.inputs.itemById('reversible').value)
         except R.RigError as ex:
             _ui().messageBox(str(ex), 'QuickStack Rig: nothing created')
             return
 
         made, errors = [], []
-        if kind in (nm.PLATE, nm.RISER, nm.CARRIAGE):
-            # Re-rigging: receivers / carrier positions no longer in the plan (e.g. FM_ZP_P1..P4,
-            # or FM_Bolt_B when position B was left empty this time) are removed.
+        if kind in (nm.PLATE, nm.ADAPTER, nm.RISER, nm.CARRIAGE):
+            # Re-rigging: receivers / spots / carrier positions no longer in the plan (e.g.
+            # FM_ZP_P1..P4, or FM_Bolt_B when position B was left empty this time) are removed. A
+            # plate re-rigged as an adapter plate loses its receivers, and the other way round.
             if kind == nm.CARRIAGE:
                 old_pos = lambda n: n != nm.BOLT and nm.carrier_positions([n]) != []
             else:
-                old_pos = lambda n: bool(nm.plate_receivers([n]))
+                old_pos = lambda n: bool(nm.plate_receivers([n]) or nm.adapter_spots([n]))
             stale = [jo for jo in root.jointOrigins if old_pos(jo.name) and jo.name not in plan]
             for jo in stale:
                 for sk in list(root.sketches):

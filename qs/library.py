@@ -6,7 +6,8 @@ A plain JSON file (no Fusion dependency) that can live on a shared drive.
                       cut_opening_cm?, notes, updated}}
   machines     {id: {id, name, plates: [urn, ...], stock: StockRule dict,
                      fusion_machine: str, notes}}
-  stacks       {id: {id, name, machine, plate: {urn, position, pattern, rotation} | None,
+  stacks       {id: {id, name, machine, adapter: {urn, position, rotation} | None,
+                     plate: {urn, position, pattern, rotation} | None,
                      fixture: urn, mount: joint origin name (fixtures only),
                      jaws: {urn, position, reversed, seat, count?} | None,
                      offsets: {x_cm, y_cm, z_cm, rot_deg}, notes}}
@@ -235,8 +236,8 @@ class Library(object):
             raise LibraryError('A machine needs a name.')
         for urn in plates:
             e = self.item(urn)
-            if not e or e['kind'] != nm.PLATE:
-                raise LibraryError('Not a registered plate: {}'.format(urn))
+            if not e or e['kind'] not in nm.MACHINE_PLATES:
+                raise LibraryError('Not a registered plate or adapter plate: {}'.format(urn))
         clash = [m for m in self.machines.values()
                  if m['name'].strip().lower() == name.strip().lower() and m['id'] != machine_id]
         if clash:
@@ -266,6 +267,7 @@ class Library(object):
         """Validate and store a stack dict. Returns the stored stack (with its id)."""
         stack = dict(stack)
         stack.setdefault('plate', None)
+        stack.setdefault('adapter', None)
         stack.setdefault('jaws', None)
         stack.setdefault('mount', '')
         stack.setdefault('notes', '')
@@ -314,6 +316,22 @@ class Library(object):
             errs.append('Chuck stacks can\'t be built yet (chuck support isn\'t finished). Use a vise or '
                         'a fixture for now.')
         fkeys = fixture['joint_origins']
+
+        adapter = s.get('adapter')
+        if adapter:
+            ae = self.item(adapter.get('urn'))
+            if ae is None or ae['kind'] != nm.ADAPTER:
+                errs.append('The adapter plate is not a registered adapter plate.')
+            else:
+                if machine is not None and machine.get('plates') and ae['urn'] not in machine['plates']:
+                    errs.append('{} is not on {}.'.format(ae['name'], machine['name']))
+                if adapter.get('position') not in nm.adapter_spots(ae['joint_origins']):
+                    errs.append('{} has no mounting spot "{}".'.format(ae['name'], adapter.get('position')))
+                if adapter.get('rotation', 0) not in nm.ROTATIONS:
+                    errs.append('Rotation on the adapter plate must be 0, 90, 180 or 270.')
+            if not s.get('plate') and nm.bottom_point(fkeys) is None:
+                errs.append('{} has no bottom point to bolt onto the adapter plate (FM_Bottom or a '
+                            'FM_ZP_ stud). Rig it again.'.format(fixture['name']))
 
         plate = s.get('plate')
         if plate:
@@ -478,7 +496,7 @@ def _iface(entry):
 
 def _stack_urns(stack):
     urns = {stack.get('fixture')}
-    for part in ('plate', 'jaws', 'riser'):   # plate2 reuses the same plate, riser, vise and jaws
+    for part in ('adapter', 'plate', 'jaws', 'riser'):   # plate2 reuses the same plate, riser, vise and jaws
         if stack.get(part):
             urns.add(stack[part].get('urn'))
     urns.discard(None)

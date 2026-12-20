@@ -25,12 +25,13 @@ reworked around machines, stacks and stock prep.
 | Kind | Joint origins |
 |---|---|
 | Plate | `FM_PlateMount` (bottom), `FM_WCS` (top centre), receivers `FM_ZP_<position>_<pattern>` |
+| Adapter plate | `FM_PlateMount` (bottom, on the pallet), `FM_WCS` (top centre), mounting spots `FM_AP_<position>` where a vise, fixture or zero-point plate bolts on |
 | Riser | stud `FM_ZP_<pattern>` underneath, receivers `FM_ZP_<position>_<pattern>` on top (sits between plate and vise) |
-| Vise | `FM_Center`, `FM_JawSeat_<pos>1/2` (X toward centre), optional `FM_BaseTop`, stud `FM_ZP_<pattern>` |
+| Vise | `FM_Center`, `FM_JawSeat_<pos>1/2` (X toward centre), optional `FM_BaseTop`, stud `FM_ZP_<pattern>` or `FM_Bottom` (bolts down only) |
 | Chuck | `FM_Center`, one `FM_JawSeat_A1`, stud; jaw counts entered at register (chucks can be registered, but chuck stacks can't be built yet) |
 | Hard jaw | `FM_Bolt` (matches the seat), `FM_Grip` (where the part sits), optional `FM_GripRev`, `FM_Grip2/3` |
 | Soft jaw | `FM_Bolt`, `FM_Grip`, cut opening entered at register |
-| Fixture | `FM_Mount` (bottom centre of the stock), stud if it goes on a plate |
+| Fixture | `FM_Mount` (bottom centre of the stock), stud (or `FM_Bottom`) if it goes on a plate or adapter plate |
 | Sliding carrier | `FM_Bolt` (jaw position A), optional `FM_Bolt_B` (a second place the jaw bolts on), optional `FM_Slide` (its bottom on the vise ways) |
 
 Vises can carry a **clamping range** per jaw position (e.g. `A 8.3-78, R 60.3-128` mm, A =

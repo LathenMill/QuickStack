@@ -156,7 +156,7 @@ class MachineController(object):
         self.inputs = cmd.commandInputs
         self.lib = open_library()
         self.units = _length_units()
-        self.plates = self.lib.of_kind(nm.PLATE)
+        self.plates = self.lib.of_kind(*nm.MACHINE_PLATES)     # zero-point and adapter plates
         self.by_label = {}
 
     def build(self):
@@ -168,7 +168,7 @@ class MachineController(object):
         _fill(dd, [m['name'] for m in machines] + [NEW])
         _label_above(i, 'name', 'Name')
         _wide(i.addStringValueInput('name', '', ''))
-        grp = i.addGroupCommandInput('plates', 'Zero-point plates on this machine')
+        grp = i.addGroupCommandInput('plates', 'Plates on this machine')
         for n, p in enumerate(self.plates):
             grp.children.addBoolValueInput('plate_{}'.format(n), p['name'], True, '', False)
         if not self.plates:
@@ -266,6 +266,7 @@ class StackController(object):
         self.machines = {m['name']: m for m in self.lib.machine_list()}
         self.stacks = {}
         self.plates = {}
+        self.adapters = {}
         self.positions = {}
         self.holders = {}
         self.jaws = {}
@@ -282,6 +283,11 @@ class StackController(object):
         _fill(i.addDropDownCommandInput('machine', 'Machine', dd), sorted(self.machines))
         i.addDropDownCommandInput('stack', 'Stack', dd)
         i.addStringValueInput('name', 'Stack name', '')
+
+        g = i.addGroupCommandInput('g_adapter', 'Adapter plate').children
+        g.addDropDownCommandInput('adapter', 'Adapter plate', dd)
+        g.addDropDownCommandInput('apos', 'Mounting spot', dd)
+        _fill(g.addDropDownCommandInput('arot', 'Rotation on adapter', dd), ROT_LABELS)
 
         g = i.addGroupCommandInput('g_plate', 'Zero-point plate').children
         g.addDropDownCommandInput('plate', 'Plate', dd)
@@ -324,9 +330,12 @@ class StackController(object):
         m = self._machine()
         self.stacks = {s['name']: s for s in self.lib.stacks_for(m['id'])}
         _fill(self.inputs.itemById('stack'), sorted(self.stacks) + [NEW])
-        plates = [self.lib.item(u) for u in m.get('plates', []) if self.lib.item(u)] \
-            or self.lib.of_kind(nm.PLATE)
-        self.plates = _named(plates)
+        # The machine's own plates; a machine that lists none offers every registered one.
+        listed = [self.lib.item(u) for u in m.get('plates', []) if self.lib.item(u)]
+        self.plates = _named([e for e in listed if e['kind'] == nm.PLATE] if listed
+                             else self.lib.of_kind(nm.PLATE))
+        self.adapters = _named([e for e in listed if e['kind'] == nm.ADAPTER] if listed
+                               else self.lib.of_kind(nm.ADAPTER))
         self.holders = _named(self.lib.of_kind(*nm.MOUNTABLE))
         _fill(self.inputs.itemById('holder'), sorted(self.holders))
         self._stack_changed()
@@ -337,6 +346,12 @@ class StackController(object):
         i.itemById('delete').isVisible = s is not None
         i.itemById('name').value = s['name'] if s else ''
         i.itemById('notes').value = s.get('notes', '') if s else ''
+        adapter = (s or {}).get('adapter') or {}
+        ae = self.lib.item(adapter.get('urn')) if adapter else None
+        _fill(i.itemById('adapter'), [NONE] + sorted(self.adapters), _label(self.adapters, ae) if ae else
+              (sorted(self.adapters)[0] if self.adapters and not s else NONE))
+        i.itemById('arot').listItems.item(nm.ROTATIONS.index(adapter.get('rotation', 0))).isSelected = True
+        self._adapter_changed(adapter)
         plate = (s or {}).get('plate') or {}
         pe = self.lib.item(plate.get('urn')) if plate else None
         _fill(i.itemById('plate'), [NONE] + sorted(self.plates), _label(self.plates, pe) if pe else
@@ -394,6 +409,25 @@ class StackController(object):
         rev = i.itemById('reversed')
         rev.isVisible = nm.is_reversible(je['joint_origins'])
         rev.value = bool((jaws or {}).get('reversed')) and rev.isVisible
+
+    def _adapter_changed(self, adapter=None):
+        """Mounting spots on the chosen adapter plate (the group is hidden with no adapters)."""
+        i = self.inputs
+        i.itemById('g_adapter').isVisible = bool(self.adapters)
+        ae = self.adapters.get(_sel(i, 'adapter'))
+        i.itemById('apos').isVisible = ae is not None
+        i.itemById('arot').isVisible = ae is not None
+        try:   # relabel when the API allows it; harmless if the name is read-only
+            i.itemById('g_plate').name = 'Zero-point plate (on the adapter)' if ae else 'Zero-point plate'
+        except Exception:
+            pass
+        if ae is None:
+            return
+        spots = nm.adapter_spots(ae['joint_origins'])
+        cur = (adapter or {}).get('position')
+        if cur not in spots:
+            cur = 'Center' if 'Center' in spots else None
+        _fill(i.itemById('apos'), spots or [NONE], cur)
 
     def _plate_changed(self, plate=None):
         """Positions on the chosen plate whose pattern the chosen holder has a stud for."""
@@ -488,6 +522,8 @@ class StackController(object):
             self._jaws_changed()
         elif inp.id == 'plate':
             self._plate_changed()
+        elif inp.id == 'adapter':
+            self._adapter_changed()
         if inp.id == 'riser':
             self._riser_changed(keep=True)
         elif inp.id == 'plate':
@@ -510,6 +546,9 @@ class StackController(object):
         cur = self.stacks.get(_sel(i, 'stack'))
         if cur:
             s['id'] = cur['id']
+        ae = self.adapters.get(_sel(i, 'adapter'))
+        s['adapter'] = {'urn': ae['urn'], 'position': _sel(i, 'apos'),
+                        'rotation': nm.ROTATIONS[ROT_LABELS.index(_sel(i, 'arot'))]} if ae else None
         pe = self.plates.get(_sel(i, 'plate'))
         pos = self.positions.get(_sel(i, 'position')) if pe else None
         s['plate'] = {'urn': pe['urn'], 'position': pos[0] if pos else None,
@@ -577,9 +616,9 @@ class StackController(object):
 # ------------------------------------------------------------------ start / stop
 
 _DEFS = [
-    (MACHINE_CMD, 'Machine', 'Set up a machine: its zero point plates and stock sizing.',
+    (MACHINE_CMD, 'Machine', 'Set up a machine: its zero-point and adapter plates and stock sizing.',
      'machine', MachineController),
-    (STACK_CMD, 'Stack', 'Save a named workholding stack (plate, vise, jaws) for a machine.',
+    (STACK_CMD, 'Stack', 'Save a named workholding stack (adapter plate, zero-point plate, vise, jaws) for a machine.',
      'stack', StackController),
 ]
 
