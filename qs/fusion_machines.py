@@ -388,7 +388,14 @@ class StackController(object):
             self.jaws = _named(self.lib.jaws_for(h['urn']))
             je = self.lib.item(jaws.get('urn')) if jaws else None
             _fill(i.itemById('jaws'), sorted(self.jaws) or [NONE], _label(self.jaws, je) if je else None)
-            _fill(i.itemById('jawpos'), self.lib.jaw_positions(h), jaws.get('position'))
+            # Position R is the A seats with the jaws turned around: the same as A + Reversed jaws
+            # (Rig and RigFixture always put R seats on the A seats), so it isn't offered twice. A
+            # stack saved with R shows as A with Reversed jaws ticked; the library still accepts R.
+            positions = [p for p in self.lib.jaw_positions(h) if p != 'R'] or self.lib.jaw_positions(h)
+            cur = jaws.get('position')
+            if cur == 'R' and 'R' not in positions:
+                cur = 'A' if 'A' in positions else positions[0]
+            _fill(i.itemById('jawpos'), positions, cur)
             i.itemById('count').isVisible = h['kind'] == nm.CHUCK
             _fill(i.itemById('count'), [str(c) for c in h.get('jaw_counts', [2])],
                   str(jaws.get('count')) if jaws.get('count') else None)
@@ -408,7 +415,7 @@ class StackController(object):
         _fill(i.itemById('seat'), [nm.SEAT_LABELS[x] for x in seats], nm.SEAT_LABELS.get(cur))
         rev = i.itemById('reversed')
         rev.isVisible = nm.is_reversible(je['joint_origins'])
-        rev.value = bool((jaws or {}).get('reversed')) and rev.isVisible
+        rev.value = bool((jaws or {}).get('reversed') or (jaws or {}).get('position') == 'R') and rev.isVisible
 
     def _adapter_changed(self, adapter=None):
         """Mounting spots on the chosen adapter plate (the group is hidden with no adapters)."""
