@@ -209,6 +209,32 @@ class Library(object):
         return sorted((e for e in self.workholding.values() if e['kind'] in kinds),
                       key=lambda e: e['name'].lower())
 
+    def jaw_type_warning(self, kind, jaw_type, urn=None):
+        """For Register: a warning when this jaw type pairs with nothing on the other side (jaws
+        with no vise / chuck of the same type, or a vise with no jaws of its type), listing what
+        is there, so the text can be matched before saving. None when it matches, or when there is
+        nothing on the other side yet. `urn` (the file being registered) is left out."""
+        if not (jaw_type or '').strip():
+            return None
+        if kind in nm.JAWS:
+            others, what = self.of_kind(*nm.JAWED), 'vise or chuck'
+        elif kind in nm.JAWED:
+            others, what = self.of_kind(*nm.JAWS), 'jaws'
+        else:
+            return None
+        others = [e for e in others if e['urn'] != urn]
+        if not others:
+            return None
+        want = _iface({'jaw_interface': jaw_type})
+        if any(_iface(e) == want for e in others):
+            return None
+        listed = ', '.join('{} ("{}")'.format(e['name'], e.get('jaw_interface') or '') for e in others)
+        if kind in nm.JAWS:
+            return ('No {} in the library has jaw type "{}", so Stack won\'t offer these jaws for any '
+                    'vise. Type the same text as the vise they fit: {}.'.format(what, jaw_type.strip(), listed))
+        return ('No jaws in the library have jaw type "{}", so Stack will have no jaws to offer for this '
+                'vise. Use the same text as its jaws: {}.'.format(jaw_type.strip(), listed))
+
     def jaws_for(self, holder_urn):
         holder = self.item(holder_urn)
         if not holder or holder['kind'] not in nm.JAWED:

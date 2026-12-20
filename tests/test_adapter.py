@@ -210,3 +210,27 @@ class LibraryTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class JawTypeWarningTests(unittest.TestCase):
+    def setUp(self):
+        self.lib = Library(os.path.join(tempfile.mkdtemp(), 'lib.json'))
+        self.lib.register('urn:vise', 'KSC3 Base', nm.VISE,
+                          ['FM_Center', 'FM_JawSeat_A1', 'FM_JawSeat_A2', 'FM_ZP_96'], jaw_interface='Self Centering')
+
+    def test_jaws_that_fit_no_vise_are_warned(self):
+        w = self.lib.jaw_type_warning(nm.HARD_JAW, 'Serrated')
+        self.assertIn('KSC3 Base ("Self Centering")', w)
+        self.assertIsNone(self.lib.jaw_type_warning(nm.HARD_JAW, 'self-centering'))   # case/dash ignored
+
+    def test_vise_with_no_matching_jaws(self):
+        self.assertIsNone(self.lib.jaw_type_warning(nm.VISE, 'Anything'))     # no jaws yet: nothing to match
+        self.lib.register('urn:jaw', 'KSC3 Jaw', nm.HARD_JAW, ['FM_Bolt', 'FM_Grip'], jaw_interface='Serrated')
+        self.assertIn('KSC3 Jaw ("Serrated")', self.lib.jaw_type_warning(nm.VISE, 'Self Centering'))
+        self.assertIsNone(self.lib.jaw_type_warning(nm.VISE, 'serrated'))
+
+    def test_own_entry_and_other_kinds_ignored(self):
+        # Re-registering the only vise: it has nothing to match against but itself.
+        self.assertIsNone(self.lib.jaw_type_warning(nm.HARD_JAW, 'Serrated', urn='urn:vise'))
+        self.assertIsNone(self.lib.jaw_type_warning(nm.PLATE, 'x'))
+        self.assertIsNone(self.lib.jaw_type_warning(nm.HARD_JAW, '  '))

@@ -169,8 +169,12 @@ def _build(cmd):
     for k, label in KIND_ITEMS:
         kind.listItems.add(label, k == guess)
     inputs.addStringValueInput('name', 'Name', existing['name'] if existing else doc.name)
-    inputs.addStringValueInput('iface', 'Jaw type',
-                               existing.get('jaw_interface', '') if existing else '')
+    iface = inputs.addStringValueInput('iface', 'Jaw type',
+                                       existing.get('jaw_interface', '') if existing else '')
+    iface.tooltip = 'Must be the same text on the vise and on the jaws that fit it.'
+    iface.tooltipDescription = ('Stack only offers jaws whose jaw type matches the vise\'s, e.g. "KSC3 125" '
+                                'on both. Case, spaces and dashes are ignored. The Check box below warns '
+                                'when nothing in the library matches.')
     grip_dd = inputs.addDropDownCommandInput('grip', 'How it grips', adsk.core.DropDownStyles.TextListDropDownStyle)
     cur_grip = nm.grip_of(existing)['type'] if existing else nm.GRIP_FLAT
     for gk, glabel in nm.GRIP_LABELS.items():
@@ -214,7 +218,7 @@ def _build(cmd):
     inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True)
 
     cmd.setDialogInitialSize(420, 520)
-    state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages,
+    state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages, 'lib': lib,
              'carriage_keys': carriage_keys,
              'existing': existing is not None}
 
@@ -268,6 +272,11 @@ def _problems(inputs, state):
                     '(no configurations) and register that.'.format(table))
     if kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW) and not inputs.itemById('iface').value.strip():
         errs.append('Enter a jaw type, the same text on the vise and the jaws that fit it (e.g. "Makro-Grip 125").')
+    if state.get('lib') is not None:
+        w = state['lib'].jaw_type_warning(kind, inputs.itemById('iface').value,
+                                          doc.dataFile.id if doc.dataFile else None)
+        if w:
+            warns.append(w)
     if kind == nm.CHUCK:
         try:
             nm.parse_jaw_counts(inputs.itemById('counts').value)
