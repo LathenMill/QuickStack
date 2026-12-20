@@ -63,6 +63,20 @@ def _fill(dd, labels, selected=None):
         dd.listItems.add(lab, lab == pick)
 
 
+def _label_above(children, input_id, text):
+    """A full-width label line above an input. Fusion gives the label column a fixed share of the
+    dialog's width, so long labels get cut off beside the field; a label of its own never is."""
+    t = children.addTextBoxCommandInput('lbl_' + input_id, '', text, 1, True)
+    t.isFullWidth = True
+    return t
+
+
+def _wide(inp):
+    """Make an input fill the dialog's width (its name is not shown; see _label_above)."""
+    inp.isFullWidth = True
+    return inp
+
+
 def _sel(inputs, input_id):
     item = inputs.itemById(input_id).selectedItem
     return item.name if item else None
@@ -149,9 +163,11 @@ class MachineController(object):
         i = self.inputs
         machines = self.lib.machine_list()
         self.by_label = {m['name']: m for m in machines}
-        dd = i.addDropDownCommandInput('machine', 'Machine', adsk.core.DropDownStyles.TextListDropDownStyle)
+        _label_above(i, 'machine', 'Machine')
+        dd = _wide(i.addDropDownCommandInput('machine', '', adsk.core.DropDownStyles.TextListDropDownStyle))
         _fill(dd, [m['name'] for m in machines] + [NEW])
-        i.addStringValueInput('name', 'Name', '')
+        _label_above(i, 'name', 'Name')
+        _wide(i.addStringValueInput('name', '', ''))
         grp = i.addGroupCommandInput('plates', 'Zero-point plates on this machine')
         for n, p in enumerate(self.plates):
             grp.children.addBoolValueInput('plate_{}'.format(n), p['name'], True, '', False)
@@ -161,17 +177,21 @@ class MachineController(object):
         c = st.children
         for key, label in (('xy', 'Per side X/Y'), ('top', 'Top (Op 1 facing)'),
                            ('bottom', 'Bottom (under part)'), ('round', 'Round stock up to')):
-            c.addValueInput(key, label, self.units, adsk.core.ValueInput.createByReal(0.0))
-        fm = i.addDropDownCommandInput('fusion_machine', 'Fusion machine', adsk.core.DropDownStyles.TextListDropDownStyle)
+            _label_above(c, key, label)
+            _wide(c.addValueInput(key, '', self.units, adsk.core.ValueInput.createByReal(0.0)))
+        _label_above(i, 'fusion_machine', 'Fusion machine')
+        fm = _wide(i.addDropDownCommandInput('fusion_machine', '', adsk.core.DropDownStyles.TextListDropDownStyle))
         fm.tooltip = 'The machine from your Fusion machine library. Assigned to Prep, Op 1 and Op 2.'
         try:
             from . import fusion_machinelib
             self.fusion_machines = fusion_machinelib.list_machines()
         except Exception:
             self.fusion_machines = []
-        i.addStringValueInput('notes', 'Notes', '')
-        i.addBoolValueInput('delete', 'Delete this machine', True, '', False)
-        self.cmd.setDialogInitialSize(400, 480)
+        _label_above(i, 'notes', 'Notes')
+        _wide(i.addStringValueInput('notes', '', ''))
+        _label_above(i, 'delete', 'Delete this machine')
+        i.addBoolValueInput('delete', '', True, '', False)
+        self.cmd.setDialogInitialSize(400, 560)
         self._load()
 
     def _current(self):
@@ -199,6 +219,7 @@ class MachineController(object):
         i.itemById('notes').value = m.get('notes', '') if m else ''
         i.itemById('delete').value = False
         i.itemById('delete').isVisible = m is not None
+        i.itemById('lbl_delete').isVisible = m is not None
 
     def _fusion_machine_url(self):
         lab = _sel(self.inputs, 'fusion_machine')
