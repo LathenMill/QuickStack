@@ -135,10 +135,20 @@ class _Handler(object):
                             except Exception:
                                 _ui().messageBox(traceback.format_exc(), 'QuickStack')
 
-                    hs = [Changed(), Validate(), Execute()]
+                    class Destroy(adsk.core.CommandEventHandler):
+                        def notify(self, a):
+                            # Show in 3D opens a new design, which only works once the dialog has
+                            # closed (as in Library).
+                            show = getattr(ctl, 'pending_show', None)
+                            if show:
+                                from . import fusion_preview
+                                fusion_preview.queue(*show)
+
+                    hs = [Changed(), Validate(), Execute(), Destroy()]
                     args.command.inputChanged.add(hs[0])
                     args.command.validateInputs.add(hs[1])
                     args.command.execute.add(hs[2])
+                    args.command.destroy.add(hs[3])
                     _handlers.extend(hs)
                 except Exception:
                     _ui().messageBox(traceback.format_exc(), 'QuickStack')
@@ -255,6 +265,7 @@ class MachineController(object):
 # ------------------------------------------------------------------ Stack command
 
 ROT_LABELS = ['0°', '90°', '180°', '270°']
+_show_after_save = [False]      # the Show in 3D checkbox remembers its last setting this session
 
 
 class StackController(object):
@@ -270,6 +281,7 @@ class StackController(object):
         self.positions = {}
         self.holders = {}
         self.jaws = {}
+        self.pending_show = None    # (stack id, jaw opening cm) to show once the dialog closes
 
     # --- build
 
@@ -316,6 +328,11 @@ class StackController(object):
 
         i.addStringValueInput('notes', 'Notes', '')
         i.addBoolValueInput('delete', 'Delete this stack', True, '', False)
+        show = i.addBoolValueInput('show3d', 'Show in 3D after saving', True, '', _show_after_save[0])
+        show.tooltip = 'Show in 3D after saving'
+        show.tooltipDescription = ('After OK saves the stack, open it in a new design (like Library > Show '
+                                   'in 3D) with the jaws at the middle of the clamping range, to check it '
+                                   'goes together the way you want. If not, open Stack again and change it.')
         i.addTextBoxCommandInput('check', 'Check', '', 4, True)
         self.cmd.setDialogInitialSize(420, 640)
         self._machine_changed()
@@ -616,6 +633,10 @@ class StackController(object):
             return
         saved = self.lib.save_stack(self._stack_dict())
         self.lib.save()
+        _show_after_save[0] = bool(i.itemById('show3d').value)
+        if _show_after_save[0]:
+            r = self.lib.clamp_range(saved)
+            self.pending_show = (saved['id'], (r[0] + r[1]) / 2.0 if r else 2 * 2.54)
         _ui().messageBox('Saved stack "{}" on {}.'.format(saved['name'], self._machine()['name']),
                          'QuickStack')
 
