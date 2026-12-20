@@ -78,7 +78,12 @@
         <li>Fill each box: click the box, then the geometry. A face uses its center, a circular edge its center, a straight edge its midpoint.</li>
       </ol>
       <ul>
-        <li><b>Plate</b>: bottom face, top face, then all the receiver holes at their top edges. Every 4 holes on a 96 (or 52) square become one receiver, named Left / Center / Right by position.</li>
+        <li><b>Plate</b>: bottom face (or the locating spigot's edge, if the face isn't symmetric), top face, then all the receiver holes at their top edges. Every 4 holes on a 96 (or 52) square become one receiver, named Left / Center / Right by position.
+          <ul>
+            <li><b>A vise bolts to the middle of the plate</b> (no zero-point receivers): leave <b>Receivers</b> empty. You get one receiver, <i>Center</i>, at the middle of the top face.</li>
+            <li>Fusion lets a face be clicked in only one box, so the top face can't also be <b>Up</b>. On a plate, leave <b>Up</b> empty: it's taken from the top face.</li>
+          </ul>
+        </li>
         <li><b>Riser</b>: bottom face (or each stud where it meets the face), then the top receiver's 4 holes at their top edges.</li>
         <li><b>Vise</b>: bottom face, top center, and <b>Jaw 1 mount</b> / <b>Jaw 2 mount</b>: where each jaw bolts on (a face, or both jaw screw holes; on a self-centering vise with no jaw mounts, the two ends of the lead screw). On a Kurt-style vise make jaw 1 the <b>fixed</b> jaw. Tick <i>Jaws can be reversed</i> if they can.</li>
         <li><b>Sliding carrier</b> (the part a Kurt's moving jaw rides on): its own file. Rig it: Up, the jaw screw holes (<b>Mounting point</b>), the jaw face, and its <b>Bottom face</b>. In the vise file (base only) tick <i>Jaw 2 rides on a separate sliding carrier file</i> and pick the <b>Slide surface</b> instead of Jaw 2 mount. Register the carrier, then pick it as the vise's <i>Sliding carrier</i>.</li>
@@ -86,6 +91,7 @@
         <li><b>Jaw</b>: its <b>Mounting point</b> (the same spot you picked as the jaw mount on the vise) and its <b>Clamping edge</b>. For a dovetail jaw, pick the 45° face and the jaw top face.</li>
       </ul>
       <p>The <b>What to click</b> box in Rig explains every pick. When you click OK, Rig offers to open Register.</p>
+      <p><b>Re-rigging</b> a file that's already in the library: run Rig again. A plate's receivers that aren't picked this time are removed (Rig's message lists them). Save, then say Yes to Register: it shows <i>Ready to update</i> and keeps the library entry, so machines that use it don't need changing. A stack set on a receiver that was removed needs a new <b>Position</b> in Stack.</p>
       <p class="tip">Check the triads, then save. Studs and receivers must sit flush on their faces: never pick stud tips or down inside a counterbore.</p>
     </div>
   </details></li>

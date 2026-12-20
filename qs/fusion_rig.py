@@ -67,6 +67,13 @@ EXPLAIN = {
     (nm.FIXTURE, 'mount'): 'Click where the bottom center of the stock (or part) sits on the fixture: '
                            'a face, edge or point. The stock is placed there.',
     'wcs': 'Click the top face of the plate. Its center becomes the plate\'s top-center point.',
+    (nm.PLATE, 'up'): 'Optional for a plate: leave it empty and the Top face tells QuickStack which way is '
+                      'up. (Fusion lets a face be clicked in one box only, so this saves hunting for '
+                      'another upward face.)',
+    (nm.PLATE, 'receivers'): 'Click every receiver hole at its top edge (the circle). Each group of 4 holes '
+                             'on the pattern square becomes one receiver, named Left / Center / Right '
+                             'along X. Leave it empty for ONE receiver at the center of the Top face '
+                             '(named Center), e.g. a plate a vise bolts down on the middle of.',
     'receivers': 'Click every receiver hole at its top edge (the circle). Each group of 4 holes on '
                  'the pattern square becomes one receiver, named Left / Center / Right along X.',
     'stud': 'Click the bottom face, or click each stud where it meets the bottom. With studs, their '
@@ -207,6 +214,10 @@ class _Controller(object):
             inp.isVisible = kind in kinds
             # Fusion enforces selection minimums even on hidden boxes, which would keep OK grey.
             inp.setSelectionLimits(lo if kind in kinds else 0, hi)
+        # A plate's Top face can stand in for Up and for a single center receiver, since Fusion
+        # won't let one face be picked in two boxes.
+        i.itemById('up').setSelectionLimits(0 if kind == nm.PLATE else 1, 1)
+        i.itemById('receivers').setSelectionLimits(1 if kind == nm.RISER else 0, 10)
         sep = kind == nm.VISE and i.itemById('separate').value
         i.itemById('separate').isVisible = kind == nm.VISE
         i.itemById('seat2').isVisible = kind == nm.VISE and not sep
@@ -263,7 +274,7 @@ class _Controller(object):
 
     def valid(self):
         kind, i = self._kind(), self.inputs
-        if not i.itemById('up').selectionCount:
+        if not i.itemById('up').selectionCount and not (kind == nm.PLATE and i.itemById('wcs').selectionCount):
             return False
         if kind != nm.CARRIAGE and not i.itemById('xdir').selectionCount:
             return False
@@ -276,6 +287,8 @@ class _Controller(object):
                 need = 0
             if pid == 'ways':
                 need = 1 if sep else 0
+            if pid == 'receivers' and kind == nm.PLATE:
+                need = 0                         # empty = one Center receiver on the Top face
             if i.itemById(pid).selectionCount < need:
                 return False
         return True
@@ -290,7 +303,14 @@ class _Controller(object):
                     != adsk.core.DialogResults.DialogYes:
                 return
         kind = self._kind()
-        up = _normal(adsk.fusion.BRepFace.cast(self._ents('up')[0]))
+        ups = self._ents('up')
+        # A plate with no Up pick takes it from its Top face (a face can't be clicked in two boxes).
+        up_face = adsk.fusion.BRepFace.cast(ups[0] if ups else self._ents('wcs')[0])
+        if up_face is None:
+            _ui().messageBox('Up needs a flat face: click the plate\'s top face.',
+                             'QuickStack Rig: nothing created')
+            return
+        up = _normal(up_face)
         picks = {'up': up}
         if kind != nm.CARRIAGE:
             edge = adsk.fusion.BRepEdge.cast(self._ents('xdir')[0])
@@ -300,7 +320,8 @@ class _Controller(object):
             if kind == nm.PLATE:
                 picks['mount'] = _location(self._ents('mount')[0])
                 picks['wcs'] = _location(self._ents('wcs')[0])
-                picks['receivers'] = [_location(e) for e in self._ents('receivers')]
+                recv = self._ents('receivers')
+                picks['receivers'] = [_location(e) for e in recv] if recv else [picks['wcs']]
             elif kind == nm.RISER:
                 picks['stud'] = _center(self._ents('stud'))
                 picks['receivers'] = [_location(e) for e in self._ents('receivers')]
