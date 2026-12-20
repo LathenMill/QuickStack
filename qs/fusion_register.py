@@ -147,6 +147,17 @@ class _Created(adsk.core.CommandCreatedEventHandler):
             adsk.core.Application.get().userInterface.messageBox(traceback.format_exc())
 
 
+def _fit_rows(box, text, chars=32):
+    """Make a read-only text box tall enough for its text, so it doesn't scroll. The row count is
+    estimated from the text: about `chars` characters fit on a row at the dialog's starting width
+    (a little under what does, since lines wrap at spaces and slashes)."""
+    rows = sum(max(1, -(-len(line) // chars)) for line in (text or '').split('\n'))
+    try:
+        box.numRows = max(1, rows)
+    except Exception:
+        pass
+
+
 def _build(cmd):
     app = adsk.core.Application.get()
     design = active_design()
@@ -215,7 +226,7 @@ def _build(cmd):
     inputs.addStringValueInput('notes', 'Notes', existing.get('notes', '') if existing else '')
     inputs.addTextBoxCommandInput('found', 'Joint origins', '', 6, True)
     inputs.addTextBoxCommandInput('check', 'Check', '', 4, True)
-    inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True)
+    _fit_rows(inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True), library_path())
 
     cmd.setDialogInitialSize(420, 520)
     state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages, 'lib': lib,
@@ -316,12 +327,15 @@ def _refresh(inputs, state):
     inputs.itemById('carriage').isVisible = kind == nm.VISE
     inputs.itemById('opening').isVisible = kind == nm.SOFT_JAW
     found = state['fm_keys']
-    inputs.itemById('found').text = '\n'.join(found) if found else 'No FM_ joint origins found.'
+    text = '\n'.join(found) if found else 'No FM_ joint origins found.'
+    inputs.itemById('found').text = text
+    _fit_rows(inputs.itemById('found'), text)
     errs, warns = _problems(inputs, state)
     lines = ['✖ ' + e for e in errs] + ['⚠ ' + w for w in warns]
     if not errs:
         lines.insert(0, '✔ Ready to {}.'.format('update' if state['existing'] else 'register'))
     inputs.itemById('check').text = '\n'.join(lines)
+    _fit_rows(inputs.itemById('check'), '\n'.join(lines))
 
 
 class _Changed(adsk.core.InputChangedEventHandler):
