@@ -419,6 +419,8 @@ class OrientController(object):
         self.flipped = False
         self.cg = None
         self.um = self.design.unitsManager if self.design else None
+        self._manual = set()                 # Fixed size fields the user typed (the rest follow the part)
+        self._filled = {}                    # what QuickStack last put in each Fixed size field
 
     # ---------------------------------------------------------- dialog
 
@@ -603,7 +605,9 @@ class OrientController(object):
         V('top', 'Top'); V('bottom', 'Bottom'); V('round', 'Round to')
         g.itemById('xy').tooltip = 'Stock added on each side in X and Y'
         g.itemById('radial').tooltip = 'Stock added around a bar'
-        g.itemById('round').tooltip = 'Round the stock size up to this step'
+        g.itemById('round').tooltip = ('Round the stock size up to this step. Fixed size starts at the part\'s '
+                                       'size rounded up to this step; type your own sizes over it (0 starts '
+                                       'again from the part).')
         sol = g.addSelectionInput('stock_solid', 'Body',
                                   'The stock body (its own component, not inside Part)')
         sol.addSelectionFilter('SolidBodies')
@@ -656,7 +660,7 @@ class OrientController(object):
             'ends': mode == om.MODE_REL_CYL and self._axis() == om.AXIS_X,
             'top': mode in (om.MODE_REL_BOX, om.MODE_FIX_BOX) or (cyl and self._axis() == om.AXIS_Z),
             'bottom': mode == om.MODE_REL_BOX or (mode == om.MODE_REL_CYL and self._axis() == om.AXIS_Z),
-            'round': mode in (om.MODE_REL_BOX, om.MODE_REL_CYL),
+            'round': mode != om.MODE_SOLID,
             'stock_solid': mode == om.MODE_SOLID,
         }
         for key, vis in show.items():
@@ -683,6 +687,8 @@ class OrientController(object):
         for key, val in (spec.get('values') or {}).items():
             if i.itemById(key) is not None:
                 i.itemById(key).value = val
+                if val and key in om.FIXED_KEYS.get(spec.get('mode'), ()):
+                    self._manual.add(key)       # the sizes the job was built with stay put
         if spec.get('solid_token'):
             try:   # the original body is hidden after the first build, so pick it for the user
                 found = self.design.findEntityByToken(spec['solid_token'])
@@ -1037,13 +1043,34 @@ class OrientController(object):
             raise ValueError('The part has no solid bodies.')
         return om.extents(o.apply(c) for c in corners)
 
+    @staticmethod
+    def _under_part(grip):
+        """Stock the jaws need below the part: one dovetail depth for a dovetail, or for flat stock
+        on the dovetail edge; 0 for flat jaws."""
+        if grip['type'] == nm.GRIP_DOVETAIL or grip.get('edge_of') == 'dovetail':
+            return grip['depth_cm']
+        return 0.0
+
+    def _fill_fixed(self, lo, hi, grip):
+        """Fixed size: fields the user hasn't typed in show the part's size rounded up to Round to."""
+        mode, i = self._mode(), self.inputs
+        start = om.fixed_start(lo, hi, mode, self._axis(), top=max(0.0, i.itemById('top').value),
+                               under=self._under_part(grip), round_to=max(0.0, i.itemById('round').value))
+        for key, val in start.items():
+            inp = i.itemById(key)
+            if key in self._manual and inp.value > 0:
+                continue
+            self._filled[key] = val
+            if abs(inp.value - val) > 1e-9:
+                inp.value = val
+
     def _plan(self, lo, hi, grip):
         """Stock plan for the chosen stock mode. Raises ValueError when the part doesn't fit."""
         mode, i = self._mode(), self.inputs
         val = lambda k: max(0.0, i.itemById(k).value)
         # Dovetail, or flat stock on the dovetail edge: either way the stock reaches one dovetail
         # depth down into the jaws' pocket, below the material under the part.
-        dovetail = grip['type'] == nm.GRIP_DOVETAIL or grip.get('edge_of') == 'dovetail'
+        dovetail = self._under_part(grip) > 0
         if mode == om.MODE_REL_BOX:
             rule = self._rule()
             if dovetail:   # the dovetail (or the pocket the stock sits in) is below the material under the part
@@ -1083,6 +1110,7 @@ class OrientController(object):
         lo, hi = self._extents(o)
         self._last_extents = (lo, hi)
         grip, dv = self._grip(), None
+        self._fill_fixed(lo, hi, grip)
         plan = self._plan(lo, hi, grip)
         st = self._stack()
         clamp = self.lib.clamp_range(st) if st else None
@@ -1335,6 +1363,13 @@ class OrientController(object):
             self.flipped = not self.flipped
         elif inp.id in ('stock_mode', 'cyl_axis'):
             self._stock_visibility()
+        elif inp.id in ('fx', 'fy', 'fz', 'cdia', 'clen'):
+            # Typed by the user (not QuickStack's own fill): keep it. 0 goes back to following the part.
+            val = adsk.core.ValueCommandInput.cast(inp).value
+            if val <= 0:
+                self._manual.discard(inp.id)
+            elif abs(val - self._filled.get(inp.id, -1.0)) > 1e-9:
+                self._manual.add(inp.id)
         elif inp.id == 'machine':
             self._load_rule()
             self._load_stacks()
