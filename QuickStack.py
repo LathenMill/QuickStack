@@ -26,6 +26,42 @@ SETUP_PANEL = ('QuickStackSetupPanel', 'Set up')
 # Set up tools shown as icons; the rest sit in the Set up panel's dropdown.
 SETUP_PROMOTED = ('QuickStack_Rig', 'QuickStack_Library')
 RESOURCES = os.path.join(_HERE, 'resources')
+# Each-job buttons also shown in Manufacture > Milling > Setup, right after New Setup.
+MILLING_SETUP = ('CAMEnvironment', 'MillingTab', 'CAMJobPanel', 'CreateSetupCmd')
+MILLING_BUTTONS = ('QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_AdjustStock')
+
+
+def _milling_setup_panel():
+    ws_id, tab_id, panel_id, _ = MILLING_SETUP
+    ws = adsk.core.Application.get().userInterface.workspaces.itemById(ws_id)
+    tab = ws.toolbarTabs.itemById(tab_id) if ws else None
+    return tab.toolbarPanels.itemById(panel_id) if tab else None
+
+
+def _add_milling_buttons():
+    """New Job, Orient Part and Adjust Stock in Milling > Setup, after New Setup."""
+    panel = _milling_setup_panel()
+    if panel is None:
+        _log('Milling Setup panel not found: buttons not added there')
+        return
+    after = MILLING_SETUP[3] if panel.controls.itemById(MILLING_SETUP[3]) else ''
+    defs = adsk.core.Application.get().userInterface.commandDefinitions
+    for cmd_id in reversed(MILLING_BUTTONS):     # each goes right after New Setup
+        cd = defs.itemById(cmd_id)
+        if cd is None or panel.controls.itemById(cmd_id) is not None:
+            continue
+        ctrl = panel.controls.addCommand(cd, after, False) if after else panel.controls.addCommand(cd)
+        ctrl.isPromoted = True
+
+
+def _remove_milling_buttons():
+    panel = _milling_setup_panel()
+    if panel is None:
+        return
+    for cmd_id in MILLING_BUTTONS:
+        ctrl = panel.controls.itemById(cmd_id)
+        if ctrl:
+            ctrl.deleteMe()
 
 
 def _panel(create, workspace=WORKSPACE, which=None):
@@ -116,6 +152,10 @@ def _build():
                         extra.controls.addCommand(cd).isPromoted = ctrl.isPromoted
             except Exception as ex:
                 _log('mirror to {} failed: {}'.format(ws_id, ex))
+    try:
+        _add_milling_buttons()
+    except Exception as ex:
+        _log('Milling Setup buttons failed: {}'.format(ex))
     _log('tab built: {} + {} buttons'.format(job.controls.count, setup.controls.count))
 
 
@@ -180,6 +220,10 @@ def stop(context):
         fusion_setup.stop()
         fusion_fixcache.stop()
         fusion_preview.stop()
+    except Exception:
+        pass
+    try:
+        _remove_milling_buttons()
     except Exception:
         pass
     for ws_id in EXTRA_WORKSPACES:

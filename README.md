@@ -6,6 +6,8 @@ ready to program. Built on the named-joint-origin idea from Forefront's Fixture 
 reworked around machines, stacks and stock prep.
 
 ## Commands (QUICKSTACK tab, Design and Manufacture workspaces)
+New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup, next to New Setup.
+
 | Command | What it does |
 |---|---|
 | Rig | Click through a plate / vise / jaw / fixture to create its FM_ joint origins (no STEP needed) |
