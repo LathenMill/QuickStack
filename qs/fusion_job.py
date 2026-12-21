@@ -92,7 +92,8 @@ class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
                 pick.listItems.add('(no designs in the open Data Panel folder)', True)
             pick.isVisible = False
             i.addTextBoxCommandInput('note', '', 'The customer model is copied into a new job; the original '
-                                                 'is never changed.', 2, True)
+                                                 'is never changed.', 4, True)
+            cmd.setDialogInitialSize(350, 280)
             state = {'files': dict(files)}
 
             class Changed(adsk.core.InputChangedEventHandler):
