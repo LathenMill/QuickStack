@@ -84,6 +84,23 @@ class PicturesTest(unittest.TestCase):
         self.assertTrue(os.path.exists(other))        # only QuickStack's own picture files go
         self.assertEqual(pic.prune(self.lib, [STACK]), [])
 
+    def test_prune_keeps_pictures_newer_than_the_library(self):
+        # Shared library: another computer edited a stack and took its picture; the picture has
+        # synced here, the library.json change not yet. This computer's copy doesn't know it.
+        with open(self.lib, 'w') as f:
+            f.write('{}')
+        saved = 1_700_000_000.0
+        os.utime(self.lib, (saved, saved))
+        ms = int(saved * 1000)
+        stale = self._take(dict(STACK, mount='x'), stamp=ms - pic.RECENT_MS - 1)
+        syncing = self._take(dict(STACK, mount='y'), stamp=ms + 5000)
+        unknown = self._take(dict(STACK, id='made-elsewhere'), stamp=ms + 6000)
+        current = self._take(STACK, stamp=ms - pic.RECENT_MS - 10)
+        gone = pic.prune(self.lib, [STACK])
+        self.assertEqual(gone, [stale])
+        for p in (syncing, unknown, current):
+            self.assertTrue(os.path.exists(p))
+
     def test_prune_without_folder(self):
         self.assertEqual(pic.prune(self.lib, []), [])
 

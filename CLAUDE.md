@@ -80,11 +80,18 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   `xform.flipped_frame`, so existing OP 2 stacks are kept on re-orient. Soft Jaws only handles that pose.
 - A face picked in a dialog, read again after execute has changed the model (part jointed, stacks
   placed), gives a wrong direction. Read picks once at the start of execute (Orient freezes each
-  op's Face and X along in `_picks_frozen`).
+  op's Face and X along in `_picks_frozen`). A saved X along is used while that op's
+  Last X along box is ticked (it shows only when the X along box is empty).
+- Don't put saved picks back in a dialog's selection boxes with `addSelection`. In commandCreated it
+  isn't valid (the pick lands in the first box that takes it). In activate it lands in the box
+  named, but Fusion keeps all a dialog's picks in one list (`ui.activeSelections`), and when an
+  empty box gets focus it copies matching picks from that list: OP 1's empty Face and X along took
+  OP 2's face and edge. Use the saved value with a tick box instead.
 - A setup's WCS orientation 'Coordinate system' pins the origin to that coordinate system's origin
   (a model / stock box point is ignored). For axes not square to the job (a stack tilted onto an
   angled face) use 'Z axis & X axis' with flat faces whose normals run along them
-  (`fusion_setup._orient_faces`), as you would pick by hand.
+  (`fusion_setup._orient_faces`), as you would pick by hand, or a straight edge along it: an edge
+  as a WCS axis points from its start vertex to its end vertex, Flip reverses it (checked in Fusion).
 - Setups are found by name ignoring case and spaces (`fusion_setup.find_setup`): QuickStack names
   them 'OP 1' / 'OP 2' since 0.41, older jobs have 'Op 1' / 'Op 2'.
 - Startup log: `$TMPDIR/QuickStack_startup.log`. Step log for New Job / Orient (last step before a

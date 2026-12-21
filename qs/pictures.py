@@ -26,6 +26,9 @@ PAD = 0.04                    # space left around the stack after cropping, as a
 BOX_LIBRARY = (280, 170)
 BOX_ORIENT = (300, 130)
 IGNORED = ('id', 'name', 'notes')
+# prune never deletes a picture taken this close to (or after) the library file's last save: on a
+# shared library, another computer's new picture can sync before its library.json change does.
+RECENT_MS = 10 * 60 * 1000
 
 _NAME = re.compile(r'^(?P<id>.+)--(?P<fp>[0-9a-f]{8})--(?P<stamp>\d+)\.png$')
 
@@ -96,7 +99,13 @@ def copy_picture(library_path, src_stack, dst_stack):
 def prune(library_path, stacks):
     """Delete pictures nobody will see again: of stacks no longer in the library, of a stack's
     old setup, and older copies of its current one. stacks: the library's stacks (dict by id or
-    a list). Files that can't be deleted (open, syncing) are left. Returns the paths deleted."""
+    a list), as just read from library_path. Pictures taken from RECENT_MS before the library
+    file's last save onwards are kept (they may belong to a change still syncing); a later prune
+    takes them. Files that can't be deleted (open, syncing) are left. Returns the paths deleted."""
+    try:
+        recent = os.path.getmtime(library_path) * 1000.0 - RECENT_MS
+    except OSError:
+        recent = None
     live = {}
     for st in (stacks.values() if isinstance(stacks, dict) else stacks):
         if st and st.get('id'):
@@ -106,8 +115,8 @@ def prune(library_path, stacks):
         if live.get(b) == f:
             newest[b] = p                     # oldest first, so the last one wins
     gone = []
-    for b, f, _, p in _entries(library_path):
-        if newest.get(b) != p:
+    for b, f, stamp, p in _entries(library_path):
+        if newest.get(b) != p and (recent is None or stamp < recent):
             try:
                 os.remove(p)
                 gone.append(p)

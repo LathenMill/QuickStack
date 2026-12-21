@@ -152,8 +152,11 @@ def take(lib, stack, viewport=None):
 
 
 def tidy(lib):
-    """Delete pictures of deleted stacks and old setups. Never fails."""
+    """Delete pictures of deleted stacks and old setups. Never fails. The library is read again
+    from disk first: a dialog's copy can be out of date when the library is shared, and pruning by
+    it deleted pictures another computer had just taken."""
     try:
-        pic.prune(lib.path, lib.stacks)
+        from .library import Library
+        pic.prune(lib.path, Library(lib.path).stacks)
     except Exception:
         pass

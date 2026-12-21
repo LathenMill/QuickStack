@@ -635,6 +635,41 @@ def _plane_faces(occs):
     return out
 
 
+def _line_edges(occs):
+    """Straight edges of these occurrences and everything in them (in the job's coordinates)."""
+    out, todo = [], list(occs or [])
+    while todo:
+        occ = todo.pop()
+        try:
+            for b in occ.bRepBodies:
+                for e in b.edges:
+                    if e.geometry.curveType == adsk.core.Curve3DTypes.Line3DCurveType:
+                        out.append(e)
+            todo.extend(occ.childOccurrences)
+        except Exception:
+            pass
+    return out
+
+
+def _edge_along(edges, v):
+    """(edge, flip) for a straight edge running along v, or (None, False). Used as a WCS axis an
+    edge points from its start to its end (checked in Fusion), Flip reverses it."""
+    back = None
+    for e in edges:
+        try:
+            a, b = e.startVertex.geometry, e.endVertex.geometry
+            d = (b.x - a.x, b.y - a.y, b.z - a.z)
+            n = (d[0] ** 2 + d[1] ** 2 + d[2] ** 2) ** 0.5
+            dot = (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / n if n > 1e-9 else 0.0
+        except Exception:
+            continue
+        if dot > 0.9999:
+            return e, False
+        if dot < -0.9999 and back is None:
+            back = e
+    return back, back is not None
+
+
 def _face_along(faces, v):
     """(face, flip) for a flat face whose normal runs along v, or (None, False). A face facing
     along v is preferred; one facing against it is used flipped."""
@@ -656,14 +691,24 @@ def _face_along(faces, v):
 
 def _orient_faces(setup, x, z, occs, notes, what):
     """WCS axes along x and z (in the job) for something not square to the job: 'Z axis & X
-    axis' with a flat face of occs whose normal runs along each (the way you'd pick them by
-    hand). False, and nothing changed, when no such faces are found or Fusion won't take them."""
+    axis' with a flat face of occs whose normal runs along each, or else a straight edge along it
+    (the way you'd pick them by hand; a part on an angled face often has no face along its X, but
+    has an edge: the X along edge). False, and nothing changed, when none is found or Fusion won't
+    take them."""
     faces = _plane_faces(occs)
-    fz, flip_z = _face_along(faces, z)
-    fx, flip_x = _face_along(faces, x)
+    edges = None
+    picks = []
+    for v in (z, x):
+        ent, flip = _face_along(faces, v)
+        if ent is None:
+            edges = _line_edges(occs) if edges is None else edges
+            ent, flip = _edge_along(edges, v)
+        picks.append((ent, flip))
+    (fz, flip_z), (fx, flip_x) = picks
     if fz is None or fx is None:
-        notes.append('WCS axes: {} isn\'t square to the job and has no flat faces along its Z and X; '
-                     'pick the WCS axes by hand.'.format(what))
+        notes.append('WCS axes: {} isn\'t square to the job and has no flat face or straight edge '
+                     'along its {}; pick the WCS axes by hand.'.format(
+                         what, 'Z and X' if fz is None and fx is None else ('Z' if fz is None else 'X')))
         return False
     before = setup.parameters.itemByName('wcs_orientation_mode').expression
     err = (_set_choice(setup, ['wcs_orientation_mode'], ['axeszx'])

@@ -180,6 +180,30 @@ class TurnAndXAlongTests(unittest.TestCase):
         self.assertEqual(r(point), r((0.0, 0.0, 2.3)))         # centre of the top face
 
 
+class PoseChangeTests(unittest.TestCase):
+    def test_same_pose_compares_equal(self):
+        rec = {'op2_pose': 'face', 'op2_turn': 90, 'op2_face_n': [0.57735026, -0.5773502, 0.5773503],
+               'op2_x_dir': [1.0, 0.0, 0.0]}
+        now = ops.pose_signature('face', 1, (0.5773503, -0.5773503, 0.5773503), (1.0, 1e-9, 0.0))
+        self.assertEqual(ops.saved_signature(rec, 'op2'), now)
+
+    def test_turn_side_face_or_edge_change_it(self):
+        rec = {'op2_pose': 'top', 'op2_turn': 0}
+        base = ops.saved_signature(rec, 'op2')
+        self.assertEqual(base, ops.pose_signature('top', 0))
+        self.assertNotEqual(base, ops.pose_signature('top', 1))
+        self.assertNotEqual(base, ops.pose_signature('front', 0))
+        self.assertNotEqual(base, ops.pose_signature('top', 0, x_dir=(0.0, 1.0, 0.0)))
+
+    def test_old_jobs_were_the_plain_flip(self):
+        self.assertEqual(ops.saved_signature({}, 'op2'), ops.pose_signature('top', 0))
+        self.assertEqual(ops.saved_signature({'op2_turn': True}, 'op2'), ops.pose_signature('top', 1))
+        self.assertEqual(ops.saved_signature({'op2_turn': 270}, 'op2'), ops.pose_signature('top', 3))
+
+    def test_a_face_only_counts_on_face_i_pick(self):
+        self.assertEqual(ops.pose_signature('top', 0, face_n=(0, 0, 1)), ops.pose_signature('top', 0))
+
+
 class SideOpStackTests(unittest.TestCase):
     def test_op3_stack_holds_the_part_on_its_front_side(self):
         V, J = {'name': 'MG', 'kind': nm.VISE}, {'name': 'MG jaw', 'kind': nm.HARD_JAW}

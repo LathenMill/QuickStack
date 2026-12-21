@@ -197,3 +197,21 @@ def held_point(x, y, z, lo, hi):
     c = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, lo[2])
     point = tuple(x[i] * c[0] + y[i] * c[1] + z[i] * c[2] for i in range(3))
     return point, hi[1] - lo[1]
+
+
+def _rounded(v):
+    return tuple(round(float(c), 4) for c in v) if v else None
+
+
+def pose_signature(which, quarters, face_n=None, x_dir=None):
+    """What decides how an op's part sits: Sits on, Turn (quarter turns), the picked face (Face I
+    pick only) and the X along edge, rounded so a re-read pick compares equal."""
+    which = pose(which)
+    return (which, int(quarters or 0) % 4, _rounded(face_n) if which == POSE_FACE else None, _rounded(x_dir))
+
+
+def saved_signature(rec, key):
+    """pose_signature as saved with a job (a job from before these were saved: the plain flip)."""
+    rec = rec or {}
+    return pose_signature(rec.get(key + '_pose'), quarter_turns(rec.get(key + '_turn')), rec.get(key + '_face_n'),
+                          rec.get(key + '_x_dir'))

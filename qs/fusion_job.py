@@ -442,7 +442,7 @@ class OrientController(object):
         dd = adsk.core.DropDownStyles.TextListDropDownStyle
         root_inputs = i
         # The result first: it's what you check after every change.
-        go = i.addGroupCommandInput('g_orient', 'Orientation')
+        go = i.addGroupCommandInput('g_orient', 'OP 1 Orientation')
         i = go.children
 
         face = i.addSelectionInput('face', 'Face', 'Pick a flat face of the part')
@@ -610,6 +610,9 @@ class OrientController(object):
                           'in {}. Leave it empty for the usual way round.\n'
                           'Then use Turn if the part faces the wrong way. An edge already picked for OP 1 '
                           'can\'t be picked again here.'.format(qo.name(n)))
+            kx = i.addBoolValueInput(k + '_xkeep', 'Last X along', True, '', True)
+            kx.tooltip = ('Uses the X along edge saved with the job. Untick it to go back to the usual way '
+                          'round, or pick a new edge above.')
             tn = i.addDropDownCommandInput(k + '_turn', 'Turn', dd)
             saved_turn = qo.quarter_turns(self.last_rec.get(k + '_turn'))
             for q in range(4):
@@ -862,13 +865,22 @@ class OrientController(object):
 
     _OP_PICKS = {'face': ('_face', '_face_n'), 'edge': ('_xedge', '_x_dir')}   # kind: input, saved key
 
+    def _saved_x_dir(self, key):
+        """OP n's X along direction saved with the job (not a New From Job seed's: that was another
+        part's), or None."""
+        if getattr(self, 'seeded', False):
+            return None
+        saved = (self.last_rec or {}).get(key + '_x_dir')
+        return tuple(saved) if saved else None
+
     def _op_pick(self, key, kind):
         """Part-space direction of OP n's picked face normal (kind 'face', Sits on = Face I pick) or
-        X along edge ('edge'), or None. A new pick wins; else the one picked earlier in this dialog;
-        else the one saved with the job (a New From Job seed's is never used: it was another part's).
-        During Build, the picks read when it started: once the part is jointed and stacks are
-        placed, reading a pick again gives a wrong direction (OP 2 then sat on a corner of the part
-        instead of the face)."""
+        X along edge ('edge'), or None. A pick in the box wins; else the one picked earlier in this
+        dialog (Fusion can let go of a pick); else the one saved with the job: a face always (Face I
+        pick needs one), an X along while its Last X along box is ticked. (Saved picks aren't put
+        back in their boxes: Fusion copies them into OP 1's empty boxes, see CLAUDE.md.) During
+        Build, the picks read when it started: once the part is jointed and stacks are placed,
+        reading a pick again gives a wrong direction (OP 2 then sat on a corner of the part)."""
         frozen = getattr(self, '_picks_frozen', None)
         if frozen is not None:
             return frozen.get((key, kind))
@@ -882,6 +894,9 @@ class OrientController(object):
                 return v
         if (key, kind) in cache:
             return cache[(key, kind)]
+        if kind == 'edge':
+            keep = self.inputs.itemById(key + '_xkeep')
+            return self._saved_x_dir(key) if keep is not None and keep.value else None
         saved = None if getattr(self, 'seeded', False) else (self.last_rec or {}).get(key + saved_key)
         return tuple(saved) if saved else None
 
@@ -938,6 +953,8 @@ class OrientController(object):
             for fid in ('stack_' + k, k + '_pose', k + '_xedge', k + '_turn', k + '_wcs', k + '_offset'):
                 i.itemById(fid).isVisible = on
             i.itemById(k + '_face').isVisible = on and self._op_pose(k) == qo.POSE_FACE
+            i.itemById(k + '_xkeep').isVisible = on and self._saved_x_dir(k) is not None and \
+                not i.itemById(k + '_xedge').selectionCount
             i.itemById('tpl_' + k).isVisible = on and self._extra_stack(k) is not None
         i.itemById('tpl_softjaw').isVisible = count >= 2 and _soft_stack(self.lib, self._extra_stack('op2'))
         self._pictures()
@@ -1574,12 +1591,18 @@ class OrientController(object):
             self._dv_visibility()
         elif inp.id == 'op_count' or inp.id.endswith('_pose') or (inp.id.startswith('stack_') and inp.id != 'stack'):
             self._tpl_visibility()
-        elif inp.id.endswith('_face') and inp.id != 'face':
+        elif (inp.id.endswith('_face') and inp.id != 'face') or (inp.id.endswith('_xedge') and inp.id != 'xedge'):
+            key, kind = (inp.id[:-len('_face')], 'face') if inp.id.endswith('_face') else \
+                (inp.id[:-len('_xedge')], 'edge')
             try:
-                face = adsk.core.SelectionCommandInput.cast(inp)
-                edge = self.inputs.itemById(inp.id[:-len('_face')] + '_xedge')
-                if face.selectionCount == 1 and edge is not None and edge.selectionCount == 0:
+                sel = adsk.core.SelectionCommandInput.cast(inp)
+                if sel.selectionCount == 0:            # cleared: forget it (back to saved / none)
+                    self.__dict__.setdefault('_op_picks', {}).pop((key, kind), None)
+                edge = self.inputs.itemById(key + '_xedge')
+                if kind == 'face' and sel.selectionCount == 1 and edge is not None and edge.selectionCount == 0:
                     edge.hasFocus = True
+                if kind == 'edge':
+                    self._tpl_visibility()             # Last X along shows only while the box is empty
             except Exception:
                 pass
         elif inp.id in ('face', 'xedge', 'mode'):
@@ -1845,7 +1868,10 @@ class OrientController(object):
         extra_note += _retired_note(getattr(self, 'retired', []))
         # Read the dialog now: finish() may run after it has closed.
         op_count = self._op_count()
-        op_choices = [(n, k, self._op_wcs(k), self._op_offset(k)) for n, k in self._later()]
+        op_choices = [(n, k, self._op_wcs(k), self._op_offset(k),
+                       qo.pose_signature(self._op_pose(k), self._op_turn(k), self._op_face_normal(k),
+                                         self._op_x_dir(k)))
+                      for n, k in self._later()]
 
         def finish():
             setup_note = ''
@@ -1858,7 +1884,7 @@ class OrientController(object):
                 last_rec = getattr(self, 'last_rec', None) or {}
                 kept = getattr(self, 'kept', {})
                 later = []
-                for n, k, wcs, offset in op_choices:
+                for n, k, wcs, offset, sig in op_choices:
                     saved_off = last_rec.get(k + '_offset')
                     was = op2_offset(saved_off) if saved_off is not None else qo.default_offset(n)
                     saved_wcs = last_rec.get(k + '_wcs')   # unknown (older job): leave the WCS alone
@@ -1867,7 +1893,10 @@ class OrientController(object):
                         machine_url=mach_url(placed[k]) if k in placed else None,
                         soft=_soft_stack(self.lib, placed.get(k)), kept=kept.get(k, False),
                         wcs=wcs, offset=offset, offset_changed=offset != was,
-                        wcs_changed=saved_wcs is not None and op2_wcs(saved_wcs) != wcs,
+                        # A new WCS choice, or the part sitting another way (Sits on, Turn, face,
+                        # X along): WCS axes from the job don't follow a re-posed stack.
+                        wcs_changed=(saved_wcs is not None and op2_wcs(saved_wcs) != wcs) or
+                        (self.built and qo.saved_signature(last_rec, k) != sig),
                         axes=getattr(self, 'held_axes', {}).get(k)))
                 res = fusion_setup.build_setups(_app(), self.part, _top_occ(design, STOCK_NAME), fixtures,
                                                 dovetail=dv is not None,
