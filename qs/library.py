@@ -5,8 +5,9 @@ A plain JSON file (no Fusion dependency) that can live on a shared drive.
   workholding  {urn: {urn, name, kind, joint_origins, jaw_interface?, jaw_counts?,
                       cut_opening_cm?, notes, updated}}
   machines     {id: {id, name, plates: [urn, ...], stock: StockRule dict,
-                     fusion_machine: str, notes}}
-  stacks       {id: {id, name, machine, plate: {urn, position, pattern, rotation} | None,
+                     fusion_machine: str, notes, wcs?: {'op1': 'stock_top'|'pallet'|'stock_bottom'}}}
+  stacks       {id: {id, name, machine, adapter: {urn, position, rotation} | None,
+                     plate: {urn, position, pattern, rotation} | None,
                      fixture: urn, mount: joint origin name (fixtures only),
                      jaws: {urn, position, reversed, seat, count?} | None,
                      offsets: {x_cm, y_cm, z_cm, rot_deg}, notes}}
@@ -57,6 +58,57 @@ def merge_tables(base, ours, theirs):
                 th.pop(key, None)                         # we removed it
         merged[t] = th
     return merged, clashes
+
+
+# Where new setups put their WCS. OP 1's choice is the machine's; OP 2's is picked per job in Orient.
+WCS_STOCK_TOP = 'stock_top'        # stock box, top center
+WCS_PALLET = 'pallet'              # where the stack sits on the machine: the plate's FM_PlateMount
+WCS_STOCK_BOTTOM = 'stock_bottom'  # stock box, bottom center
+WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2: the part's bottom (the face up after the flip), center
+WCS_LABELS = {WCS_STOCK_TOP: 'Stock Top Center',
+              WCS_PALLET: 'Pallet Top Center',
+              WCS_STOCK_BOTTOM: 'Stock Bottom Center',
+              WCS_MODEL_BOTTOM: 'Model Bottom Center'}
+OP1_WCS = (WCS_STOCK_TOP, WCS_PALLET, WCS_STOCK_BOTTOM)
+OP2_WCS = (WCS_PALLET, WCS_MODEL_BOTTOM)
+OP2_WCS_DEFAULT = WCS_PALLET
+WCS_SETUPS = ('op1',)
+
+# Work offsets (Fusion's setup 'WCS Offset', job_workOffset): 1 = G54 ... 6 = G59.
+WORK_OFFSETS = tuple((n, 'G{}'.format(53 + n)) for n in range(1, 7))
+OP1_OFFSET = 1                     # OP 1 is always G54
+OP2_OFFSETS = WORK_OFFSETS[1:]     # OP 2: G55-G59 (G54 is OP 1's)
+OP2_OFFSET_DEFAULT = 2             # OP 2 defaults to G55, picked per job in Orient
+
+
+def op2_offset(value):
+    """A job's OP 2 work offset number (2-6, G55-G59), G55 (2) when unset, G54 or out of range."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return OP2_OFFSET_DEFAULT
+    return n if any(n == k for k, _ in OP2_OFFSETS) else OP2_OFFSET_DEFAULT
+
+
+def offset_label(n):
+    return dict(WORK_OFFSETS).get(n, 'G{}'.format(53 + n))
+
+
+def clean_wcs(wcs):
+    """A machine's {'op1': choice}. Unknown or missing is Stock Top Center (machines saved by 0.40
+    with 'part' included); the old per-machine 'op2' is dropped, OP 2 is chosen per job now."""
+    wcs = wcs if isinstance(wcs, dict) else {}
+    return {'op1': wcs.get('op1') if wcs.get('op1') in OP1_WCS else WCS_STOCK_TOP}
+
+
+def machine_wcs(machine, setup_key='op1'):
+    """The OP 1 WCS choice a machine sets (Stock Top Center if none)."""
+    return clean_wcs((machine or {}).get('wcs'))['op1'] if setup_key == 'op1' else None
+
+
+def op2_wcs(choice):
+    """A job's OP 2 WCS choice, Pallet Top Center when unset or unknown."""
+    return choice if choice in OP2_WCS else OP2_WCS_DEFAULT
 
 
 def _now():
@@ -171,11 +223,15 @@ class Library(object):
                 and any(n == [1] for n in nm.jaw_seats(joint_origins).values()):
             errs.append('This vise has a slide surface but no jaw 2 mount: pick its Sliding carrier.')
         if kind in nm.JAWED and ranges_cm:
-            seats = nm.jaw_seats(joint_origins)
+            ce = self.item(carriage) if kind == nm.VISE and carriage else None
+            positions = nm.vise_positions(joint_origins, (ce or {}).get('joint_origins'))
+            allowed = nm.range_keys(positions)
             for pos in ranges_cm:
-                if pos not in seats:
-                    errs.append('Clamping range given for jaw position {}, but the file has no '
-                                'FM_JawSeat_{}1 / {}2.'.format(pos, pos, pos))
+                if pos not in allowed:
+                    errs.append('Clamping range given for jaw position {}, but this {} has no position {} '
+                                '(it has {}; add R for reversed jaws, e.g. AR).'.format(
+                                    pos, 'vise' if kind == nm.VISE else 'chuck', pos.rstrip('R') or pos,
+                                    ', '.join(positions) or 'none'))
         if errs:
             raise LibraryError('\n'.join(errs))
         entry = self.workholding.get(urn, {'urn': urn, 'added': _now()})
@@ -204,6 +260,32 @@ class Library(object):
         return sorted((e for e in self.workholding.values() if e['kind'] in kinds),
                       key=lambda e: e['name'].lower())
 
+    def jaw_type_warning(self, kind, jaw_type, urn=None):
+        """For Register: a warning when this jaw type pairs with nothing on the other side (jaws
+        with no vise / chuck of the same type, or a vise with no jaws of its type), listing what
+        is there, so the text can be matched before saving. None when it matches, or when there is
+        nothing on the other side yet. `urn` (the file being registered) is left out."""
+        if not (jaw_type or '').strip():
+            return None
+        if kind in nm.JAWS:
+            others, what = self.of_kind(*nm.JAWED), 'vise or chuck'
+        elif kind in nm.JAWED:
+            others, what = self.of_kind(*nm.JAWS), 'jaws'
+        else:
+            return None
+        others = [e for e in others if e['urn'] != urn]
+        if not others:
+            return None
+        want = _iface({'jaw_interface': jaw_type})
+        if any(_iface(e) == want for e in others):
+            return None
+        listed = ', '.join('{} ("{}")'.format(e['name'], e.get('jaw_interface') or '') for e in others)
+        if kind in nm.JAWS:
+            return ('No {} in the library has jaw type "{}", so Stack won\'t offer these jaws for any '
+                    'vise. Type the same text as the vise they fit: {}.'.format(what, jaw_type.strip(), listed))
+        return ('No jaws in the library have jaw type "{}", so Stack will have no jaws to offer for this '
+                'vise. Use the same text as its jaws: {}.'.format(jaw_type.strip(), listed))
+
     def jaws_for(self, holder_urn):
         holder = self.item(holder_urn)
         if not holder or holder['kind'] not in nm.JAWED:
@@ -226,13 +308,14 @@ class Library(object):
 
     # ------------------------------------------------------------ machines
 
-    def save_machine(self, name, plates=(), stock=None, fusion_machine='', notes='', machine_id=None):
+    def save_machine(self, name, plates=(), stock=None, fusion_machine='', notes='', machine_id=None,
+                     wcs=None):
         if not name.strip():
             raise LibraryError('A machine needs a name.')
         for urn in plates:
             e = self.item(urn)
-            if not e or e['kind'] != nm.PLATE:
-                raise LibraryError('Not a registered plate: {}'.format(urn))
+            if not e or e['kind'] not in nm.MACHINE_PLATES:
+                raise LibraryError('Not a registered plate or adapter plate: {}'.format(urn))
         clash = [m for m in self.machines.values()
                  if m['name'].strip().lower() == name.strip().lower() and m['id'] != machine_id]
         if clash:
@@ -241,7 +324,7 @@ class Library(object):
         rule = stock if isinstance(stock, StockRule) else StockRule.from_dict(stock)
         self.machines[mid] = {'id': mid, 'name': name.strip(), 'plates': list(plates),
                               'stock': rule.to_dict(), 'fusion_machine': fusion_machine,
-                              'notes': notes}
+                              'notes': notes, 'wcs': clean_wcs(wcs)}
         return self.machines[mid]
 
     def machine_list(self):
@@ -262,6 +345,7 @@ class Library(object):
         """Validate and store a stack dict. Returns the stored stack (with its id)."""
         stack = dict(stack)
         stack.setdefault('plate', None)
+        stack.setdefault('adapter', None)
         stack.setdefault('jaws', None)
         stack.setdefault('mount', '')
         stack.setdefault('notes', '')
@@ -310,6 +394,22 @@ class Library(object):
             errs.append('Chuck stacks can\'t be built yet (chuck support isn\'t finished). Use a vise or '
                         'a fixture for now.')
         fkeys = fixture['joint_origins']
+
+        adapter = s.get('adapter')
+        if adapter:
+            ae = self.item(adapter.get('urn'))
+            if ae is None or ae['kind'] != nm.ADAPTER:
+                errs.append('The adapter plate is not a registered adapter plate.')
+            else:
+                if machine is not None and machine.get('plates') and ae['urn'] not in machine['plates']:
+                    errs.append('{} is not on {}.'.format(ae['name'], machine['name']))
+                if adapter.get('position') not in nm.adapter_spots(ae['joint_origins']):
+                    errs.append('{} has no mounting spot "{}".'.format(ae['name'], adapter.get('position')))
+                if adapter.get('rotation', 0) not in nm.ROTATIONS:
+                    errs.append('Rotation on the adapter plate must be 0, 90, 180 or 270.')
+            if not s.get('plate') and nm.bottom_point(fkeys) is None:
+                errs.append('{} has no bottom point to bolt onto the adapter plate (FM_Bottom or a '
+                            'FM_ZP_ stud). Rig it again.'.format(fixture['name']))
 
         plate = s.get('plate')
         if plate:
@@ -388,7 +488,7 @@ class Library(object):
         if _iface(je) != _iface(fixture):
             errs.append('{} ({}) does not fit {} ({}).'.format(
                 je['name'], je.get('jaw_interface'), fixture['name'], fixture.get('jaw_interface')))
-        if jaws.get('position') not in nm.jaw_seats(fkeys):
+        if jaws.get('position') not in self.jaw_positions(fixture):
             errs.append('{} has no jaw position "{}".'.format(fixture['name'], jaws.get('position')))
         if (jaws.get('reversed') or jaws.get('position') == 'R') and not nm.is_reversible(je['joint_origins']):
             errs.append('{} has no reversed grip (FM_GripRev). Re-run RigFixture on the jaw file, '
@@ -421,7 +521,7 @@ class Library(object):
         m = self.machines[machine_id]
         rule = StockRule.from_dict(m.get('stock'))
         return self.save_machine(name, m.get('plates', []), rule, m.get('fusion_machine', ''),
-                                 m.get('notes', ''), machine_id=machine_id)
+                                 m.get('notes', ''), machine_id=machine_id, wcs=m.get('wcs'))
 
     def remove_machine_and_stacks(self, machine_id):
         for sid in [s['id'] for s in self.stacks.values() if s['machine'] == machine_id]:
@@ -441,12 +541,19 @@ class Library(object):
         machines = sorted(m['name'] for m in self.machines.values() if urn in m.get('plates', []))
         return stacks, machines
 
+    def jaw_positions(self, holder):
+        """Jaw positions a stack can use on this vise / chuck: its seats, plus its sliding
+        carrier's positions (FM_Bolt_B, ...)."""
+        carrier = self.item(holder.get('carriage')) if holder.get('carriage') else None
+        return nm.vise_positions(holder.get('joint_origins', []), (carrier or {}).get('joint_origins'))
+
     def clamp_range(self, stack):
         """(min, max) cm the stack's jaws can clamp, or None if the vise has no range recorded."""
         holder = self.item(stack.get('fixture'))
         jaws = stack.get('jaws') or {}
-        key = 'R' if (jaws.get('reversed') or jaws.get('position') == 'R') else jaws.get('position')
-        r = (holder or {}).get('ranges_cm', {}).get(key)
+        ranges = (holder or {}).get('ranges_cm', {})
+        turned = bool(jaws.get('reversed')) or jaws.get('position') == 'R'
+        r = ranges.get(nm.range_key(jaws.get('position'), turned, ranges))
         return tuple(r) if r else None
 
     def broken_stacks(self):
@@ -467,7 +574,7 @@ def _iface(entry):
 
 def _stack_urns(stack):
     urns = {stack.get('fixture')}
-    for part in ('plate', 'jaws', 'riser'):   # plate2 reuses the same plate, riser, vise and jaws
+    for part in ('adapter', 'plate', 'jaws', 'riser'):   # plate2 reuses the same plate, riser, vise and jaws
         if stack.get(part):
             urns.add(stack[part].get('urn'))
     urns.discard(None)

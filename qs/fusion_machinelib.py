@@ -24,8 +24,15 @@ def list_machines():
         except Exception:
             continue
         _collect(lib, root, 4, out, where)
-    out.sort(key=lambda x: x[0].lower())
-    return out
+    # childAssetURLs() of a library root already includes the assets inside its folders, and
+    # _collect() then walks into those folders too, so each machine arrives more than once.
+    seen, unique = set(), []
+    for label, url in out:
+        if url not in seen:
+            seen.add(url)
+            unique.append((label, url))
+    unique.sort(key=lambda x: x[0].lower())
+    return unique
 
 
 def _collect(lib, url, depth, out, where):
@@ -43,7 +50,10 @@ def _collect(lib, url, depth, out, where):
         label = ' '.join(x for x in (m.vendor, m.model) if x) or (m.description or 'Machine')
         if m.description and m.description not in label:
             label += ' (' + m.description + ')'
-        out.append(('{}  [{}]'.format(label, where), aurl.toString()))
+        url = aurl.toString()
+        # Same-named machines in different folders (cloud://KAD/ and cloud://HEB/) stay apart.
+        folder = url.split('://', 1)[-1].split('/')[0] if '/' in url.split('://', 1)[-1] else ''
+        out.append(('{}  [{}]'.format(label, where + '/' + folder if folder else where), url))
     if depth <= 0:
         return
     try:

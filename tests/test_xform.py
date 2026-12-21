@@ -463,6 +463,88 @@ class SeparateCarriageTests(unittest.TestCase):
         self.assertEqual(r(out['FM_Slide'][1]), (0, 1, 0))                # toward the fixed jaw
 
 
+class TwoPositionCarrierTests(unittest.TestCase):
+    """Self-centering vise whose carriers take the jaw in two places (A, B), jaws reversible. The
+    vise has only A (and R) seats; B comes from the carrier's FM_Bolt_B."""
+    VISE = dict(FixedJawTests.KURT, FM_JawSeat_R1=FixedJawTests.KURT['FM_JawSeat_A1'],
+                FM_JawSeat_R2=FixedJawTests.KURT['FM_JawSeat_A2'])
+    # Carrier file: jaw face toward +Y; position B's screw holes 1.5 further back from the face.
+    CAR = {'FM_Bolt': Zup((0, 0, 2), (0, 1, 0)), 'FM_Bolt_B': Zup((0, -1.5, 2), (0, 1, 0))}
+    JAW = dict(FixedJawTests.SOFT, FM_GripRev=Zup((0, 6, 7), (0, 1, 0)))
+
+    def place(self, pos, w, rev=False):
+        s = stack()
+        s['plate'] = None
+        s['jaws'] = {'urn': 'j', 'position': pos, 'reversed': rev, 'seat': nm.SEAT_STEP}
+        return X.layout(s, None, {'name': 'KSC3', 'kind': nm.VISE, 'centering': True}, self.VISE,
+                        {'name': 'jaw', 'kind': nm.HARD_JAW}, self.JAW, w, carriage_frames=self.CAR)
+
+    def test_jaws_land_the_same_and_carriers_shift(self):
+        a, b = self.place('A', 3.0), self.place('B', 3.0)
+        for role in ('jaw1', 'jaw2', 'stock'):
+            self.assertEqual(r(X.origin(a['occ'][role])), r(X.origin(b['occ'][role])))
+        for role, toward in (('carriage1', -1), ('carriage2', 1)):    # jaw 1 at +Y, jaw 2 at -Y
+            # B's holes are 1.5 further back on the carrier, so for the same jaw spot the carrier
+            # sits 1.5 closer to the centre.
+            shift = X.origin(b['occ'][role])[1] - X.origin(a['occ'][role])[1]
+            self.assertAlmostEqual(shift, 1.5 * toward)
+            # The B mounting point is right under the jaw's bolt.
+            self.assertEqual(r(X.apply(b['occ'][role], X.origin(self.CAR['FM_Bolt_B']))),
+                             r(X.origin(b['targets'][role][1])))
+        self.assertEqual(b['targets']['carriage1'][0], 'FM_Bolt_B')
+        self.assertEqual(a['targets']['carriage1'][0], 'FM_Bolt')
+
+    def test_reversed_on_either_position(self):
+        for pos in ('A', 'B'):
+            res = self.place(pos, 4.0, rev=True)
+            g = X.origin(self.JAW['FM_GripRev'])
+            g1, g2 = X.apply(res['occ']['jaw1'], g), X.apply(res['occ']['jaw2'], g)
+            self.assertAlmostEqual(abs(g1[1] - g2[1]), 4.0)
+            self.assertAlmostEqual((g1[1] + g2[1]) / 2, 0.0)
+        legacy = self.place('R', 4.0)                       # position R = A reversed: A's holes
+        self.assertEqual(legacy['targets']['carriage1'][0], 'FM_Bolt')
+
+    def test_one_position_carrier_unchanged(self):
+        car = {'FM_Bolt': self.CAR['FM_Bolt']}
+        self.assertEqual(X.carriage_bolt('A', car), 'FM_Bolt')
+        self.assertEqual(X.carriage_bolt('B', car), 'FM_Bolt')     # vise B seats, plain carrier
+        self.assertEqual(X.vise_seat_position('B', self.VISE, car), 'B')   # -> missing seat error
+        self.assertEqual(X.vise_seat_position('B', self.VISE, self.CAR), 'A')
+
+    def test_separate_carrier_on_ways_uses_the_position(self):
+        car = dict(SeparateCarriageTests.CAR, FM_Bolt_B=Zup((10, 8.7, 2), (0, 1, 0)))
+        s = stack()
+        s['plate'] = None
+        s['jaws']['position'] = 'B'
+        res = X.layout(s, None, {'name': 'DX6', 'kind': nm.VISE, 'centering': False}, SeparateCarriageTests.VISE,
+                       {'name': 'soft', 'kind': nm.SOFT_JAW}, FixedJawTests.SOFT, 3.0, carriage_frames=car)
+        g1 = X.apply(res['occ']['jaw1'], X.origin(FixedJawTests.SOFT['FM_Grip']))
+        g2 = X.apply(res['occ']['jaw2'], X.origin(FixedJawTests.SOFT['FM_Grip']))
+        self.assertAlmostEqual(abs(g1[1] - g2[1]), 3.0)
+        self.assertAlmostEqual(X.apply(res['occ']['carriage2'], (10, 10, 0))[2], 3.0)   # still on the ways
+
+    def test_rig_carrier_with_two_positions(self):
+        from qs import rig as R
+        out = R.plan(nm.CARRIAGE, {'up': (0, 0, 1), 'bolt': (0, 0, 2), 'bolt_b': (0, -1.5, 2),
+                                   'face_normal': (0, 1, 0), 'slide': (0, 0, 0)})
+        self.assertEqual(sorted(out), ['FM_Bolt', 'FM_Bolt_B', 'FM_Slide'])
+        self.assertEqual(r(out['FM_Bolt_B'][1]), (0, 1, 0))
+        self.assertEqual(nm.validate(nm.CARRIAGE, list(out)), [])
+
+    def test_names(self):
+        self.assertEqual(nm.carrier_bolt_name('A'), 'FM_Bolt')
+        self.assertEqual(nm.carrier_bolt_name('R'), 'FM_Bolt')
+        self.assertEqual(nm.carrier_bolt_name('b'), 'FM_Bolt_B')
+        self.assertEqual(nm.carrier_positions(['FM_Bolt', 'FM_Bolt_B', 'FM_Slide']), ['A', 'B'])
+        self.assertEqual(nm.vise_positions(list(self.VISE), list(self.CAR)), ['A', 'B', 'R'])
+        self.assertEqual(nm.range_keys(['A', 'B', 'R']), ['A', 'AR', 'B', 'BR', 'R'])
+        ranges = nm.parse_ranges('A 0-60, AR 50-110, B 40-100, BR 90-150')
+        self.assertEqual(nm.range_key('B', True, ranges), 'BR')
+        self.assertEqual(nm.range_key('B', False, ranges), 'B')
+        self.assertEqual(nm.range_key('B', True, {'R': (1, 2)}), 'R')   # older single reversed range
+        self.assertEqual(nm.range_key('R', True, ranges), 'R')
+
+
 class UnevenSeatTests(unittest.TestCase):
     """Self-centering vise whose seats aren't the same distance from FM_Center (e.g. lead-screw
     ends rigged as seats). The jaws must still close on the stock width, centred."""

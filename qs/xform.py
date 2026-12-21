@@ -6,8 +6,11 @@ axes and column 3 the origin, so world = M * p. Units are cm (Fusion's internal 
 layout() works out where every piece of a stack goes, from the joint-origin frames read out of
 the library files (each in its own file's coordinates):
 
-  plate   FM_PlateMount at the world origin, axes = world
-  holder  its FM_ZP_<pattern> stud on the plate receiver, turned by the stack rotation
+  adapter FM_PlateMount at the world origin, axes = world (optional: an adapter plate on the
+          pallet, under everything else)
+  plate   FM_PlateMount at the world origin, or on the adapter's spot (FM_AP_<position>)
+  holder  its FM_ZP_<pattern> stud on the plate receiver, turned by the stack rotation; with no
+          plate, its bottom point (FM_Bottom or a stud) on the adapter spot or the world origin
   jaws    FM_Bolt on the seats, slid along seat X so the grips are StockY apart
   stock   FM_Stock on jaw 1's grip, centred between the jaws, Y across the jaws, Z up
 """
@@ -83,6 +86,26 @@ def is_turned(jaws):
     return bool(jaws.get('reversed')) or jaws.get('position') == 'R'
 
 
+def carriage_bolt(position, carriage_frames):
+    """The carrier's mounting point for a jaw position: FM_Bolt_<pos> when the carrier has it,
+    else FM_Bolt (A, R, and vises whose own seats give the position)."""
+    name = nm.carrier_bolt_name(position)
+    if carriage_frames is not None and nm.find(list(carriage_frames), name) is None:
+        return nm.BOLT
+    return name
+
+
+def vise_seat_position(position, holder_frames, carriage_frames):
+    """Which of the vise's seats a jaw position uses. Its own when the vise has them; a position
+    only the carrier has (FM_Bolt_B) uses the vise's A seats: the jaws are slid onto the stock
+    from the seat anyway, so the position only changes where the carrier sits under the jaw."""
+    if nm.find(list(holder_frames), nm.seat_name(position, 1)) is not None or carriage_frames is None:
+        return position
+    if nm.find(list(carriage_frames), nm.carrier_bolt_name(position)) is None:
+        return position
+    return nm.base_position(list(holder_frames))
+
+
 def _get(frames, name, what):
     key = nm.find(list(frames), name)
     if key is None:
@@ -91,11 +114,12 @@ def _get(frames, name, what):
 
 
 def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop=0.0,
-           riser_frames=None, carriage_frames=None):
+           riser_frames=None, carriage_frames=None, adapter_frames=None):
     """Desired world transforms.
 
     Returns {'occ': {role: occurrence transform}, 'targets': {role: (fm_name, world frame of
-    that FM origin)}, 'slide': jaw slide in cm}. Roles: plate, holder, jaw1, jaw2, stock.
+    that FM origin)}, 'slide': jaw slide in cm}. Roles: adapter, plate, riser, holder, jaw1, jaw2,
+    carriage1, carriage2, stock.
 
     stock_w is what the jaws close on (stock width, or the dovetail width for dovetail jaws);
     drop is how far the stock bottom sits below the grip (the dovetail depth, else 0).
@@ -104,11 +128,24 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
     plate = stack.get('plate')
     off = stack.get('offsets') or {}
 
+    # --- adapter plate: on the pallet; whatever comes next sits on its spot
+    base = ident()                                      # where the next piece's bottom goes
+    adapter = stack.get('adapter')
+    if adapter:
+        if adapter_frames is None:
+            raise LayoutError('The stack has an adapter plate but its file was not read.')
+        mount = _get(adapter_frames, nm.PLATE_MOUNT, 'The adapter plate')
+        occ['adapter'] = inv(mount)                     # FM_PlateMount -> world origin
+        targets['adapter'] = (nm.PLATE_MOUNT, ident())
+        spot = mul(occ['adapter'], _get(adapter_frames, nm.spot_name(adapter.get('position')),
+                                        'The adapter plate'))
+        base = mul(spot, rotz(adapter.get('rotation', 0)))
+
     # --- plate and holder
     if plate_frames is not None:
         mount = _get(plate_frames, nm.PLATE_MOUNT, 'The plate')
-        occ['plate'] = inv(mount)                       # FM_PlateMount -> world origin
-        targets['plate'] = (nm.PLATE_MOUNT, ident())
+        occ['plate'] = mul(base, inv(mount))            # FM_PlateMount -> world origin / adapter spot
+        targets['plate'] = (nm.PLATE_MOUNT, base)
         recv_name = nm.receiver_name(plate['position'], plate['pattern'])
         recv = mul(occ['plate'], _get(plate_frames, recv_name, 'The plate'))
         stud_world = mul(recv, rotz(plate.get('rotation', 0)))
@@ -128,12 +165,16 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
         occ['holder'] = mul(stud_world, inv(_get(holder_frames, stud_name, holder['name'])))
         targets['holder'] = (stud_name, stud_world)
     else:
-        # No plate: the vise / fixture sits on the machine table with its bottom centre (its stud
-        # origin) on the machine origin, like a plate's FM_PlateMount.
-        stud = next((k for k in holder_frames if nm.studs([k])), None)
-        if stud is not None:
-            occ['holder'] = inv(holder_frames[stud])
-            targets['holder'] = (nm.leaf(stud), ident())
+        # No zero-point plate: the vise / fixture bolts down by its bottom point (FM_Bottom or its
+        # stud origin) on the adapter's spot, or on the machine origin like a plate's FM_PlateMount.
+        bottom = nm.bottom_point(list(holder_frames))
+        if bottom is not None:
+            occ['holder'] = mul(base, inv(holder_frames[bottom]))
+            targets['holder'] = (nm.leaf(bottom), base)
+        elif adapter:
+            raise LayoutError('{} has no bottom point to bolt onto the adapter plate. Rig it again '
+                              '(pattern "None (bolts down)" if it has no zero-point studs).'.format(
+                                  holder['name']))
         else:
             occ['holder'] = ident()
             targets['holder'] = (None, ident())
@@ -155,16 +196,18 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
     # --- jaws
     jaws = stack['jaws']
     pos = jaws['position']
-    seat1 = mul(H, _get(holder_frames, nm.seat_name(pos, 1), holder['name']))
-    if nm.find(list(holder_frames), nm.seat_name(pos, 2)) is None and carriage_frames is not None:
+    c_bolt_name = carriage_bolt(pos, carriage_frames)
+    vpos = vise_seat_position(pos, holder_frames, carriage_frames)
+    seat1 = mul(H, _get(holder_frames, nm.seat_name(vpos, 1), holder['name']))
+    if nm.find(list(holder_frames), nm.seat_name(vpos, 2)) is None and carriage_frames is not None:
         # Jaw 2 rides on a separate carriage: carriage FM_Slide on the vise ways, and the seat is
-        # where the carriage's FM_Bolt ends up (facing the fixed jaw).
+        # where the carriage's mounting point for this position ends up (facing the fixed jaw).
         ways = mul(H, _get(holder_frames, nm.SLIDE, holder['name']))
         c_slide = _get(carriage_frames, nm.SLIDE, 'The carriage')
-        c_bolt = _get(carriage_frames, nm.BOLT, 'The carriage')
+        c_bolt = _get(carriage_frames, c_bolt_name, 'The carriage')
         seat2 = mul(mul(ways, inv(c_slide)), c_bolt)
     else:
-        seat2 = mul(H, _get(holder_frames, nm.seat_name(pos, 2), holder['name']))
+        seat2 = mul(H, _get(holder_frames, nm.seat_name(vpos, 2), holder['name']))
     center = apply(H, origin(_get(holder_frames, nm.CENTER, holder['name'])))
     bolt = _get(jaw_frames, nm.BOLT, jaw['name'])
     seat_mode = jaws.get('seat', nm.SEAT_STEP)
@@ -203,13 +246,15 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
         targets[role] = (nm.BOLT, bolt_world)
 
     # Moving carriages ride with their jaws: jaw 2 only on a fixed-jaw vise, both when centering.
+    # A carrier with more than one jaw position is placed by the mounting point of the stack's
+    # position, so it sits where it really is under the jaw (the jaw lands the same either way).
     if carriage_frames is not None:
-        cb = _get(carriage_frames, nm.BOLT, 'The carriage')
+        cb = _get(carriage_frames, c_bolt_name, 'The carriage')
         movers = ('jaw1', 'jaw2') if holder.get('centering', True) else ('jaw2',)
         for j in movers:
             role = 'carriage' + j[-1]
             occ[role] = mul(bolts[j], inv(cb))
-            targets[role] = (nm.BOLT, bolts[j])
+            targets[role] = (c_bolt_name, bolts[j])
 
     # --- stock on jaw 1's grip
     grip_w = mul(occ['jaw1'], grip)
@@ -235,23 +280,23 @@ def layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w,
 
 
 def layout_stack(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop=0.0,
-                 riser_frames=None, carriage_frames=None):
+                 riser_frames=None, carriage_frames=None, adapter_frames=None):
     """layout() for one vise, or both vises of a two-vise stack (stack['plate2'])."""
     if not stack.get('plate2'):
         res = layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop,
-                     riser_frames, carriage_frames)
+                     riser_frames, carriage_frames, adapter_frames)
         res['span'] = 0.0
         return res
     if plate_frames is None:
         raise LayoutError('A two-vise stack needs a zero point plate.')
     a = layout(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop, riser_frames,
-               carriage_frames)
+               carriage_frames, adapter_frames)
     p2 = stack['plate2']
     s2 = dict(stack)
     s2['plate'] = dict(stack['plate'], position=p2['position'],
                        rotation=p2.get('rotation', stack['plate'].get('rotation', 0)))
     b = layout(s2, plate_frames, holder, holder_frames, jaw, jaw_frames, stock_w, drop, riser_frames,
-               carriage_frames)
+               carriage_frames, adapter_frames)
 
     sa, sb = a['occ']['stock'], b['occ']['stock']
     xa, ya, za = axis(sa, 0), axis(sa, 1), axis(sa, 2)
@@ -283,7 +328,7 @@ def layout_stack(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, st
 
 def place_held(res, held):
     """Move a whole laid-out stack so its held object (the 'stock' frame of the layout) lands on
-    `held`, the frame of something already in place (the part for Op 2, the raw block for Prep).
+    `held`, the frame of something already in place (the part for OP 2, the raw block for Prep).
     Returns the same shape of result without the stock entries."""
     T = mul(held, inv(res['occ']['stock']))
     occ = {k: mul(T, v) for k, v in res['occ'].items() if k != 'stock'}
@@ -296,6 +341,15 @@ def place_held(res, held):
 def flipped_frame(stock_frame, point_in_stock):
     """Frame for a held object turned left over right (about the stock's Y): origin at a point
     given in stock coordinates, X and Z reversed, Y unchanged."""
+    return held_frame(stock_frame, point_in_stock, (-1, 0, 0), (0, 1, 0), (0, 0, -1))
+
+
+def held_frame(stock_frame, point_in_stock, x, y, z):
+    """Frame for a held object: origin at a point and axes given in stock coordinates (e.g. from
+    ops.held_pose), mapped into the job."""
     o = apply(stock_frame, point_in_stock)
-    x, y, z = axis(stock_frame, 0), axis(stock_frame, 1), axis(stock_frame, 2)
-    return frame(o, tuple(-c for c in x), y, tuple(-c for c in z))
+    sx, sy, sz = axis(stock_frame, 0), axis(stock_frame, 1), axis(stock_frame, 2)
+
+    def to_job(v):
+        return tuple(v[0] * sx[k] + v[1] * sy[k] + v[2] * sz[k] for k in range(3))
+    return frame(o, to_job(x), to_job(y), to_job(z))

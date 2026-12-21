@@ -146,6 +146,26 @@ class StockModeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             o.plan_cylinder(self.LO, self.HI, o.AXIS_Z, diameter=4.0, length=2.0)   # diagonal 4.47
 
+    def test_fixed_start_box_rounds_up_and_fits(self):
+        lo, hi = (0, 0, 0), (7.62 + 0.05, 5.08 - 0.3, 2.0)          # 3.02" x 1.88" x .787"
+        s = o.fixed_start(lo, hi, o.MODE_FIX_BOX, top=0.127, round_to=0.635)   # .050 top, 1/4" step
+        self.assertAlmostEqual(s['fx'], 8.255)                       # 3.25"
+        self.assertAlmostEqual(s['fy'], 5.08)                        # 2.00"
+        self.assertAlmostEqual(s['fz'], 2.54)                        # .787 + .050 -> 1.00"
+        p = o.plan_fixed_box(lo, hi, (s['fx'], s['fy'], s['fz']), 0.127)   # the start always fits
+        self.assertAlmostEqual(p.face_top, 0.127)
+        s = o.fixed_start(lo, hi, o.MODE_FIX_BOX, top=0.127, under=0.3, round_to=0.635)
+        self.assertGreaterEqual(o.plan_fixed_box(lo, hi, (s['fx'], s['fy'], s['fz']), 0.127).face_bottom, 0.3)
+        self.assertAlmostEqual(o.fixed_start(lo, hi, o.MODE_FIX_BOX)['fx'], 7.67)   # no step: exact
+
+    def test_fixed_start_cylinder(self):
+        s = o.fixed_start(self.LO, self.HI, o.MODE_FIX_CYL, o.AXIS_X, round_to=0.5)
+        self.assertEqual((s['cdia'], s['clen']), (2.5, 4.0))         # diagonal 2.236 -> 2.5
+        s = o.fixed_start(self.LO, self.HI, o.MODE_FIX_CYL, o.AXIS_Z, top=0.05, round_to=0.5)
+        self.assertEqual((s['cdia'], s['clen']), (4.5, 1.5))         # diagonal 4.47, 1 + .05
+        o.plan_cylinder(self.LO, self.HI, o.AXIS_Z, top=0.05, diameter=s['cdia'], length=s['clen'])
+        self.assertEqual(o.fixed_start(self.LO, self.HI, o.MODE_REL_BOX), {})
+
     def test_from_solid(self):
         p = o.plan_solid(self.LO, self.HI, (-0.5, -0.25, -0.3), (4.5, 2.25, 1.2))
         self.assertTrue(close(p.size, (5.0, 2.5, 1.5)))

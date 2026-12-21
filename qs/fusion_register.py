@@ -8,6 +8,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
+from . import rig as R
 from .library import Library, LibraryError, DEFAULT_PATH
 
 ADDIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -147,6 +148,17 @@ class _Created(adsk.core.CommandCreatedEventHandler):
             adsk.core.Application.get().userInterface.messageBox(traceback.format_exc())
 
 
+def _fit_rows(box, text, chars=32):
+    """Make a read-only text box tall enough for its text, so it doesn't scroll. The row count is
+    estimated from the text: about `chars` characters fit on a row at the dialog's starting width
+    (a little under what does, since lines wrap at spaces and slashes)."""
+    rows = sum(max(1, -(-len(line) // chars)) for line in (text or '').split('\n'))
+    try:
+        box.numRows = max(1, rows)
+    except Exception:
+        pass
+
+
 def _build(cmd):
     app = adsk.core.Application.get()
     design = active_design()
@@ -169,8 +181,12 @@ def _build(cmd):
     for k, label in KIND_ITEMS:
         kind.listItems.add(label, k == guess)
     inputs.addStringValueInput('name', 'Name', existing['name'] if existing else doc.name)
-    inputs.addStringValueInput('iface', 'Jaw type',
-                               existing.get('jaw_interface', '') if existing else '')
+    iface = inputs.addStringValueInput('iface', 'Jaw type',
+                                       existing.get('jaw_interface', '') if existing else '')
+    iface.tooltip = 'Must be the same text on the vise and on the jaws that fit it.'
+    iface.tooltipDescription = ('Stack only offers jaws whose jaw type matches the vise\'s, e.g. "KSC3 125" '
+                                'on both. Case, spaces and dashes are ignored. The Check box below warns '
+                                'when nothing in the library matches.')
     grip_dd = inputs.addDropDownCommandInput('grip', 'How it grips', adsk.core.DropDownStyles.TextListDropDownStyle)
     cur_grip = nm.grip_of(existing)['type'] if existing else nm.GRIP_FLAT
     for gk, glabel in nm.GRIP_LABELS.items():
@@ -191,6 +207,7 @@ def _build(cmd):
                    'corner is sharp; the chamfer size if it is broken.')
     car = inputs.addDropDownCommandInput('carriage', 'Sliding carrier', adsk.core.DropDownStyles.TextListDropDownStyle)
     carriages = {c['name']: c['urn'] for c in lib.of_kind(nm.CARRIAGE)}
+    carriage_keys = {c['name']: c.get('joint_origins', []) for c in lib.of_kind(nm.CARRIAGE)}
     cur_car = next((n for n, u in carriages.items() if existing and existing.get('carriage') == u), '(none)')
     for lab in ['(none)'] + sorted(carriages):
         car.listItems.add(lab, lab == cur_car)
@@ -200,7 +217,9 @@ def _build(cmd):
     rng = inputs.addStringValueInput('ranges', 'Clamping range (mm)',
                                      nm.format_ranges((existing or {}).get('ranges_cm')))
     rng.tooltip = ('Per jaw position, as the vendor lists it, e.g. "A 8.3-78, R 60.3-128" '
-                   '(A = jaws forward, R = jaws reversed). For dovetail jaws this is the dovetail width.')
+                   '(A = jaws forward, R = jaws reversed). With more than one position (e.g. a carrier '
+                   'with two jaw positions), add R to a position for its reversed range: '
+                   '"A 0-60, AR 50-110, B 40-100, BR 90-150". For dovetail jaws this is the dovetail width.')
     inputs.addStringValueInput('counts', 'Jaw counts (chuck)',
                                ', '.join(str(c) for c in existing.get('jaw_counts', [])) if existing else '3')
     inputs.addValueInput('opening', 'Jaw gap when cutting (soft jaw)', 'mm',
@@ -208,10 +227,11 @@ def _build(cmd):
     inputs.addStringValueInput('notes', 'Notes', existing.get('notes', '') if existing else '')
     inputs.addTextBoxCommandInput('found', 'Joint origins', '', 6, True)
     inputs.addTextBoxCommandInput('check', 'Check', '', 4, True)
-    inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True)
+    _fit_rows(inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True), library_path())
 
     cmd.setDialogInitialSize(420, 520)
-    state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages,
+    state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages, 'lib': lib,
+             'carriage_keys': carriage_keys,
              'existing': existing is not None}
 
     on_change = _Changed(state)
@@ -239,6 +259,15 @@ def _kind(inputs):
     return next(k for k, lab in KIND_ITEMS if lab == label)
 
 
+def _rigged_jaws_on(design):
+    """Rig's Jaws mount on choice saved on the design, or None (rigged before it existed)."""
+    try:
+        attr = design.attributes.itemByName('QuickStack', 'jaws_on')
+        return attr.value if attr is not None else None
+    except Exception:
+        return None
+
+
 def _problems(inputs, state):
     """(errors, warnings) for the current dialog values."""
     kind = _kind(inputs)
@@ -264,6 +293,15 @@ def _problems(inputs, state):
                     '(no configurations) and register that.'.format(table))
     if kind in (nm.VISE, nm.CHUCK, nm.HARD_JAW, nm.SOFT_JAW) and not inputs.itemById('iface').value.strip():
         errs.append('Enter a jaw type, the same text on the vise and the jaws that fit it (e.g. "Makro-Grip 125").')
+    if state.get('lib') is not None:
+        w = state['lib'].jaw_type_warning(kind, inputs.itemById('iface').value,
+                                          doc.dataFile.id if doc.dataFile else None)
+        if w:
+            warns.append(w)
+    if kind == nm.VISE:
+        warns.extend(R.carrier_warnings(_rigged_jaws_on(design),
+                                      inputs.itemById('carriage').selectedItem.name != '(none)',
+                                      inputs.itemById('centering').value))
     if kind == nm.CHUCK:
         try:
             nm.parse_jaw_counts(inputs.itemById('counts').value)
@@ -272,11 +310,14 @@ def _problems(inputs, state):
     if kind in nm.JAWED:
         try:
             ranges = nm.parse_ranges(inputs.itemById('ranges').value)
-            seats = nm.jaw_seats(state['fm_keys'])
-            missing = [p for p in ranges if p not in seats]
+            car = inputs.itemById('carriage').selectedItem
+            car_keys = state.get('carriage_keys', {}).get(car.name) if kind == nm.VISE and car else None
+            positions = nm.vise_positions(state['fm_keys'], car_keys)
+            missing = [p for p in ranges if p not in nm.range_keys(positions)]
             if missing:
-                errs.append('Clamping range for jaw position {} but no FM_JawSeat_{}1/2 in the file. '
-                            'Re-run RigFixture to add the reversed seats.'.format(missing[0], missing[0]))
+                errs.append('Clamping range for jaw position {}, but the jaw positions here are {} '
+                            '(add R for reversed jaws, e.g. AR). A carrier\'s extra positions count once '
+                            'it is picked as the Sliding carrier.'.format(missing[0], ', '.join(positions) or 'none'))
             elif not ranges:
                 warns.append('No clamping range: jobs won\'t check that the stock fits this vise.')
         except ValueError as ex:
@@ -300,12 +341,15 @@ def _refresh(inputs, state):
     inputs.itemById('carriage').isVisible = kind == nm.VISE
     inputs.itemById('opening').isVisible = kind == nm.SOFT_JAW
     found = state['fm_keys']
-    inputs.itemById('found').text = '\n'.join(found) if found else 'No FM_ joint origins found.'
+    text = '\n'.join(found) if found else 'No FM_ joint origins found.'
+    inputs.itemById('found').text = text
+    _fit_rows(inputs.itemById('found'), text)
     errs, warns = _problems(inputs, state)
     lines = ['✖ ' + e for e in errs] + ['⚠ ' + w for w in warns]
     if not errs:
         lines.insert(0, '✔ Ready to {}.'.format('update' if state['existing'] else 'register'))
     inputs.itemById('check').text = '\n'.join(lines)
+    _fit_rows(inputs.itemById('check'), '\n'.join(lines))
 
 
 class _Changed(adsk.core.InputChangedEventHandler):

@@ -161,8 +161,8 @@ class StockRule(object):
     """How a machine sizes raw stock around an oriented part (all cm).
 
     xy      : material added on each side in X and Y
-    top     : material on top (faced off in Op 1)
-    bottom  : material below the part (what Op 2 faces off / what sits in the jaws)
+    top     : material on top (faced off in OP 1)
+    bottom  : material below the part (what OP 2 faces off / what sits in the jaws)
     round_to: stock sizes are rounded up to this increment (0 = no rounding). In X/Y the
               rounding extra is split evenly; in Z it goes to the bottom so the top facing
               depth stays what you asked for.
@@ -344,6 +344,26 @@ def plan_fixed_box(part_lo, part_hi, size, top):
     _fits(dims, (size[0], size[1], size[2] - top), 'stock')
     bottom = size[2] - dims[2] - top
     return StockShape(tuple(size), (-dims[0] / 2.0, -dims[1] / 2.0, bottom), top, bottom)
+
+
+FIXED_KEYS = {MODE_FIX_BOX: ('fx', 'fy', 'fz'), MODE_FIX_CYL: ('cdia', 'clen')}
+
+
+def fixed_start(part_lo, part_hi, mode, axis=AXIS_X, top=0.0, under=0.0, round_to=0.0):
+    """Starting sizes for Fixed size box / cylinder: the part's outer size rounded up to round_to.
+
+    Box: {'fx', 'fy', 'fz'}; Z also holds `top` (stock on top) and `under` (what must be below the
+    part, e.g. the dovetail depth), so the start always fits. Cylinder: {'cdia', 'clen'}, the bar
+    that just holds the part (standing: plus `top`). Other modes: {}."""
+    dims = [part_hi[i] - part_lo[i] for i in range(3)]
+    r = lambda v: _round_up(v, round_to)
+    if mode == MODE_FIX_BOX:
+        return {'fx': r(dims[0]), 'fy': r(dims[1]), 'fz': r(dims[2] + top + under)}
+    if mode == MODE_FIX_CYL:
+        if axis == AXIS_X:
+            return {'cdia': r(math.hypot(dims[1], dims[2])), 'clen': r(dims[0])}
+        return {'cdia': r(math.hypot(dims[0], dims[1])), 'clen': r(dims[2] + top)}
+    return {}
 
 
 def plan_cylinder(part_lo, part_hi, axis, radial=0.0, ends=0.0, top=0.0, bottom=0.0, round_to=0.0,

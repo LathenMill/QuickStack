@@ -313,6 +313,49 @@ class CarriageLibraryTests(unittest.TestCase):
             lib.register('urn:dx4', 'DX4', nm.VISE, VISE, jaw_interface='Kurt 4', carriage='urn:nope')
 
 
+class TwoPositionCarrierLibraryTests(unittest.TestCase):
+    """Self-centering vise (KSC-style) whose carriers take the jaw in two places, reversible."""
+    VISE_AR = VISE + ['FM_JawSeat_R1', 'FM_JawSeat_R2']
+
+    def setUp(self):
+        self.lib = build(os.path.join(tempfile.mkdtemp(), 'l.json'))
+        self.lib.register('urn:car', 'KSC carrier', nm.CARRIAGE, ['FM_Bolt', 'FM_Bolt_B', 'FM_Slide'])
+        self.lib.register('urn:ksc', 'KSC3', nm.VISE, self.VISE_AR, jaw_interface='125 Lang',
+                          carriage='urn:car',
+                          ranges_cm=nm.parse_ranges('A 0-60, AR 50-110, B 40-100, BR 90-150'))
+
+    def stack(self, pos, rev=False):
+        return vise_stack(fixture='urn:ksc', jaws={'urn': 'urn:jaw', 'position': pos, 'reversed': rev,
+                                                   'seat': nm.SEAT_STEP})
+
+    def test_positions_include_the_carriers(self):
+        self.assertEqual(self.lib.jaw_positions(self.lib.item('urn:ksc')), ['A', 'B', 'R'])
+        self.assertEqual(self.lib.check_stack(self.stack('B')), [])
+        self.assertEqual(self.lib.check_stack(self.stack('B', rev=True)), [])
+        self.assertTrue(self.lib.check_stack(self.stack('C')))
+
+    def test_range_per_position_and_reversal(self):
+        rng = lambda st: tuple(round(x * 10, 3) for x in self.lib.clamp_range(st))
+        self.assertEqual(rng(self.stack('A')), (0, 60))
+        self.assertEqual(rng(self.stack('A', rev=True)), (50, 110))
+        self.assertEqual(rng(self.stack('B')), (40, 100))
+        self.assertEqual(rng(self.stack('B', rev=True)), (90, 150))
+
+    def test_range_keys_checked(self):
+        with self.assertRaises(LibraryError):        # no position C on the vise or the carrier
+            self.lib.register('urn:ksc', 'KSC3', nm.VISE, self.VISE_AR, jaw_interface='125 Lang',
+                              carriage='urn:car', ranges_cm=nm.parse_ranges('C 0-60'))
+        with self.assertRaises(LibraryError):        # B only exists through the carrier
+            self.lib.register('urn:ksc2', 'KSC3 bare', nm.VISE, self.VISE_AR, jaw_interface='125 Lang',
+                              ranges_cm=nm.parse_ranges('B 40-100'))
+
+    def test_old_single_reversed_range_still_used(self):
+        self.lib.register('urn:ksc', 'KSC3', nm.VISE, self.VISE_AR, jaw_interface='125 Lang',
+                          carriage='urn:car', ranges_cm=nm.parse_ranges('A 0-60, R 50-110'))
+        self.assertEqual(tuple(round(x * 10, 3) for x in self.lib.clamp_range(self.stack('A', rev=True))),
+                         (50, 110))
+
+
 class HubHookTests(unittest.TestCase):
     def test_after_save_and_read_only(self):
         path = os.path.join(tempfile.mkdtemp(), 'l.json')

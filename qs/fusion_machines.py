@@ -8,7 +8,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
-from .library import Library, LibraryError
+from .library import Library, LibraryError, WCS_LABELS, WCS_STOCK_TOP, OP1_WCS, machine_wcs
 from .orient import StockRule
 from .fusion_register import library_path, open_library
 
@@ -61,6 +61,20 @@ def _fill(dd, labels, selected=None):
     pick = selected if selected in labels else labels[0]
     for lab in labels:
         dd.listItems.add(lab, lab == pick)
+
+
+def _label_above(children, input_id, text):
+    """A full-width label line above an input. Fusion gives the label column a fixed share of the
+    dialog's width, so long labels get cut off beside the field; a label of its own never is."""
+    t = children.addTextBoxCommandInput('lbl_' + input_id, '', text, 1, True)
+    t.isFullWidth = True
+    return t
+
+
+def _wide(inp):
+    """Make an input fill the dialog's width (its name is not shown; see _label_above)."""
+    inp.isFullWidth = True
+    return inp
 
 
 def _sel(inputs, input_id):
@@ -121,10 +135,20 @@ class _Handler(object):
                             except Exception:
                                 _ui().messageBox(traceback.format_exc(), 'QuickStack')
 
-                    hs = [Changed(), Validate(), Execute()]
+                    class Destroy(adsk.core.CommandEventHandler):
+                        def notify(self, a):
+                            # Show in 3D / Check fit open a new design, which only works once the
+                            # dialog has closed (as in Library).
+                            show = getattr(ctl, 'pending_show', None)
+                            if show:
+                                from . import fusion_preview
+                                fusion_preview.queue(*show)
+
+                    hs = [Changed(), Validate(), Execute(), Destroy()]
                     args.command.inputChanged.add(hs[0])
                     args.command.validateInputs.add(hs[1])
                     args.command.execute.add(hs[2])
+                    args.command.destroy.add(hs[3])
                     _handlers.extend(hs)
                 except Exception:
                     _ui().messageBox(traceback.format_exc(), 'QuickStack')
@@ -142,36 +166,48 @@ class MachineController(object):
         self.inputs = cmd.commandInputs
         self.lib = open_library()
         self.units = _length_units()
-        self.plates = self.lib.of_kind(nm.PLATE)
+        self.plates = self.lib.of_kind(*nm.MACHINE_PLATES)     # zero-point and adapter plates
         self.by_label = {}
 
     def build(self):
         i = self.inputs
         machines = self.lib.machine_list()
         self.by_label = {m['name']: m for m in machines}
-        dd = i.addDropDownCommandInput('machine', 'Machine', adsk.core.DropDownStyles.TextListDropDownStyle)
+        _label_above(i, 'machine', 'Machine')
+        dd = _wide(i.addDropDownCommandInput('machine', '', adsk.core.DropDownStyles.TextListDropDownStyle))
         _fill(dd, [m['name'] for m in machines] + [NEW])
-        i.addStringValueInput('name', 'Name', '')
-        grp = i.addGroupCommandInput('plates', 'Zero-point plates on this machine')
+        _label_above(i, 'name', 'Name')
+        _wide(i.addStringValueInput('name', '', ''))
+        grp = i.addGroupCommandInput('plates', 'Plates on this machine')
         for n, p in enumerate(self.plates):
             grp.children.addBoolValueInput('plate_{}'.format(n), p['name'], True, '', False)
         if not self.plates:
             grp.children.addTextBoxCommandInput('noplates', '', 'No plates registered.', 1, True)
         st = i.addGroupCommandInput('stock', 'Stock sizing for new jobs')
         c = st.children
-        for key, label in (('xy', 'Per side X/Y'), ('top', 'Top (Op 1 facing)'),
+        for key, label in (('xy', 'Per side X/Y'), ('top', 'Top (OP 1 facing)'),
                            ('bottom', 'Bottom (under part)'), ('round', 'Round stock up to')):
-            c.addValueInput(key, label, self.units, adsk.core.ValueInput.createByReal(0.0))
-        fm = i.addDropDownCommandInput('fusion_machine', 'Fusion machine', adsk.core.DropDownStyles.TextListDropDownStyle)
-        fm.tooltip = 'The machine from your Fusion machine library. Assigned to Prep, Op 1 and Op 2.'
+            _label_above(c, key, label)
+            _wide(c.addValueInput(key, '', self.units, adsk.core.ValueInput.createByReal(0.0)))
+        _label_above(i, 'fusion_machine', 'Fusion machine')
+        fm = _wide(i.addDropDownCommandInput('fusion_machine', '', adsk.core.DropDownStyles.TextListDropDownStyle))
+        fm.tooltip = 'The machine from your Fusion machine library. Assigned to Prep, OP 1 and OP 2.'
         try:
             from . import fusion_machinelib
             self.fusion_machines = fusion_machinelib.list_machines()
         except Exception:
             self.fusion_machines = []
-        i.addStringValueInput('notes', 'Notes', '')
-        i.addBoolValueInput('delete', 'Delete this machine', True, '', False)
-        self.cmd.setDialogInitialSize(400, 480)
+        _label_above(i, 'wcs_op1', 'OP 1 WCS (where new OP 1 setups put X0 Y0 Z0)')
+        dd = _wide(i.addDropDownCommandInput('wcs_op1', '', adsk.core.DropDownStyles.TextListDropDownStyle))
+        _fill(dd, [WCS_LABELS[k] for k in OP1_WCS])
+        dd.tooltip = ('Stock Top Center / Stock Bottom Center: the stock box. Pallet Top Center: the '
+                      'FM_PlateMount of the plate the stack sits on (adapter or zero-point plate), with '
+                      'its X, Y and Z. OP 2\'s WCS is picked for each job in Orient Part.')
+        _label_above(i, 'notes', 'Notes')
+        _wide(i.addStringValueInput('notes', '', ''))
+        _label_above(i, 'delete', 'Delete this machine')
+        i.addBoolValueInput('delete', '', True, '', False)
+        self.cmd.setDialogInitialSize(400, 640)
         self._load()
 
     def _current(self):
@@ -196,9 +232,11 @@ class MachineController(object):
             labels.insert(1, KEEP_MACHINE)
             cur = KEEP_MACHINE
         _fill(i.itemById('fusion_machine'), labels, cur)
+        _fill(i.itemById('wcs_op1'), [WCS_LABELS[k] for k in OP1_WCS], WCS_LABELS[machine_wcs(m)])
         i.itemById('notes').value = m.get('notes', '') if m else ''
         i.itemById('delete').value = False
         i.itemById('delete').isVisible = m is not None
+        i.itemById('lbl_delete').isVisible = m is not None
 
     def _fusion_machine_url(self):
         lab = _sel(self.inputs, 'fusion_machine')
@@ -223,9 +261,11 @@ class MachineController(object):
         plates = [p['urn'] for n, p in enumerate(self.plates) if i.itemById('plate_{}'.format(n)).value]
         rule = StockRule(i.itemById('xy').value, i.itemById('top').value,
                          i.itemById('bottom').value, i.itemById('round').value)
+        by_label = {WCS_LABELS[k]: k for k in OP1_WCS}
+        wcs = {'op1': by_label.get(_sel(i, 'wcs_op1'), WCS_STOCK_TOP)}
         saved = self.lib.save_machine(i.itemById('name').value, plates, rule,
                                       self._fusion_machine_url(), i.itemById('notes').value,
-                                      machine_id=m['id'] if m else None)
+                                      machine_id=m['id'] if m else None, wcs=wcs)
         self.lib.save()
         _ui().messageBox('Saved machine "{}" with {} plate(s).'.format(saved['name'], len(plates)),
                          'QuickStack')
@@ -234,6 +274,8 @@ class MachineController(object):
 # ------------------------------------------------------------------ Stack command
 
 ROT_LABELS = ['0°', '90°', '180°', '270°']
+_show_after_save = [False]      # the Show in 3D checkbox remembers its last setting this session
+_fit_after_save = [False]       # and so does Check fit
 
 
 class StackController(object):
@@ -245,9 +287,11 @@ class StackController(object):
         self.machines = {m['name']: m for m in self.lib.machine_list()}
         self.stacks = {}
         self.plates = {}
+        self.adapters = {}
         self.positions = {}
         self.holders = {}
         self.jaws = {}
+        self.pending_show = None    # (stack id, jaw opening cm) to show once the dialog closes
 
     # --- build
 
@@ -261,6 +305,11 @@ class StackController(object):
         _fill(i.addDropDownCommandInput('machine', 'Machine', dd), sorted(self.machines))
         i.addDropDownCommandInput('stack', 'Stack', dd)
         i.addStringValueInput('name', 'Stack name', '')
+
+        g = i.addGroupCommandInput('g_adapter', 'Adapter plate').children
+        g.addDropDownCommandInput('adapter', 'Adapter plate', dd)
+        g.addDropDownCommandInput('apos', 'Mounting spot', dd)
+        _fill(g.addDropDownCommandInput('arot', 'Rotation on adapter', dd), ROT_LABELS)
 
         g = i.addGroupCommandInput('g_plate', 'Zero-point plate').children
         g.addDropDownCommandInput('plate', 'Plate', dd)
@@ -289,8 +338,22 @@ class StackController(object):
 
         i.addStringValueInput('notes', 'Notes', '')
         i.addBoolValueInput('delete', 'Delete this stack', True, '', False)
+        show = i.addBoolValueInput('show3d', 'Show in 3D after saving', True, '', _show_after_save[0])
+        show.tooltip = ('OK saves the stack, then opens it in a new design to check it. A stack with no picture '
+                        'gets one there (Orient Part shows it under the stack list).')
+        show.tooltipDescription = ('After OK saves the stack, open it in a new design (like Library > Show '
+                                   'in 3D) with the jaws at the middle of the clamping range, to check it '
+                                   'goes together the way you want. If not, open Stack again and change it.')
+        fit = i.addBoolValueInput('checkfit', 'Check fit after saving', True, '', _fit_after_save[0])
+        fit.tooltip = 'Check fit after saving'
+        fit.tooltipDescription = ('After OK saves the stack, build it in a new design at the smallest and '
+                                  'largest jaw opening of its clamping range and look for parts that '
+                                  'overlap: a jaw sitting into its carrier, jaws or carriers running into '
+                                  'each other, a vise not sitting on its plate. Overlaps are listed and '
+                                  'shown in red (a problem) or yellow (usually a bolt or screw modelled in '
+                                  'its hole, which is normal). Takes a few seconds.')
         i.addTextBoxCommandInput('check', 'Check', '', 4, True)
-        self.cmd.setDialogInitialSize(420, 640)
+        self.cmd.setDialogInitialSize(420, 660)
         self._machine_changed()
         self._check()
 
@@ -303,9 +366,12 @@ class StackController(object):
         m = self._machine()
         self.stacks = {s['name']: s for s in self.lib.stacks_for(m['id'])}
         _fill(self.inputs.itemById('stack'), sorted(self.stacks) + [NEW])
-        plates = [self.lib.item(u) for u in m.get('plates', []) if self.lib.item(u)] \
-            or self.lib.of_kind(nm.PLATE)
-        self.plates = _named(plates)
+        # The machine's own plates; a machine that lists none offers every registered one.
+        listed = [self.lib.item(u) for u in m.get('plates', []) if self.lib.item(u)]
+        self.plates = _named([e for e in listed if e['kind'] == nm.PLATE] if listed
+                             else self.lib.of_kind(nm.PLATE))
+        self.adapters = _named([e for e in listed if e['kind'] == nm.ADAPTER] if listed
+                               else self.lib.of_kind(nm.ADAPTER))
         self.holders = _named(self.lib.of_kind(*nm.MOUNTABLE))
         _fill(self.inputs.itemById('holder'), sorted(self.holders))
         self._stack_changed()
@@ -316,6 +382,12 @@ class StackController(object):
         i.itemById('delete').isVisible = s is not None
         i.itemById('name').value = s['name'] if s else ''
         i.itemById('notes').value = s.get('notes', '') if s else ''
+        adapter = (s or {}).get('adapter') or {}
+        ae = self.lib.item(adapter.get('urn')) if adapter else None
+        _fill(i.itemById('adapter'), [NONE] + sorted(self.adapters), _label(self.adapters, ae) if ae else
+              (sorted(self.adapters)[0] if self.adapters and not s else NONE))
+        i.itemById('arot').listItems.item(nm.ROTATIONS.index(adapter.get('rotation', 0))).isSelected = True
+        self._adapter_changed(adapter)
         plate = (s or {}).get('plate') or {}
         pe = self.lib.item(plate.get('urn')) if plate else None
         _fill(i.itemById('plate'), [NONE] + sorted(self.plates), _label(self.plates, pe) if pe else
@@ -352,7 +424,14 @@ class StackController(object):
             self.jaws = _named(self.lib.jaws_for(h['urn']))
             je = self.lib.item(jaws.get('urn')) if jaws else None
             _fill(i.itemById('jaws'), sorted(self.jaws) or [NONE], _label(self.jaws, je) if je else None)
-            _fill(i.itemById('jawpos'), sorted(nm.jaw_seats(h['joint_origins'])), jaws.get('position'))
+            # Position R is the A seats with the jaws turned around: the same as A + Reversed jaws
+            # (Rig and RigFixture always put R seats on the A seats), so it isn't offered twice. A
+            # stack saved with R shows as A with Reversed jaws ticked; the library still accepts R.
+            positions = [p for p in self.lib.jaw_positions(h) if p != 'R'] or self.lib.jaw_positions(h)
+            cur = jaws.get('position')
+            if cur == 'R' and 'R' not in positions:
+                cur = 'A' if 'A' in positions else positions[0]
+            _fill(i.itemById('jawpos'), positions, cur)
             i.itemById('count').isVisible = h['kind'] == nm.CHUCK
             _fill(i.itemById('count'), [str(c) for c in h.get('jaw_counts', [2])],
                   str(jaws.get('count')) if jaws.get('count') else None)
@@ -372,7 +451,26 @@ class StackController(object):
         _fill(i.itemById('seat'), [nm.SEAT_LABELS[x] for x in seats], nm.SEAT_LABELS.get(cur))
         rev = i.itemById('reversed')
         rev.isVisible = nm.is_reversible(je['joint_origins'])
-        rev.value = bool((jaws or {}).get('reversed')) and rev.isVisible
+        rev.value = bool((jaws or {}).get('reversed') or (jaws or {}).get('position') == 'R') and rev.isVisible
+
+    def _adapter_changed(self, adapter=None):
+        """Mounting spots on the chosen adapter plate (the group is hidden with no adapters)."""
+        i = self.inputs
+        i.itemById('g_adapter').isVisible = bool(self.adapters)
+        ae = self.adapters.get(_sel(i, 'adapter'))
+        i.itemById('apos').isVisible = ae is not None
+        i.itemById('arot').isVisible = ae is not None
+        try:   # relabel when the API allows it; harmless if the name is read-only
+            i.itemById('g_plate').name = 'Zero-point plate (on the adapter)' if ae else 'Zero-point plate'
+        except Exception:
+            pass
+        if ae is None:
+            return
+        spots = nm.adapter_spots(ae['joint_origins'])
+        cur = (adapter or {}).get('position')
+        if cur not in spots:
+            cur = 'Center' if 'Center' in spots else None
+        _fill(i.itemById('apos'), spots or [NONE], cur)
 
     def _plate_changed(self, plate=None):
         """Positions on the chosen plate whose pattern the chosen holder has a stud for."""
@@ -467,6 +565,8 @@ class StackController(object):
             self._jaws_changed()
         elif inp.id == 'plate':
             self._plate_changed()
+        elif inp.id == 'adapter':
+            self._adapter_changed()
         if inp.id == 'riser':
             self._riser_changed(keep=True)
         elif inp.id == 'plate':
@@ -489,6 +589,9 @@ class StackController(object):
         cur = self.stacks.get(_sel(i, 'stack'))
         if cur:
             s['id'] = cur['id']
+        ae = self.adapters.get(_sel(i, 'adapter'))
+        s['adapter'] = {'urn': ae['urn'], 'position': _sel(i, 'apos'),
+                        'rotation': nm.ROTATIONS[ROT_LABELS.index(_sel(i, 'arot'))]} if ae else None
         pe = self.plates.get(_sel(i, 'plate'))
         pos = self.positions.get(_sel(i, 'position')) if pe else None
         s['plate'] = {'urn': pe['urn'], 'position': pos[0] if pos else None,
@@ -545,10 +648,20 @@ class StackController(object):
         if cur and i.itemById('delete').value:
             self.lib.remove_stack(cur['id'])
             self.lib.save()
+            from . import fusion_pictures
+            fusion_pictures.tidy(self.lib)
             _ui().messageBox('Deleted stack "{}".'.format(cur['name']), 'QuickStack')
             return
         saved = self.lib.save_stack(self._stack_dict())
         self.lib.save()
+        _show_after_save[0] = bool(i.itemById('show3d').value)
+        _fit_after_save[0] = bool(i.itemById('checkfit').value)
+        if _fit_after_save[0]:
+            # Check fit shows the stack in 3D too, so it takes the place of Show in 3D.
+            self.pending_show = (saved['id'], 0.0, 'fit', self.units)
+        elif _show_after_save[0]:
+            r = self.lib.clamp_range(saved)
+            self.pending_show = (saved['id'], (r[0] + r[1]) / 2.0 if r else 2 * 2.54)
         _ui().messageBox('Saved stack "{}" on {}.'.format(saved['name'], self._machine()['name']),
                          'QuickStack')
 
@@ -556,9 +669,9 @@ class StackController(object):
 # ------------------------------------------------------------------ start / stop
 
 _DEFS = [
-    (MACHINE_CMD, 'Machine', 'Set up a machine: its zero point plates and stock sizing.',
+    (MACHINE_CMD, 'Machine', 'Set up a machine: its zero-point and adapter plates and stock sizing.',
      'machine', MachineController),
-    (STACK_CMD, 'Stack', 'Save a named workholding stack (plate, vise, jaws) for a machine.',
+    (STACK_CMD, 'Stack', 'Save a named workholding stack (adapter plate, zero-point plate, vise, jaws) for a machine.',
      'stack', StackController),
 ]
 

@@ -23,6 +23,19 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(s['parent'], 'Part-100')
         self.assertEqual(s['id'], 'abc')
 
+    def test_every_ops_settings_carry(self):
+        parent = dict(PARENT, op_count=3, stack_op3='s3', op3_pose='front', op3_turn=True,
+                      op3_wcs='model_bottom', op3_offset=4)
+        s = N.build_seed(parent, 'P', True, {})
+        for k in ('op_count', 'stack_op3', 'op3_pose', 'op3_turn', 'op3_wcs', 'op3_offset'):
+            self.assertEqual(s[k], parent[k])
+
+    def test_later_setups_have_slots(self):
+        self.assertEqual(N.key_for('OP 3'), 'op3')
+        self.assertEqual(N.key_for('op6'), 'op6')
+        self.assertEqual(N.key_for('OP2 Softjaws'), 'softjaw')
+        self.assertIsNone(N.key_for('OP 7'))
+
     def test_orientation_only_when_kept(self):
         self.assertIn('orientation', N.build_seed(PARENT, 'P', True, {}))
         self.assertNotIn('orientation', N.build_seed(PARENT, 'P', False, {}))
@@ -73,5 +86,6 @@ class RenamedSetups(unittest.TestCase):
         for n, k in (('OP1', 'op1'), ('op 1', 'op1'), ('Op-2', 'op2'), ('PREP', 'prep'),
                      ('OP2 SOFTJAWS', 'softjaw'), ('Op2Softjaws', 'softjaw')):
             self.assertEqual(key_for(n), k)
-        self.assertIsNone(key_for('OP3'))
+        self.assertEqual(key_for('OP3'), 'op3')         # OP 3 .. OP 6 are QuickStack setups too
+        self.assertIsNone(key_for('OP7'))
         self.assertIsNone(key_for('Setup1'))
