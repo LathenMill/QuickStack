@@ -133,6 +133,53 @@ class PickedFaceTests(unittest.TestCase):
             ops.held_pose(PART[0], PART[1], ops.POSE_FACE)
 
 
+class TurnAndXAlongTests(unittest.TestCase):
+    def test_saved_turns(self):
+        self.assertEqual([ops.quarter_turns(v) for v in (None, False, True, 0, 90, 180, 270, 360, '90', 'x')],
+                         [0, 0, 1, 0, 1, 2, 3, 0, 1, 0])
+        self.assertEqual([ops.turn_label(q) for q in range(4)], ['0°', '90°', '180°', '270°'])
+        self.assertEqual(ops.turn_from_label('180°'), 2)
+
+    def test_turns_spin_about_z(self):
+        lo, hi = PART
+        _, x0, y0, z0, w0 = ops.held_pose(lo, hi, 'top', 0)
+        _, x2, y2, z2, w2 = ops.held_pose(lo, hi, 'top', 180)
+        self.assertEqual(r(x2) + r(y2), r(tuple(-c for c in x0)) + r(tuple(-c for c in y0)))
+        self.assertEqual(z2, z0)
+        self.assertEqual(w2, w0)
+        _, x3, y3, _, w3 = ops.held_pose(lo, hi, 'top', 270)
+        _, x1, y1, _, w1 = ops.held_pose(lo, hi, 'top', 90)
+        self.assertEqual(r(x3), r(tuple(-c for c in x1)))
+        self.assertEqual(round(w3, 9), round(w1, 9))
+        self.assertEqual(ops.held_pose(lo, hi, 'top', True)[1:4], ops.held_pose(lo, hi, 'top', 90)[1:4])
+
+    def test_x_along_sets_x_on_the_jaws(self):
+        # Flipped (OP 1 top down), X along a 45 degree edge on the top face.
+        a = 0.5 ** 0.5
+        x, y, z = ops.face_axes((0, 0, 1), x_along=(a, a, 0.0))
+        self.assertEqual(r(z), (0.0, 0.0, -1.0))
+        self.assertEqual(r(x), r((a, a, 0.0)))
+        self.assertEqual(r(ops._cross(x, y)), r(z))
+        # An edge that isn't flat on the face is laid flat; the other way round is a half turn.
+        x, y, z = ops.face_axes((0, 0, 1), x_along=(1.0, 0.0, 0.5))
+        self.assertEqual(r(x), (1.0, 0.0, 0.0))
+        xr = ops.face_axes((0, 0, 1), x_along=(-1.0, 0.0, 0.0))[0]
+        self.assertEqual(r(ops.face_axes((0, 0, 1), turn=180, x_along=(1.0, 0.0, 0.0))[0]), r(xr))
+
+    def test_x_along_straight_up_is_refused(self):
+        with self.assertRaises(ValueError):
+            ops.face_axes((0, 0, 1), x_along=(0.0, 0.01, 1.0))
+
+    def test_x_along_measured_on_the_part(self):
+        # 45 degrees on a flipped 4 x 3 x 2 block: the jaws close across its diagonal extent.
+        lo, hi = PART
+        a = 0.5 ** 0.5
+        x, y, z = ops.face_axes((0, 0, 1), x_along=(a, a, 0.0))
+        point, width = ops.held_point(x, y, z, *extents_along(corners(lo, hi), (x, y, z)))
+        self.assertAlmostEqual(width, 7.0 * a)                 # (4 + 3) / sqrt 2
+        self.assertEqual(r(point), r((0.0, 0.0, 2.3)))         # centre of the top face
+
+
 class SideOpStackTests(unittest.TestCase):
     def test_op3_stack_holds_the_part_on_its_front_side(self):
         V, J = {'name': 'MG', 'kind': nm.VISE}, {'name': 'MG jaw', 'kind': nm.HARD_JAW}

@@ -603,8 +603,19 @@ class OrientController(object):
             fs.tooltip = ('The flat face of the part that sits down on the jaws in {}.\n'
                           'A face already picked for OP 1 can\'t be picked again here: for that one use '
                           'OP 1 top down or OP 1 bottom down.'.format(qo.name(n)))
-            tn = i.addBoolValueInput(k + '_turn', 'Turn 90°', True, '', bool(self.last_rec.get(k + '_turn')))
-            tn.tooltip = 'Turn the part a quarter turn on the jaws, so they grip its other two sides.'
+            xs = i.addSelectionInput(k + '_xedge', 'X along', 'Pick a straight edge to run along the jaws')
+            xs.addSelectionFilter('LinearEdges')
+            xs.setSelectionLimits(0, 1)
+            xs.tooltip = ('Optional: a straight edge of the part that should run along the jaws (machine X) '
+                          'in {}. Leave it empty for the usual way round.\n'
+                          'Then use Turn if the part faces the wrong way. An edge already picked for OP 1 '
+                          'can\'t be picked again here.'.format(qo.name(n)))
+            tn = i.addDropDownCommandInput(k + '_turn', 'Turn', dd)
+            saved_turn = qo.quarter_turns(self.last_rec.get(k + '_turn'))
+            for q in range(4):
+                tn.listItems.add(qo.turn_label(q), q == saved_turn)
+            tn.tooltip = ('Spin the part on the jaws (counter-clockwise, seen from the spindle). 90° and 270° '
+                          'make the jaws grip its other two sides; 180° turns it end for end.')
             wd = i.addDropDownCommandInput(k + '_wcs', 'WCS', dd)
             saved_wcs = qd.op_start(n, 'wcs', self.last_rec, self.built, self.qs_cfg)
             for wk in OP2_WCS:
@@ -614,7 +625,8 @@ class OrientController(object):
                           'X, Y and Z (needs a {0} stack; without one Model Bottom Center is used).\n'
                           'Model Bottom Center: the center of the part\'s side that faces the spindle in {0} '
                           '(after the usual flip, OP 1\'s bottom).\n'
-                          'Used when the {0} setup is made; an existing one keeps its WCS.'.format(qo.name(n)))
+                          'Set when the {0} setup is made, and again whenever you change it here (until then a '
+                          'WCS you set by hand in the setup is kept).'.format(qo.name(n)))
             od = i.addDropDownCommandInput(k + '_offset', 'Offset', dd)
             saved_off = qd.op_start(n, 'offset', self.last_rec, self.built, self.qs_cfg)
             for on, label in OP2_OFFSETS:
@@ -848,30 +860,70 @@ class OrientController(object):
         item = inp.selectedItem if inp else None
         return qo.pose_from_label(item.name if item else None)
 
-    def _op_face_normal(self, key):
-        """Part-space normal of the face OP n sits on (Sits on = Face I pick), or None. A new pick
-        wins; else the one picked earlier in this dialog; else the one saved with the job (a New
-        From Job seed's is never used: it was another part's face)."""
-        cache = self.__dict__.setdefault('_face_ns', {})
-        sel = self.inputs.itemById(key + '_face')
+    _OP_PICKS = {'face': ('_face', '_face_n'), 'edge': ('_xedge', '_x_dir')}   # kind: input, saved key
+
+    def _op_pick(self, key, kind):
+        """Part-space direction of OP n's picked face normal (kind 'face', Sits on = Face I pick) or
+        X along edge ('edge'), or None. A new pick wins; else the one picked earlier in this dialog;
+        else the one saved with the job (a New From Job seed's is never used: it was another part's).
+        During Build, the picks read when it started: once the part is jointed and stacks are
+        placed, reading a pick again gives a wrong direction (OP 2 then sat on a corner of the part
+        instead of the face)."""
+        frozen = getattr(self, '_picks_frozen', None)
+        if frozen is not None:
+            return frozen.get((key, kind))
+        suffix, saved_key = self._OP_PICKS[kind]
+        cache = self.__dict__.setdefault('_op_picks', {})
+        sel = self.inputs.itemById(key + suffix)
         if sel is not None and sel.selectionCount:
-            n = self._pick_vector(sel.selection(0), 'face', self._to_part_space())
-            if n is not None:
-                cache[key] = n
-                return n
-        if key in cache:
-            return cache[key]
-        saved = None if getattr(self, 'seeded', False) else (self.last_rec or {}).get(key + '_face_n')
+            v = self._pick_vector(sel.selection(0), kind, self._to_part_space())
+            if v is not None:
+                cache[(key, kind)] = v
+                return v
+        if (key, kind) in cache:
+            return cache[(key, kind)]
+        saved = None if getattr(self, 'seeded', False) else (self.last_rec or {}).get(key + saved_key)
         return tuple(saved) if saved else None
 
-    def _missing_faces(self):
-        """Ops set to Face I pick with no face picked yet."""
-        return [qo.name(n) for n, k in self._later()
-                if self._op_pose(k) == qo.POSE_FACE and self._op_face_normal(k) is None]
+    def _op_face_normal(self, key):
+        return self._op_pick(key, 'face')
+
+    def _op_x_dir(self, key):
+        return self._op_pick(key, 'edge')
+
+    def _op_axes(self, key, o):
+        """(down, x, y, z) for OP n in OP 1 stock axes, or ValueError: the side that sits down (its
+        outward normal) and the held axes from Sits on, X along and Turn."""
+        pose = self._op_pose(key)
+        if pose == qo.POSE_FACE:
+            n = self._op_face_normal(key)
+            if n is None:
+                raise ValueError('pick the face the part sits on (Face, under Sits on)')
+            down = o.apply(n)
+        else:
+            down = qo._DOWN[pose]
+        xd = self._op_x_dir(key)
+        try:
+            ax, ay, az = qo.face_axes(down, self._op_turn(key), o.apply(xd) if xd is not None else None)
+        except ValueError as ex:
+            raise ValueError('{}; pick an edge that lies across'.format(ex))
+        return down, ax, ay, az
+
+    def _op_problems(self, o):
+        """'OP n: what to fix' for each op whose face or X along can't be used."""
+        out = []
+        for n, k in self._later():
+            try:
+                self._op_axes(k, o)
+            except ValueError as ex:
+                out.append('{}: {}.'.format(qo.name(n), ex))
+        return out
 
     def _op_turn(self, key):
+        """Turn, as quarter turns (0-3)."""
         inp = self.inputs.itemById(key + '_turn')
-        return bool(inp.value) if inp else False
+        item = inp.selectedItem if inp else None
+        return qo.turn_from_label(item.name) if item else 0
 
     def _tpl_visibility(self):
         """Each op's fields only up to the Setups count. Soft jaw template only when the OP 2 stack has
@@ -883,7 +935,7 @@ class OrientController(object):
         for n in range(2, qo.MAX_OPS + 1):
             k = qo.key(n)
             on = n <= count
-            for fid in ('stack_' + k, k + '_pose', k + '_turn', k + '_wcs', k + '_offset'):
+            for fid in ('stack_' + k, k + '_pose', k + '_xedge', k + '_turn', k + '_wcs', k + '_offset'):
                 i.itemById(fid).isVisible = on
             i.itemById(k + '_face').isVisible = on and self._op_pose(k) == qo.POSE_FACE
             i.itemById('tpl_' + k).isVisible = on and self._extra_stack(k) is not None
@@ -1243,20 +1295,20 @@ class OrientController(object):
                 except ValueError:
                     dv = None
         self.op_error = None
-        missing = self._missing_faces()
-        if missing:
-            self.op_error = '{}: pick the face the part sits on (Face, under Sits on).'.format(', '.join(missing))
+        problems = self._op_problems(o)
+        if problems:
+            self.op_error = ' '.join(problems)
             if strict:
                 raise ValueError(self.op_error)
         t = om.seat_translation(lo, plan)
         return o, plan, t, (lo, hi), msg, dv
 
-    def _face_pose(self, key, o, part_lo):
-        """held_pose for Sits on = Face I pick: (point, x, y, z, width) in OP 1 stock coordinates.
-        The part is measured tightly along the op's own axes, so an angled face works too."""
+    def _measured_pose(self, key, o, part_lo):
+        """held_pose for a picked face or X along: (point, x, y, z, width) in OP 1 stock
+        coordinates. The part is measured tightly along the op's own axes, so angled faces and
+        edges work too."""
         lo, _ = self._last_extents
-        down = o.apply(self._op_face_normal(key))            # the face's normal, OP 1 stock axes
-        ax, ay, az = qo.face_axes(down, self._op_turn(key))
+        _, ax, ay, az = self._op_axes(key, o)
         # The same axes in part space (o's rows are orthonormal: its inverse is its transpose).
         back = lambda v: tuple(sum(o.rows[r][c] * v[r] for r in range(3)) for c in range(3))
         xp, yp, zp = back(ax), back(ay), back(az)
@@ -1289,12 +1341,12 @@ class OrientController(object):
         o = self._last_o
         for n, key in self._later():
             pose = self._op_pose(key)
-            if pose == qo.POSE_FACE:
-                point, ax, ay, az, width = self._face_pose(key, o, part_lo)
+            if pose == qo.POSE_FACE or self._op_x_dir(key) is not None:
+                point, ax, ay, az, width = self._measured_pose(key, o, part_lo)
             else:
                 point, ax, ay, az, width = qo.held_pose(part_lo, part_hi, pose, self._op_turn(key))
             held = X.held_frame(S, point, ax, ay, az)
-            if pose != qo.POSE_TOP or self._op_turn(key):
+            if pose != qo.POSE_TOP or self._op_turn(key) or self._op_x_dir(key) is not None:
                 # Not the plain flip: a setup without a stack plate takes its WCS axes from this.
                 self.held_axes[key] = (X.axis(held, 0), X.axis(held, 2))
             if self._extra_stack(key):
@@ -1522,6 +1574,14 @@ class OrientController(object):
             self._dv_visibility()
         elif inp.id == 'op_count' or inp.id.endswith('_pose') or (inp.id.startswith('stack_') and inp.id != 'stack'):
             self._tpl_visibility()
+        elif inp.id.endswith('_face') and inp.id != 'face':
+            try:
+                face = adsk.core.SelectionCommandInput.cast(inp)
+                edge = self.inputs.itemById(inp.id[:-len('_face')] + '_xedge')
+                if face.selectionCount == 1 and edge is not None and edge.selectionCount == 0:
+                    edge.hasFocus = True
+            except Exception:
+                pass
         elif inp.id in ('face', 'xedge', 'mode'):
             self.turns, self.flipped = 0, False   # new picks start a fresh orientation
             if inp.id == 'face':
@@ -1584,6 +1644,7 @@ class OrientController(object):
         self._clear_cg()
 
     def execute(self):
+        self._picks_frozen = None
         try:
             res = self.compute()
         except ValueError as ex:
@@ -1597,6 +1658,9 @@ class OrientController(object):
                 _ui().messageBox('Nothing was built.\n\n{}'.format(ex), 'QuickStack')
                 return
             raise
+        # Read the picked faces and edges now, before anything moves (see _op_pick).
+        self._picks_frozen = {(k, kind): self._op_pick(k, kind) for k in qo.all_later_keys()
+                              for kind in self._OP_PICKS}
         o, plan, t, _, _, dv = res
         design, root = self.design, self.design.rootComponent
         self._clear_cg()
@@ -1695,8 +1759,9 @@ class OrientController(object):
         for k in qo.all_later_keys():
             job.update({'stack_' + k: (self._extra_stack(k) or {}).get('id'), k + '_wcs': self._op_wcs(k),
                         k + '_offset': self._op_offset(k), k + '_pose': self._op_pose(k),
-                        k + '_turn': self._op_turn(k),
-                        k + '_face_n': list(self._op_face_normal(k) or []) or None})
+                        k + '_turn': qo.TURNS[self._op_turn(k)],
+                        k + '_face_n': list(self._op_face_normal(k) or []) or None,
+                        k + '_x_dir': list(self._op_x_dir(k) or []) or None})
         # Keep what other commands saved on the job (Soft Jaws' depth, tool and gap).
         try:
             prev = json.loads(design.attributes.itemByName(ATTR, 'job').value)
@@ -1796,11 +1861,13 @@ class OrientController(object):
                 for n, k, wcs, offset in op_choices:
                     saved_off = last_rec.get(k + '_offset')
                     was = op2_offset(saved_off) if saved_off is not None else qo.default_offset(n)
+                    saved_wcs = last_rec.get(k + '_wcs')   # unknown (older job): leave the WCS alone
                     later.append(fusion_setup.later_op(
                         n, fixtures=fusion_stack.workholding_occurrences(design, k),
                         machine_url=mach_url(placed[k]) if k in placed else None,
                         soft=_soft_stack(self.lib, placed.get(k)), kept=kept.get(k, False),
                         wcs=wcs, offset=offset, offset_changed=offset != was,
+                        wcs_changed=saved_wcs is not None and op2_wcs(saved_wcs) != wcs,
                         axes=getattr(self, 'held_axes', {}).get(k)))
                 res = fusion_setup.build_setups(_app(), self.part, _top_occ(design, STOCK_NAME), fixtures,
                                                 dovetail=dv is not None,

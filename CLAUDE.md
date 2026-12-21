@@ -74,9 +74,17 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   occurrence instead. Orient still maps a body pick's click point back through the preview's
   transform (`OrientController._body_pick_item`) so validation doesn't fail.
 - `ops.py` owns the op count (OP 1 .. OP 6, a new job starts with 1) and how OP 2+ hold the part
-  (`held_pose`: which side sits down, Turn 90; Face I pick: `face_axes` + `held_point`, with
-  the part measured along those axes by Orient's `_extents`, the face saved in part space). OP 1 top down without a turn must stay exactly
+  (`held_pose`: which side sits down, Turn in quarter turns; Face I pick or an X along edge:
+  `face_axes` + `held_point`, with the part measured along those axes by Orient's `_extents`, the
+  face and edge saved in part space). OP 1 top down without a turn must stay exactly
   `xform.flipped_frame`, so existing OP 2 stacks are kept on re-orient. Soft Jaws only handles that pose.
+- A face picked in a dialog, read again after execute has changed the model (part jointed, stacks
+  placed), gives a wrong direction. Read picks once at the start of execute (Orient freezes each
+  op's Face and X along in `_picks_frozen`).
+- A setup's WCS orientation 'Coordinate system' pins the origin to that coordinate system's origin
+  (a model / stock box point is ignored). For axes not square to the job (a stack tilted onto an
+  angled face) use 'Z axis & X axis' with flat faces whose normals run along them
+  (`fusion_setup._orient_faces`), as you would pick by hand.
 - Setups are found by name ignoring case and spaces (`fusion_setup.find_setup`): QuickStack names
   them 'OP 1' / 'OP 2' since 0.41, older jobs have 'Op 1' / 'Op 2'.
 - Startup log: `$TMPDIR/QuickStack_startup.log`. Step log for New Job / Orient (last step before a

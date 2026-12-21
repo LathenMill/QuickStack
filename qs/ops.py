@@ -27,7 +27,7 @@ POSE_DEFAULT = POSE_TOP
 _DOWN = {POSE_TOP: (0, 0, 1), POSE_BOTTOM: (0, 0, -1),
          POSE_FRONT: (0, -1, 0), POSE_BACK: (0, 1, 0),
          POSE_LEFT: (-1, 0, 0), POSE_RIGHT: (1, 0, 0)}
-# The part direction the jaws grip across (the held frame's Y), before Turn 90.
+# The part direction the jaws grip across (the held frame's Y), before any Turn.
 _ACROSS = {POSE_TOP: (0, 1, 0), POSE_BOTTOM: (0, 1, 0),
            POSE_FRONT: (0, 0, 1), POSE_BACK: (0, 0, 1),
            POSE_LEFT: (0, 1, 0), POSE_RIGHT: (0, 1, 0)}
@@ -97,26 +97,56 @@ def pose_from_label(label):
     return next((k for k, lab in POSES if lab == label), POSE_DEFAULT)
 
 
+TURNS = (0, 90, 180, 270)          # Turn: degrees about the op's Z, counter-clockwise from above
+
+
+def quarter_turns(value):
+    """Quarter turns (0-3) from a saved Turn: degrees, or True / False from before Turn had
+    four choices (Turn 90 ticked = 1)."""
+    if value is True:
+        return 1
+    if value in (None, False):
+        return 0
+    try:
+        return (int(round(float(value) / 90.0))) % 4
+    except (TypeError, ValueError):
+        return 0
+
+
+def turn_label(q):
+    return '{}°'.format(TURNS[q % 4])
+
+
+def turn_from_label(label):
+    return next((k for k, t in enumerate(TURNS) if turn_label(k) == label), 0)
+
+
+def _turned(x, y, z, q):
+    """(x, y) turned q quarter turns about z: each turn takes x to y and y to -x."""
+    for _ in range(q % 4):
+        x, y = y, tuple(-c for c in x)
+    return x, y, z
+
+
 def _cross(a, b):
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
-def held_pose(lo, hi, which=POSE_DEFAULT, turn=False):
+def held_pose(lo, hi, which=POSE_DEFAULT, turn=0):
     """Where an op's stack holds the part, in OP 1's stock coordinates.
 
     lo, hi: the part's box corners in the stock frame. Returns (point, x, y, z, width):
     point = center of the side that sits down; z = from the jaws up into the part (toward the
     spindle in that op); y = across the jaws; x = y cross z; width = the part's size across the
-    jaws. OP 1 top down, no turn, is the classic flip: X and Z reversed, Y unchanged."""
+    jaws. OP 1 top down, no turn, is the classic flip: X and Z reversed, Y unchanged. turn:
+    quarter turns about z (True = 1)."""
     which = pose(which)
     if which == POSE_FACE:
         raise ValueError('held_pose is for the box sides; a picked face uses face_axes and held_point.')
     d = _DOWN[which]
     z = tuple(-c for c in d)
     y = _ACROSS[which]
-    if turn:
-        y = _cross(z, y)                    # a quarter turn about z
-    x = _cross(y, z)
+    x, y, z = _turned(_cross(y, z), y, z, quarter_turns(turn))
     mid = [(lo[k] + hi[k]) / 2.0 for k in range(3)]
     point = tuple(hi[k] if d[k] > 0 else lo[k] if d[k] < 0 else mid[k] for k in range(3))
     width = sum(abs(y[k]) * (hi[k] - lo[k]) for k in range(3))
@@ -134,23 +164,30 @@ def _unit(v):
     return tuple(c / n for c in v)
 
 
-def face_axes(down, turn=False):
-    """Held-frame axes (x, y, z) for a part sitting on a picked face, in OP 1's stock axes.
+def face_axes(down, turn=0, x_along=None):
+    """Held-frame axes (x, y, z) for a part sitting on a side, in OP 1's stock axes.
 
-    down: the face's outward normal (it points down onto the jaws). z = into the part. Across
-    the jaws (y) runs the way OP 1's Y lies in the face, or OP 1's Z when the face is square to Y,
-    the same as the named sides give: a picked box side matches its named pose."""
+    down: the outward normal of the side that sits down (it points down onto the jaws). z = into
+    the part. x_along (optional, an X along edge): X runs along it, laid flat on the jaws;
+    ValueError when it runs straight up and down. Without it, across the jaws (y) runs the way
+    OP 1's Y lies in the face, or OP 1's Z when the face is square to Y, the same as the named
+    sides give: a picked box side matches its named pose. Then turn quarter turns about z."""
     z = tuple(-c for c in _unit(down))
 
     def flat(v):                      # v with its z part taken out
         k = _dot(v, z)
         return tuple(v[i] - k * z[i] for i in range(3))
-    py, pz = flat((0.0, 1.0, 0.0)), flat((0.0, 0.0, 1.0))
-    y = _unit(py if _dot(py, py) >= _dot(pz, pz) - 1e-9 else pz)
-    if turn:
-        y = _cross(z, y)
-    x = _cross(y, z)
-    return x, y, z
+    if x_along is not None:
+        fx = flat(x_along)
+        if _dot(fx, fx) < 0.0025 * _dot(x_along, x_along):     # within ~3 degrees of z
+            raise ValueError('the X along edge runs straight up from the jaws')
+        x = _unit(fx)
+        y = _cross(z, x)
+    else:
+        py, pz = flat((0.0, 1.0, 0.0)), flat((0.0, 0.0, 1.0))
+        y = _unit(py if _dot(py, py) >= _dot(pz, pz) - 1e-9 else pz)
+        x = _cross(y, z)
+    return _turned(x, y, z, quarter_turns(turn))
 
 
 def held_point(x, y, z, lo, hi):

@@ -568,13 +568,15 @@ def _work_offset(setup, n, notes):
         notes.append('Work offset {} not set (Fusion kept {}).'.format(offset_label(n), _current(p)))
 
 
-def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None):
+def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None, part=None):
     """A new setup's WCS and Part Attach Point. Attach point: where the stack sits on the machine.
     WCS by choice: Pallet Top Center (there too), Stock Top / Bottom Center (OP 1), or Model Bottom
     Center (OP 2, flip True: the face sitting down on the jaws). With a stack, the WCS axes are
     always its plate's. Pallet with no stack plate falls back to Stock Top Center on OP 1 and Model
     Bottom Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
-    (not the plain flip), used when there's no stack plate."""
+    (not the plain flip), used when there's no stack plate. A stack or part that isn't square to
+    the job (a picked angled face) takes its WCS axes from its own faces (part: the Part
+    occurrence, for that case)."""
     jo = stack_base_origin(groups) if groups else None
     if jo is not None:
         _remember_pallet(design, setup.name, _attach_at(setup, jo, notes), ATTACH_ATTR)
@@ -593,9 +595,10 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None)
     # stack is turned over left over right: X reversed). No stack: the job's axes, flipped left
     # over right for OP 2. The box point is picked after the axes, so it's in the WCS's own frame:
     # OP 2's 'bottom' is the face sitting down on the jaws.
-    if jo is not None and _orient_to(setup, jo, notes, design.rootComponent if design else None):
+    if jo is not None and _orient_to(setup, jo, notes, design.rootComponent if design else None, groups):
         _remember_pallet(design, setup.name, True, AXES_ATTR)
-    elif flip and axes is not None and _orient_axes(setup, axes[0], axes[1], notes, root):
+    elif flip and axes is not None and _orient_axes(setup, axes[0], axes[1], notes, root,
+                                                    occs=[part] if part is not None else None):
         pass
     else:
         if flip:
@@ -605,18 +608,84 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None)
     _origin_box(setup, origin, side, notes)
 
 
-def _orient_to(setup, jo, notes, root=None):
+def _orient_to(setup, jo, notes, root=None, groups=None):
     """WCS axes = this joint origin's, leaving the origin to the box point. ('Coordinate system'
     orientation would also move the origin onto the joint origin.) Stack plates sit square to the
     job, so each plate axis is a job construction axis, maybe reversed: 'Z axis & X axis' with
-    flips. False, and nothing changed, when the plate isn't square or Fusion won't take it."""
+    flips. A plate that isn't square (a stack tilted onto an angled face) uses faces of the stack
+    (groups) instead. False, and nothing changed, when Fusion won't take it."""
     a = jo.transform.asArray()
-    return _orient_axes(setup, (a[0], a[4], a[8]), (a[2], a[6], a[10]), notes, root, 'the stack plate')
+    return _orient_axes(setup, (a[0], a[4], a[8]), (a[2], a[6], a[10]), notes, root, 'the stack plate',
+                        occs=groups)
 
 
-def _orient_axes(setup, x, z, notes, root=None, what='the part\'s side'):
+def _plane_faces(occs):
+    """Flat faces of these occurrences and everything in them (in the job's coordinates)."""
+    out, todo = [], list(occs or [])
+    while todo:
+        occ = todo.pop()
+        try:
+            for b in occ.bRepBodies:
+                for f in b.faces:
+                    if f.geometry.surfaceType == adsk.core.SurfaceTypes.PlaneSurfaceType:
+                        out.append(f)
+            todo.extend(occ.childOccurrences)
+        except Exception:
+            pass
+    return out
+
+
+def _face_along(faces, v):
+    """(face, flip) for a flat face whose normal runs along v, or (None, False). A face facing
+    along v is preferred; one facing against it is used flipped."""
+    back = None
+    for f in faces:
+        try:
+            ok, n = f.evaluator.getNormalAtPoint(f.pointOnFace)
+        except Exception:
+            continue
+        if not ok:
+            continue
+        d = n.x * v[0] + n.y * v[1] + n.z * v[2]
+        if d > 0.9999:
+            return f, False
+        if d < -0.9999 and back is None:
+            back = f
+    return back, back is not None
+
+
+def _orient_faces(setup, x, z, occs, notes, what):
+    """WCS axes along x and z (in the job) for something not square to the job: 'Z axis & X
+    axis' with a flat face of occs whose normal runs along each (the way you'd pick them by
+    hand). False, and nothing changed, when no such faces are found or Fusion won't take them."""
+    faces = _plane_faces(occs)
+    fz, flip_z = _face_along(faces, z)
+    fx, flip_x = _face_along(faces, x)
+    if fz is None or fx is None:
+        notes.append('WCS axes: {} isn\'t square to the job and has no flat faces along its Z and X; '
+                     'pick the WCS axes by hand.'.format(what))
+        return False
+    before = setup.parameters.itemByName('wcs_orientation_mode').expression
+    err = (_set_choice(setup, ['wcs_orientation_mode'], ['axeszx'])
+           or _assign_param(setup, 'wcs_orientation_axisZ', [fz])
+           or _assign_param(setup, 'wcs_orientation_axisX', [fx]))
+    if err:
+        notes.append('WCS axes from {}: {}'.format(what, err))
+        try:
+            setup.parameters.itemByName('wcs_orientation_mode').expression = before
+        except Exception:
+            pass
+        return False
+    _set_bool_checked(setup, ['wcs_orientation_flipZ'], flip_z, 'WCS flip Z', notes)
+    _set_bool_checked(setup, ['wcs_orientation_flipX'], flip_x, 'WCS flip X', notes)
+    trail.step('setups: {} WCS axes from faces of {}'.format(setup.name, what))
+    return True
+
+
+def _orient_axes(setup, x, z, notes, root=None, what='the part\'s side', occs=None):
     """WCS axes = these X and Z directions (in the job), as job construction axes with flips.
-    False, and nothing changed, when they aren't square to the job or Fusion won't take them."""
+    Not square to the job: from flat faces of occs along them (_orient_faces). False, and
+    nothing changed, when that can't be done or Fusion won't take them."""
     if root is None:
         from .fusion_register import active_design
         d = active_design()
@@ -624,6 +693,8 @@ def _orient_axes(setup, x, z, notes, root=None, what='the part\'s side'):
     zi, zs = nm.square_axis(tuple(z))
     xi, xs = nm.square_axis(tuple(x))
     if root is None or zi is None or xi is None or zi == xi:
+        if root is not None and occs:
+            return _orient_faces(setup, x, z, occs, notes, what)
         notes.append('WCS axes: {} isn\'t square to the job; the job\'s axes are used.'.format(what))
         return False
     axes = (root.xConstructionAxis, root.yConstructionAxis, root.zConstructionAxis)
@@ -697,7 +768,7 @@ def _repoint_wcs(setup, groups, notes):
         trail.step('setups: {} WCS axes from the new stack'.format(setup.name))
         box = setup.parameters.itemByName('wcs_origin_boxPoint')
         keep = box.expression if box is not None else None
-        if _orient_to(setup, jo, notes, design.rootComponent) and keep:
+        if _orient_to(setup, jo, notes, design.rootComponent, groups) and keep:
             try:
                 setup.parameters.itemByName('wcs_origin_boxPoint').expression = keep   # same side, new axes
             except Exception as ex:
@@ -928,13 +999,14 @@ def _job_template(cam, setup, key, notes):
 
 
 def later_op(n, fixtures=None, machine_url=None, soft=False, kept=False, wcs=OP2_WCS_DEFAULT,
-             offset=None, offset_changed=False, axes=None):
+             offset=None, offset_changed=False, axes=None, wcs_changed=False):
     """What build_setups needs for OP n (n >= 2). axes: (x, z) of the part's pose in the job when
-    it sits on a side rather than the plain flip (None for the flip)."""
+    it sits on a side rather than the plain flip (None for the flip). wcs_changed / offset_changed:
+    Orient's choice differs from the one saved with the job, so an existing setup gets it again."""
     return {'n': n, 'key': qo.key(n), 'name': qo.name(n), 'fixtures': fixtures, 'machine_url': machine_url,
             'soft': soft, 'kept': kept, 'wcs': wcs,
             'offset': offset if offset is not None else qo.default_offset(n),
-            'offset_changed': offset_changed, 'axes': axes}
+            'offset_changed': offset_changed, 'axes': axes, 'wcs_changed': wcs_changed}
 
 
 def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
@@ -943,7 +1015,7 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
     """Create or update Prep (dovetail jobs), OP 1, and OP 2 .. OP n (`later`, from later_op).
     Returns {name: notes}. op1_wcs: the machine's OP 1 WCS choice; each later op has the job's
     WCS choice (library.WCS_*). Work offsets: OP 1 is G54; a later op gets its offset when it's
-    made or when Orient's choice changed. Setups past op_count are left alone (they may have
+    made or when Orient's choice changed, and so does its WCS. Setups past op_count are left alone (they may have
     toolpaths), with a note."""
     trail.step('setups: opening Manufacture')
     cam = _cam(app)
@@ -1044,7 +1116,14 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
             _put_before(setup, later_names[op['n'] - 1:] + [SOFTJAW_SETUP_NAME], cam, notes)
             trail.step('setups: {} stock and WCS'.format(name))
             _previous_stock(setup, notes)
-            _place_wcs(setup, op['wcs'], op['fixtures'], True, notes, design, root, axes=op.get('axes'))
+            _place_wcs(setup, op['wcs'], op['fixtures'], True, notes, design, root, axes=op.get('axes'),
+                       part=part)
+        elif op['wcs_changed']:
+            # Like the offset: changing the choice in Orient resets an existing setup's WCS (and
+            # Part Attach Point); left alone, a WCS set by hand is kept.
+            trail.step('setups: {} WCS changed in Orient, set again'.format(name))
+            _place_wcs(setup, op['wcs'], op['fixtures'], True, notes, design, root, axes=op.get('axes'),
+                       part=part)
         else:
             trail.step('setups: {} stock and WCS kept as they are'.format(name))
         if new or op['offset_changed']:
