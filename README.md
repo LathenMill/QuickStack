@@ -20,7 +20,7 @@ New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup,
 | Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
 | Soft Jaws | Cut OP 2's soft jaw blanks: zero-clearance pocket from the part, relief corners for the chosen end mill |
 | Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them |
-| Settings | Jobs folder (Fusion), shared library location (disk), dovetail prep template |
+| Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode), dovetail prep template |
 | Help | Opens this guide (help/index.html) in a docked panel |
 
 ## Joint origins (each with Z pointing up as the part sits in use)

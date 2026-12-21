@@ -7,7 +7,8 @@ import traceback
 import adsk.core
 
 from .fusion_register import load_config, save_config, library_path
-from .library import DEFAULT_PATH
+from .library import DEFAULT_PATH, OP2_WCS, WCS_LABELS, OP2_OFFSETS
+from . import defaults as qd
 
 CMD_ID = 'QuickStack_Settings'
 _handlers = []
@@ -32,8 +33,11 @@ class _Controller(object):
 
     def build(self):
         i = self.inputs
+        # Every group starts closed: open the one you want to change.
         # 1. Where jobs go
-        g = i.addGroupCommandInput('g_jobs', 'Where jobs are saved').children
+        grp = i.addGroupCommandInput('g_jobs', 'Where jobs are saved')
+        grp.isExpanded = False
+        g = grp.children
         g.addBoolValueInput('local_jobs', 'On this computer (never the cloud)', True, '',
                             bool(self.cfg.get('local_jobs')))
         g.addTextBoxCommandInput('local', 'Folder', self.cfg.get('local_folder') or 'No folder chosen', 2, True)
@@ -43,7 +47,9 @@ class _Controller(object):
         g.addTextBoxCommandInput('jobs', 'Cloud folder', _folder_label(self.cfg), 2, True)
         g.addBoolValueInput('use_active', 'Use the folder open in the Data Panel', False, '', False)
         # 2. Where the library lives
-        g = i.addGroupCommandInput('g_libwhere', 'Where the library is kept').children
+        grp = i.addGroupCommandInput('g_libwhere', 'Where the library is kept')
+        grp.isExpanded = False
+        g = grp.children
         g.addBoolValueInput('hub_library', 'In Fusion (a hub folder every computer can reach)', True, '',
                             bool(self.cfg.get('hub_library')))
         g.addTextBoxCommandInput('hub', 'Hub folder', self.cfg.get('hub_library_folder_name') or 'No folder chosen',
@@ -54,7 +60,9 @@ class _Controller(object):
         g.addTextBoxCommandInput('note', '', 'On disk: pick a folder every programming PC can see (OneDrive '
                                              'or SharePoint). Your current library is copied there if that '
                                              'folder has none yet.', 3, True)
-        # 3. Advanced
+        # 3. What New Job, New From Job and Orient Part start with
+        self._build_defaults(i)
+        # 4. Advanced
         adv = i.addGroupCommandInput('g_adv', 'Advanced')
         adv.isExpanded = False
         g = adv.children
@@ -69,6 +77,52 @@ class _Controller(object):
                                                      'stacks are built from these copies. Fixtures you use '
                                                      'online are saved automatically.', 3, True)
         self.cmd.setDialogInitialSize(460, 640)
+
+    def _build_defaults(self, i):
+        from .fusion_job import SRC_BY_KEY, MODE_DOWN, MODE_UP
+        from .orient import MODE_LABELS
+        d = qd.get(self.cfg)
+        grp = i.addGroupCommandInput('g_defaults', 'Defaults')
+        grp.isExpanded = False
+        g = grp.children
+        dd = adsk.core.DropDownStyles.TextListDropDownStyle
+        self.def_items = {}
+
+        def heading(key, text):
+            g.addTextBoxCommandInput('def_h_' + key, '', '<b>{}</b>'.format(text), 1, True)
+
+        def drop(key, label, items, now, tip):
+            inp = g.addDropDownCommandInput('def_' + key, label, dd)
+            for k, text in items:
+                inp.listItems.add(text, k == now)
+            inp.tooltip = tip
+            self.def_items[key] = dict((text, k) for k, text in items)
+
+        g.addTextBoxCommandInput('def_note', '', 'What New Job, New From Job and Orient Part start '
+                                                 'with. A job you already built keeps its own choices.', 2, True)
+        heading('newjob', 'New Job')
+        drop('part_from', 'Part from', [(k, SRC_BY_KEY[k]) for k in qd.PART_FROM], d['part_from'],
+             'New Job: where the part comes from.')
+        heading('newfrom', 'New From Job')
+        drop('newfrom_part_from', 'Part from', [(k, SRC_BY_KEY[k]) for k in qd.NEWFROM_PART_FROM],
+             d['newfrom_part_from'], 'New From Job: where the new part comes from.')
+        heading('orient', 'Orient Part')
+        drop('face_is', 'Face is', [(qd.FACE_DOWN, MODE_DOWN), (qd.FACE_UP, MODE_UP)], d['face_is'],
+             'Orient Part: whether the face you pick sits down on the jaws or faces up to the spindle.')
+        drop('op2_wcs', 'OP 2 WCS', [(k, WCS_LABELS[k]) for k in OP2_WCS], d['op2_wcs'],
+             'Orient Part: where the OP 2 setup puts X0 Y0 Z0.')
+        drop('op2_offset', 'OP 2 offset', list(OP2_OFFSETS), d['op2_offset'],
+             'Orient Part: work offset for OP 2. OP 1 is always G54.')
+        drop('stock_mode', 'Stock mode', list(MODE_LABELS), d['stock_mode'],
+             'Orient Part: how the stock is sized.')
+
+    def _read_defaults(self):
+        out = {}
+        for key, by_text in self.def_items.items():
+            item = self.inputs.itemById('def_' + key).selectedItem
+            if item is not None and item.name in by_text:
+                out[key] = by_text[item.name]
+        self.cfg['defaults'] = qd.get({'defaults': out})
 
     def changed(self, inp):
         app = adsk.core.Application.get()
@@ -135,6 +189,7 @@ class _Controller(object):
             elif os.path.exists(target):
                 msgs.append('Using the library already in {}.'.format(self.new_lib_dir))
             self.cfg['library_path'] = target
+        self._read_defaults()
         save_config(self.cfg)
         if self.inputs.itemById('offline_sync').value:
             from . import fusion_fixcache
@@ -202,7 +257,9 @@ def start(panel, resources):
     from .fusion_ui import clear_command
     clear_command(ui, CMD_ID)
     cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
-        CMD_ID, 'Settings', 'Jobs folder and shared library location.', os.path.join(resources, 'settings'))
+        CMD_ID, 'Settings', 'Where jobs and the library are saved, and what New Job, New From Job and '
+                            'Orient Part start with.',
+        os.path.join(resources, 'settings'))
     h = _Created()
     cd.commandCreated.add(h)
     _handlers.append(h)

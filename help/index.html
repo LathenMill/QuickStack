@@ -231,12 +231,14 @@
   </div>
 </details>
 <details>
-  <summary><img src="../resources/settings/32x32.png" alt="">Where jobs and the library are saved <span class="why">Settings</span></summary>
+  <summary><img src="../resources/settings/32x32.png" alt="">Where jobs and the library are saved, and defaults <span class="why">Settings</span></summary>
   <div class="body">
+    <p>Every section starts closed: click the one you want to change.</p>
     <ul>
       <li><b>Where jobs are saved</b>: tick <i>On this computer</i> and choose a folder to keep jobs off the cloud (fixtures are copied into the job and it's exported as <code>.f3d</code> after every step; reopen with File → Open → Open from my computer). Otherwise jobs are saved to the <b>Cloud folder</b>: open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>.</li>
       <li><b>Where the library is kept</b>: tick <i>In Fusion</i> and pick a hub folder (open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>). It's uploaded there as <code>QuickStack library.json</code>, and every computer pointing at that folder shares it; offline, the last downloaded copy is used read-only. Or keep it <b>on disk</b> in a folder every programming PC syncs.</li>
-      <li><b>Advanced</b> (collapsed): the <b>Dovetail prep template</b> (<code>.f3dhsm-template</code>; ops are recognised by strategy and tool), <b>Generate template toolpaths</b>, and <b>Save fixtures for offline</b> (with Fusion online, saves a copy of every library fixture on this computer so stacks can be built offline).</li>
+      <li><b>Defaults</b>: what the dialogs start with, so you don't have to change them every job. For <b>New Job</b>: <b>Part from</b>. For <b>New From Job</b>: its own <b>Part from</b> (a file, the open design or a Data Panel design; it always copies the part). For <b>Orient Part</b>: <b>Face is</b> (sits down on the jaws or points up at the spindle), <b>OP 2 WCS</b>, <b>OP 2 offset</b> (G55 to G59) and <b>Stock mode</b>. You can still change any of them in the dialog. A job you've already built keeps its own choices when you run Orient again, and New From Job uses the parent job's.</li>
+      <li><b>Advanced</b>: the <b>Dovetail prep template</b> (<code>.f3dhsm-template</code>; ops are recognised by strategy and tool), <b>Generate template toolpaths</b>, and <b>Save fixtures for offline</b> (with Fusion online, saves a copy of every library fixture on this computer so stacks can be built offline).</li>
     </ul>
     <p>Settings are saved only when you click OK.</p>
   </div>

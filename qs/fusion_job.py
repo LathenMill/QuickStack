@@ -68,6 +68,7 @@ NOTE_COPY = 'The customer model is copied into a new job; the original is never 
 NOTE_HERE = ('Works in this design, no copy: its bodies move into a Part component, then stock, '
              'workholding and setups are added and saved here.')
 SRC_PANEL = 'A design in the Data Panel folder (a copy)'
+SRC_BY_KEY = {'file': SRC_FILE, 'open': SRC_OPEN, 'here': SRC_HERE, 'panel': SRC_PANEL}  # Settings > Defaults
 IMPORT_FILTER = ('CAD files (*.step;*.stp;*.STEP;*.STP;*.iges;*.igs;*.IGES;*.IGS;*.sat;*.SAT;*.smt;*.SMT;'
                  '*.f3d;*.F3D);;All files (*.*)')
 # Fusion's add-in API imports these straight from disk (no cloud). Anything else (SolidWorks, Parasolid,
@@ -86,8 +87,11 @@ class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
             i = cmd.commandInputs
             dd = adsk.core.DropDownStyles.TextListDropDownStyle
             src = i.addDropDownCommandInput('source', 'Part from', dd)
-            for k, lab in enumerate((SRC_FILE, SRC_OPEN, SRC_HERE, SRC_PANEL)):
-                src.listItems.add(lab, k == 0)
+            from .fusion_register import load_config
+            from . import defaults as qd
+            start = SRC_BY_KEY[qd.get(load_config())['part_from']]
+            for lab in (SRC_FILE, SRC_OPEN, SRC_HERE, SRC_PANEL):
+                src.listItems.add(lab, lab == start)
             src.tooltip = ('A copy keeps the customer file as it was. "Work in it" turns the open design '
                            'itself into the job: use it for a part you modelled and want to program in '
                            'the same file.')
@@ -97,8 +101,9 @@ class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
                 pick.listItems.add(lab, k == 0)
             if not files:
                 pick.listItems.add('(no designs in the open Data Panel folder)', True)
-            pick.isVisible = False
-            i.addTextBoxCommandInput('note', '', NOTE_COPY, 4, True)
+            pick.isVisible = start == SRC_PANEL
+            i.addTextBoxCommandInput('note', '', NOTE_HERE if start == SRC_HERE else NOTE_COPY,
+                                     6 if start == SRC_HERE else 4, True)
             cmd.setDialogInitialSize(350, 280)
             state = {'files': dict(files)}
 
@@ -441,8 +446,12 @@ class OrientController(object):
         face.setSelectionLimits(0, 1)
         mode = i.addDropDownCommandInput('mode', 'Face is', dd)
         mode.tooltip = 'Whether the picked face sits down on the jaws or faces up to the spindle.'
-        mode.listItems.add(MODE_DOWN, True)
-        mode.listItems.add(MODE_UP, False)
+        from .fusion_register import load_config
+        from . import defaults as qd
+        self.qs_cfg = load_config()
+        face_up = qd.get(self.qs_cfg)['face_is'] == qd.FACE_UP      # Settings > Defaults
+        mode.listItems.add(MODE_DOWN, not face_up)
+        mode.listItems.add(MODE_UP, face_up)
         edge = i.addSelectionInput('xedge', 'X along', 'Pick a straight edge to run along machine X')
         edge.addSelectionFilter('LinearEdges')
         edge.setSelectionLimits(0, 1)
@@ -459,6 +468,7 @@ class OrientController(object):
         # only: the job is still built as new).
         last = self.design.attributes.itemByName(ATTR, 'job') or self.design.attributes.itemByName(ATTR, 'seed')
         self.seeded = last is not None and last.name == 'seed'
+        self.built = last is not None and last.name == 'job'
         self.saved_o = None
         if last:
             try:
@@ -555,7 +565,7 @@ class OrientController(object):
         tpl_dd('op1', 'Ops')
         i.addDropDownCommandInput('stack_op2', 'OP 2', dd).tooltip = 'OP 2 stack (holds the part after the flip)'
         wd = i.addDropDownCommandInput('op2_wcs', 'WCS', dd)
-        saved_wcs = op2_wcs((self.last_rec or {}).get('op2_wcs'))
+        saved_wcs = qd.start_value('op2_wcs', self.last_rec, self.built, self.qs_cfg)
         for k in OP2_WCS:
             wd.listItems.add(WCS_LABELS[k], k == saved_wcs)
         wd.tooltip = ('Where the OP 2 setup puts X0 Y0 Z0.\n'
@@ -564,7 +574,7 @@ class OrientController(object):
                       'Model Bottom Center: the center of the part\'s bottom, which faces up after the flip.\n'
                       'Used when the OP 2 setup is made; an existing OP 2 keeps its WCS.')
         od = i.addDropDownCommandInput('op2_offset', 'Offset', dd)
-        saved_off = op2_offset((self.last_rec or {}).get('op2_offset'))
+        saved_off = qd.start_value('op2_offset', self.last_rec, self.built, self.qs_cfg)
         for n, label in OP2_OFFSETS:
             od.listItems.add(label, n == saved_off)
         od.tooltip = ('Work offset for the OP 2 setup (its WCS Offset). OP 1 is always G54.\n'
@@ -580,8 +590,9 @@ class OrientController(object):
         gs.isExpanded = True
         g = gs.children
         sm = g.addDropDownCommandInput('stock_mode', 'Mode', dd)
-        for k, (key, label) in enumerate(om.MODE_LABELS):
-            sm.listItems.add(label, k == 0)
+        start_mode = qd.start_value('stock_mode', None, self.built, self.qs_cfg)  # a job's own: _load_job_stock
+        for key, label in om.MODE_LABELS:
+            sm.listItems.add(label, key == start_mode)
         ax = g.addDropDownCommandInput('cyl_axis', 'Axis', dd)
         ax.listItems.add(AXIS_LABELS[om.AXIS_X], True)
         ax.listItems.add(AXIS_LABELS[om.AXIS_Z], False)

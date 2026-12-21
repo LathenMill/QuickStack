@@ -186,10 +186,13 @@ def created(args):
                       'job in your local jobs folder, or any job .f3d on this computer. Saved files open '
                       'as a copy; the file is not changed.')
         # The new part: the same three choices as New Job's "Part from".
-        from .fusion_job import SRC_FILE, SRC_OPEN, SRC_PANEL, _panel_designs
+        from .fusion_job import SRC_FILE, SRC_OPEN, SRC_PANEL, SRC_BY_KEY, _panel_designs
+        from .fusion_register import load_config
+        from . import defaults as qd
+        start = SRC_BY_KEY[qd.get(load_config())['newfrom_part_from']]   # Settings > Defaults
         src = i.addDropDownCommandInput('source', 'Part from', dd)
-        for k, lab in enumerate((SRC_FILE, SRC_OPEN, SRC_PANEL)):
-            src.listItems.add(lab, k == 0)
+        for lab in (SRC_FILE, SRC_OPEN, SRC_PANEL):
+            src.listItems.add(lab, lab == start)
         i.addTextBoxCommandInput('part_file', 'File', 'No file chosen', 1, True)
         i.addBoolValueInput('part_browse', 'Choose part file…', False, '', False)
         parts = _open_designs()
