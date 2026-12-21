@@ -312,6 +312,26 @@ def _job_in_place(app):
         design.designType = adsk.fusion.DesignTypes.ParametricDesignType
     trail.step('New Job (in place): moving {} bodies and {} components into {}'.format(
         len(bodies), len(occs), PART_NAME))
+    # A top-level body first gets its own component (as Create Components from Bodies does), which
+    # then moves into Part. Moved into Part as a bare body, Fusion loses face / edge picks on it in
+    # Orient once the preview moves the part (the pick turns into the whole body), and Build then
+    # closes without building.
+    loose = []
+    for b in bodies:
+        try:
+            nb = b.createComponent()
+            comp = nb.parentComponent if nb is not None else None
+            occ = next((o for o in root.occurrences if comp is not None and o.component == comp), None)
+            if occ is None:
+                raise RuntimeError('no component made')
+            try:
+                comp.name = nb.name
+            except Exception:
+                pass
+            occs.append(occ)
+        except Exception as ex:
+            trail.step('New Job (in place): {} kept as a body ({})'.format(b.name, ex))
+            loose.append(b)
     part = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
     part.component.name = PART_NAME
     stuck = []
@@ -321,7 +341,7 @@ def _job_in_place(app):
                 stuck.append(o.name)
         except Exception:
             stuck.append(o.name)
-    for b in bodies:
+    for b in loose:
         try:
             if b.moveToComponent(part) is None:
                 stuck.append(b.name)
@@ -836,11 +856,10 @@ class OrientController(object):
         shown = fsel.isVisible and (g_or is None or g_or.isVisible)
         face_n = None
         if fsel.selectionCount:
-            f = adsk.fusion.BRepFace.cast(fsel.selection(0).entity)
-            ok, n = f.evaluator.getNormalAtPoint(f.pointOnFace)
-            n = n.copy()
-            n.transformBy(inv)
-            face_n = self._face_n = _vec(n)
+            face_n = self._pick_vector(fsel.selection(0), 'face', inv)
+            if face_n is None:
+                msg = 'Couldn\'t tell which face was picked: click the face again.'
+            self._face_n = face_n
         elif not shown:
             face_n = getattr(self, '_face_n', None)
         else:
@@ -852,11 +871,9 @@ class OrientController(object):
                 up = face_n
         esel = i.itemById('xedge')
         if esel.selectionCount:
-            e = adsk.fusion.BRepEdge.cast(esel.selection(0).entity)
-            a, b = e.startVertex.geometry.copy(), e.endVertex.geometry.copy()
-            a.transformBy(inv)
-            b.transformBy(inv)
-            x_dir = self._x_dir = om.sub(_vec(b), _vec(a))
+            x_dir = self._x_dir = self._pick_vector(esel.selection(0), 'edge', inv)
+            if x_dir is None:
+                msg = msg or 'Couldn\'t tell which edge was picked: click the edge again.'
         elif not shown:
             x_dir = getattr(self, '_x_dir', None)
         else:
@@ -879,7 +896,7 @@ class OrientController(object):
                 o = om.IDENTITY
                 if x_dir is not None:
                     o = om.from_picks(up=(0, 0, 1), x_dir=x_dir)
-                msg = 'No face picked: part kept upright as imported.'
+                msg = msg or 'No face picked: part kept upright as imported.'
         else:
             try:
                 o = om.from_picks(down=down, up=up, x_dir=x_dir)
@@ -889,6 +906,78 @@ class OrientController(object):
         if self.flipped:
             o = o.flipped()
         return o, msg
+
+    def _pick_vector(self, sel, kind, inv):
+        """Part-space normal of a picked face (kind 'face') or direction of a picked edge ('edge').
+        A pick Fusion returns as a whole body is resolved from its click point (_body_pick_item)."""
+        try:
+            ent = sel.entity
+            item, native = None, False
+            if kind == 'face':
+                item = adsk.fusion.BRepFace.cast(ent)
+            else:
+                item = adsk.fusion.BRepEdge.cast(ent)
+            if item is None and adsk.fusion.BRepBody.cast(ent) is not None:
+                item, native = self._body_pick_item(sel, kind), True
+            if item is None:
+                return None
+            if kind == 'face':
+                ok, n = item.evaluator.getNormalAtPoint(item.pointOnFace)
+                n = n.copy()
+                if not native:
+                    n.transformBy(inv)
+                return _vec(n)
+            a, b = item.startVertex.geometry.copy(), item.endVertex.geometry.copy()
+            if not native:
+                a.transformBy(inv)
+                b.transformBy(inv)
+            return om.sub(_vec(b), _vec(a))
+        except Exception:
+            trail.step('pick: could not read the {}\n{}'.format(kind, traceback.format_exc()))
+            return None
+
+    def _body_pick_item(self, sel, kind):
+        """The face (planar) or straight edge, of the Part's own (native) body, under the click point
+        of a pick Fusion returned as a whole BRepBody, or None. Fusion does that for a body that was
+        moved into Part from the top level of an open design (New Job, work in it). The click point
+        is on the part where the preview showed it, so it's mapped back into part space first.
+        Worked out once per pick: the next preview moves the part again."""
+        body = adsk.fusion.BRepBody.cast(sel.entity)
+        if body is None:
+            return None
+        p = sel.point
+        key = (kind, body.entityToken, round(p.x, 6), round(p.y, 6), round(p.z, 6))
+        cache = self.__dict__.setdefault('_pick_cache', {})
+        if key in cache:
+            return cache[key]
+        on_screen = getattr(self, '_shown', None) or self.part.transform2
+        to_part = on_screen.copy()
+        to_part.invert()
+        q = p.copy()
+        q.transformBy(to_part)
+        native = body.nativeObject or body
+        best, best_d = None, None
+        items = native.faces if kind == 'face' else native.edges
+        for k in range(items.count):
+            it = items.item(k)
+            if kind == 'face' and it.geometry.surfaceType != adsk.core.SurfaceTypes.PlaneSurfaceType:
+                continue
+            if kind == 'edge' and it.geometry.curveType != adsk.core.Curve3DTypes.Line3DCurveType:
+                continue
+            ok, prm = it.evaluator.getParameterAtPoint(q)
+            if not ok:
+                continue
+            ok, near = it.evaluator.getPointAtParameter(prm)
+            if not ok:
+                continue
+            d = near.distanceTo(q)
+            if best_d is None or d < best_d:
+                best, best_d = it, d
+        trail.step('pick: {} gave the body; nearest {} {:.4f} cm from the click'.format(
+            kind, kind, best_d if best_d is not None else -1))
+        out = best if best is not None and best_d < 0.01 else None
+        cache[key] = out
+        return out
 
     def _bodies(self):
         out = list(self.part.bRepBodies)
@@ -1284,6 +1373,7 @@ class OrientController(object):
         trail.step('preview: moving part')
         _unground(self.part)
         self.part.transform2 = shown
+        self._shown = shown.copy()        # where the part is on screen: picks are made against this
         self._clear_cg()
         try:
             trail.step('preview: stock graphics ({})'.format(getattr(plan, 'shape', 'box')))

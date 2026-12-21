@@ -67,6 +67,12 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   expression first). CadObject parameters read back as a `BaseVector` (iterate it, no `.item()`),
   with a different entityToken and a 'CAM Component:1+<doc>:1+' path prefix
   (`fusion_setup._same_joint_origin`).
+- A bare body moved into a component from the root (`BRepBody.moveToComponent`) loses face / edge
+  picks in a command once the preview moves that occurrence: the pick turns into the whole
+  BRepBody, and OK then closes the dialog without firing execute (no error). New Job "work in it"
+  first gives each top-level body its own component (`BRepBody.createComponent`) and moves that
+  occurrence instead. Orient still maps a body pick's click point back through the preview's
+  transform (`OrientController._body_pick_item`) so validation doesn't fail.
 - Setups are found by name ignoring case and spaces (`fusion_setup.find_setup`): QuickStack names
   them 'OP 1' / 'OP 2' since 0.41, older jobs have 'Op 1' / 'Op 2'.
 - Startup log: `$TMPDIR/QuickStack_startup.log`. Step log for New Job / Orient (last step before a
