@@ -63,6 +63,10 @@ from .newfrom import PARENT_OPS  # noqa: E402
 GRIP_CUT = 'Cut a dovetail (Prep op)'
 GRIP_EDGE = 'Flat stock on the dovetail edge'
 SRC_OPEN = 'The open design (a copy)'
+SRC_HERE = 'The open design (work in it, no copy)'
+NOTE_COPY = 'The customer model is copied into a new job; the original is never changed.'
+NOTE_HERE = ('Works in this design, no copy: its bodies move into a Part component, then stock, '
+             'workholding and setups are added and saved here.')
 SRC_PANEL = 'A design in the Data Panel folder (a copy)'
 IMPORT_FILTER = ('CAD files (*.step;*.stp;*.STEP;*.STP;*.iges;*.igs;*.IGES;*.IGS;*.sat;*.SAT;*.smt;*.SMT;'
                  '*.f3d;*.F3D);;All files (*.*)')
@@ -82,8 +86,11 @@ class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
             i = cmd.commandInputs
             dd = adsk.core.DropDownStyles.TextListDropDownStyle
             src = i.addDropDownCommandInput('source', 'Part from', dd)
-            for k, lab in enumerate((SRC_FILE, SRC_OPEN, SRC_PANEL)):
+            for k, lab in enumerate((SRC_FILE, SRC_OPEN, SRC_HERE, SRC_PANEL)):
                 src.listItems.add(lab, k == 0)
+            src.tooltip = ('A copy keeps the customer file as it was. "Work in it" turns the open design '
+                           'itself into the job: use it for a part you modelled and want to program in '
+                           'the same file.')
             files = _panel_designs()
             pick = i.addDropDownCommandInput('panel_file', 'Design', dd)
             for k, (lab, _) in enumerate(files):
@@ -91,15 +98,18 @@ class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
             if not files:
                 pick.listItems.add('(no designs in the open Data Panel folder)', True)
             pick.isVisible = False
-            i.addTextBoxCommandInput('note', '', 'The customer model is copied into a new job; the original '
-                                                 'is never changed.', 4, True)
+            i.addTextBoxCommandInput('note', '', NOTE_COPY, 4, True)
             cmd.setDialogInitialSize(350, 280)
             state = {'files': dict(files)}
 
             class Changed(adsk.core.InputChangedEventHandler):
                 def notify(self, a):
                     if a.input.id == 'source':
-                        a.inputs.itemById('panel_file').isVisible = a.input.selectedItem.name == SRC_PANEL
+                        mode = a.input.selectedItem.name
+                        a.inputs.itemById('panel_file').isVisible = mode == SRC_PANEL
+                        note = a.inputs.itemById('note')
+                        note.text = NOTE_HERE if mode == SRC_HERE else NOTE_COPY
+                        note.numRows = 6 if mode == SRC_HERE else 4
 
             class Execute(adsk.core.CommandEventHandler):
                 def notify(self, a):
@@ -160,6 +170,9 @@ def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_
             ui.messageBox('Set up a machine first (Machine button).', 'QuickStack')
             return
         trail.start('New Job: ' + source)
+        if source == SRC_HERE:
+            _job_in_place(app)
+            return
         path, bodies, name = None, None, None
         if source == SRC_FILE:
             if part_path:
@@ -270,6 +283,65 @@ def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_
         ui.commandDefinitions.itemById(ORIENT_CMD).execute()
     except Exception:
         ui.messageBox('New Job failed:\n' + traceback.format_exc(), 'QuickStack')
+
+
+def _job_in_place(app):
+    """New Job with no copy: the open design becomes the job. Its visible bodies and top-level
+    components move into a new Part component (Orient turns and moves that); hidden bodies,
+    sketches and construction geometry stay where they are."""
+    ui = app.userInterface
+    doc = app.activeDocument
+    design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType')) if doc else None
+    if design is None:
+        ui.messageBox('Open the design to program first.', 'QuickStack')
+        return
+    if design.attributes.itemByName(ATTR, 'job') or design.attributes.itemByName(ATTR, 'source_name'):
+        ui.messageBox('That is already a QuickStack job. Use Orient Part on it instead.', 'QuickStack')
+        return
+    root = design.rootComponent
+    bodies = [b for b in root.bRepBodies if b.isSolid and b.isVisible]
+    occs = [o for o in root.occurrences if o.isLightBulbOn]
+    if not bodies and not occs:
+        ui.messageBox('No visible solid bodies or components found in this design.', 'QuickStack')
+        return
+    try:
+        design.activateRootComponent()
+    except Exception:
+        pass
+    if design.designType != adsk.fusion.DesignTypes.ParametricDesignType:
+        design.designType = adsk.fusion.DesignTypes.ParametricDesignType
+    trail.step('New Job (in place): moving {} bodies and {} components into {}'.format(
+        len(bodies), len(occs), PART_NAME))
+    part = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    part.component.name = PART_NAME
+    stuck = []
+    for o in occs:
+        try:
+            if o.moveToComponent(part) is None:
+                stuck.append(o.name)
+        except Exception:
+            stuck.append(o.name)
+    for b in bodies:
+        try:
+            if b.moveToComponent(part) is None:
+                stuck.append(b.name)
+        except Exception:
+            stuck.append(b.name)
+    if not any(True for _ in part.component.bRepBodies) and not part.component.occurrences.count:
+        part.deleteMe()
+        ui.messageBox('Fusion would not move anything into the Part component, so nothing was '
+                      'changed. Use "The open design (a copy)" instead.', 'QuickStack')
+        return
+    name = re.sub(r' v\d+$', '', doc.name)                    # drop Fusion's version suffix
+    design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
+    design.attributes.add(ATTR, 'export_fresh', '1')
+    design.attributes.add(ATTR, 'in_place', '1')
+    if stuck:
+        ui.messageBox('These stayed where they were and are not part of the job:\n' + '\n'.join(stuck) +
+                      '\n\nMove them into the Part component yourself if they belong to the part.',
+                      'QuickStack')
+    app.activeViewport.fit()
+    ui.commandDefinitions.itemById(ORIENT_CMD).execute()
 
 
 def _empty_open_design(app):
@@ -2127,7 +2199,7 @@ class _NewFromCreated(adsk.core.CommandCreatedEventHandler):
 
 
 _DEFS = [
-    (NEWJOB_CMD, 'New Job', 'Start a job from a file, the open design or a Data Panel design (always a copy).', 'newjob',
+    (NEWJOB_CMD, 'New Job', 'Start a job from a file, the open design or a Data Panel design (a copy), or work in the open design itself.', 'newjob',
      _NewJobCreated),
     (NEWFROM_CMD, 'New From Job', 'Start a new part from a job that is already programmed: same machine, '
                                   'stacks, stock settings and operations.', 'newfrom', _NewFromCreated),

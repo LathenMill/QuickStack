@@ -149,14 +149,15 @@
   <li><details open>
     <summary><img src="../resources/newjob/32x32.png" alt="">Start from the STEP <span class="why">New Job</span></summary>
     <div class="body">
-      <p>Choose where the part comes from: <b>a file on your computer</b> (STEP, IGES, SAT, SMT or .f3d), <b>the design you have open</b>, or <b>a design in the folder open in the Data Panel</b>. It's always copied into a new job, so the customer's model is never changed, and Orient opens.</p>
+      <p>Choose where the part comes from: <b>a file on your computer</b> (STEP, IGES, SAT, SMT or .f3d), <b>the design you have open</b>, or <b>a design in the folder open in the Data Panel</b>. It's copied into a new job, so the customer's model is never changed, and Orient opens.</p>
+      <p><b>The open design (work in it, no copy)</b> makes the design you have open into the job instead: handy for a part you modelled yourself and want to program in the same file. Its visible bodies and components move into a <b>Part</b> component, and Orient Part turns and moves that. Stock, workholding and setups are added to this file and it's saved where it is. Hidden bodies, sketches and construction geometry stay where they were and aren't part of the job.</p>
     </div>
   </details></li>
   <li><details>
     <summary><img src="../resources/newfrom/32x32.png" alt="">Start from a job that's already programmed <span class="why">New From Job</span></summary>
     <div class="body">
       <p>For a part that's like one you've already programmed (extra or missing features, even mirrored). Open the programmed job, then click <b>New From Job</b>. The Parent list shows open jobs that have been through Orient Part, and the jobs in your local jobs folder (Keep jobs local). Or pick <b>Pick a job file on this computer</b> under Parent to use a job saved as an .f3d (handy with Keep jobs local): it opens as an unsaved copy, the file isn't changed, and you can close the copy without saving once the new job is built.</p>
-      <p><b>Part from</b> has the same three choices as New Job: <b>A file on my computer</b> (click <b>Choose part file…</b>; STEP, IGES, SAT, SMT or F3D), <b>The open design</b> (any open design that isn't a job: use this for SolidWorks, Parasolid and other formats you opened with File &gt; Open; keep ITAR parts out of the cloud), or <b>A design in the Data Panel folder</b>.</p>
+      <p><b>Part from</b> has New Job's three copy choices: <b>A file on my computer</b> (click <b>Choose part file…</b>; STEP, IGES, SAT, SMT or F3D), <b>The open design</b> (any open design that isn't a job: use this for SolidWorks, Parasolid and other formats you opened with File &gt; Open; keep ITAR parts out of the cloud), or <b>A design in the Data Panel folder</b>.</p>
       <ol>
         <li><b>Parent:</b> the programmed job (the active one by default). <b>Name:</b> the new job's name (blank uses the new part's file name). <b>Orient:</b> <i>Keep the parent's</i> when the new part is modelled the same way round; <i>Re-pick</i> for mirrored or turned parts.</li>
         <li><b>Build</b> asks for the new part file, then opens <b>Orient Part</b> with the parent's machine, stacks, grip and stock settings already chosen. Check the stock for the new part's size and click <b>Build</b>.</li>
