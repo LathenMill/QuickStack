@@ -21,6 +21,13 @@ KINDS = [(nm.PLATE, 'Zero-point plate'), (nm.ADAPTER, 'Adapter plate'), (nm.RISE
          (nm.CARRIAGE, 'Sliding carrier'),
          (nm.FIXTURE, 'Fixture (one fixed spot)')]
 NO_PATTERN = 'None (bolts down)'     # stud pattern choice for a vise / fixture with no zero-point studs
+# Vise: where its jaws bolt on. Saved on the design so a re-rig opens on the same choice and
+# Register can check the carrier and Both jaws move fit it.
+ON_VISE, ON_CARRIER2, ON_CARRIERS = R.ON_VISE, R.ON_CARRIER2, R.ON_CARRIERS
+JAWS_ON = [(ON_VISE, 'This vise (jaw mounts in this file)'),
+           (ON_CARRIER2, 'Jaw 2 on a separate carrier (fixed jaw 1, Kurt-style)'),
+           (ON_CARRIERS, 'Both jaws on separate carriers (self-centering)')]
+JAWS_ON_ATTR = ('QuickStack', 'jaws_on')
 LOC_FILTERS = ('PlanarFaces', 'CircularEdges', 'LinearEdges', 'Vertices', 'SketchPoints',
                'ConstructionPoints')
 
@@ -39,10 +46,18 @@ PICKS = [
      (nm.VISE,), 1, 4),
     ('seat2', 'Jaw 2 mount', 'Where jaw 2 mounts: a face/edge/point, or both jaw screw holes (averaged)',
      (nm.VISE,), 1, 4),
+    ('travel', 'Jaw travel (edge)', 'Optional: a straight edge along the way the jaws move, if X along runs across the vise',
+     (nm.VISE,), 0, 1),
+    ('seat_face', 'Jaws sit on (face)', 'The flat face the jaws sit on (sets the jaw mounts\' height)',
+     (nm.VISE,), 1, 1),
     ('bolt', 'Mounting point', 'Where it bolts on: the same spot as the jaw mount on the vise, e.g. both screw holes',
      (nm.HARD_JAW, nm.CARRIAGE), 1, 4),
+    ('jaw_bottom', 'Bottom face', 'The jaw\'s flat bottom face, where it sits (sets the Mounting point\'s height)',
+     (nm.HARD_JAW,), 1, 1),
     ('bolt_b', 'Mounting point, position B', 'Optional: the jaw\'s other mounting spot on the carrier, e.g. its other two screw holes',
      (nm.CARRIAGE,), 0, 4),
+    ('car_top', 'Jaw sits on (face)', 'The carrier\'s top face the jaw sits on (sets the Mounting points\' height)',
+     (nm.CARRIAGE,), 1, 1),
     ('jawface', 'Jaw face', 'The face the jaw bolts to (it faces the fixed jaw / the part)',
      (nm.CARRIAGE,), 1, 1),
     ('slide', 'Bottom face (slides on vise)', 'The carrier\'s bottom face that sits on the vise\'s slide surface',
@@ -57,6 +72,13 @@ PICKS = [
 ]
 
 
+# The face where the jaw and what it bolts to touch, per type: it sets every jaw mount's height,
+# so the vise, carrier and jaw meet exactly however the screw holes or key edges were clicked.
+REST_PICK = {nm.VISE: 'seat_face', nm.HARD_JAW: 'jaw_bottom', nm.CARRIAGE: 'car_top'}
+# The mount picks whose height it sets. Mounts picked as faces already have their height, so the
+# face is only required when one was picked with edges or points (a face can't go in two boxes).
+REST_MOUNTS = {nm.VISE: ('seat1', 'seat2'), nm.HARD_JAW: ('bolt',), nm.CARRIAGE: ('bolt', 'bolt_b')}
+
 # What each box is asking for, in plain words: shown as the numbered steps under the picks and
 # as the hover description of each box. Keys are pick ids; (kind, id) overrides per type.
 EXPLAIN = {
@@ -64,6 +86,11 @@ EXPLAIN = {
           'It tells QuickStack which way is up.',
     'xdir': 'Click a straight edge that runs along machine X: the long way of the plate, or the '
             'direction the jaws move on a vise.',
+    (nm.VISE, 'xdir'): 'Click a straight edge that will run along machine X when the vise sits on the '
+                       'machine (stack rotation 0). On most setups that is the way the jaws move. If the '
+                       'vise sits turned so the jaws move along machine Y, click an edge ACROSS the vise '
+                       'instead. Re-rigging: click the same way as last time, or stacks that use this '
+                       'vise turn 90\u00b0.',
     (nm.HARD_JAW, 'xdir'): 'Click a straight edge that runs along the jaw\'s length (across the vise, '
                            'parallel to the clamping face).',
     'pattern': 'The zero-point stud spacing this uses (96 or 52 mm).',
@@ -106,7 +133,8 @@ EXPLAIN = {
              'other end of the lead screw on a self-centering vise).',
     'bolt': 'Where this bolts on: click both screw holes (averaged), or an edge or point in the '
             'middle of the mounting face. It must be the SAME spot you clicked as the jaw mount on '
-            'the vise, seen from this side.',
+            'the vise, seen from this side. Its height comes from the Bottom face below, so the holes '
+            'or key edges can be clicked at any height.',
     (nm.CARRIAGE, 'bolt'): 'Jaw position A: where the jaw bolts on in its first position. Click both '
                            'screw holes (averaged), or an edge or point in the middle of that mount. It '
                            'must be the same spot as the Mounting point on the jaw file.',
@@ -121,6 +149,30 @@ EXPLAIN = {
             'the step). For a dovetail jaw, click the 45\u00b0 face AND the jaw top face.',
     'grip_rev': 'Optional, for jaws that can be turned around: the same as Clamping edge, on the '
                 'other side of the jaw.',
+    'seat_face': 'Click the flat face the jaws sit on (the jaw seat face where the jaw\'s bottom rests, '
+                 'not the floor of a key slot). The jaw mounts are put at this height. Up can be left '
+                 'empty: it is taken from this face.'
+                 ' Not needed if the mounts were clicked as faces (they already have their height).',
+    'jaw_bottom': 'Click the jaw\'s flat bottom face, the face that rests on the vise or carrier. Not the '
+                  'bottom of a key or tenon: that sits in a slot and usually doesn\'t touch its floor. The '
+                  'Mounting point is put at this height. Up can be left empty: it is taken from this face.'
+                  ' Not needed if the mounts were clicked as faces (they already have their height).',
+    'car_top': 'Click the carrier\'s top face, where the jaw\'s bottom face sits (not the floor of its key '
+               'slot). Both Mounting points (A and B) are put at this height. Up can be left empty: it is '
+               'taken from this face.'
+               ' Not needed if the mounts were clicked as faces (they already have their height).',
+    'jaws_on': 'Where the jaws bolt on. This vise: the jaw mounts are in this file (click them below). '
+               'Jaw 2 on a separate carrier: Kurt-style, jaw 1 is fixed on this vise and jaw 2 bolts to a '
+               'sliding carrier that is its own file. Both jaws on separate carriers: a self-centering vise '
+               'whose two carriers are their own file; nothing on the carriers is clicked here, so they '
+               'don\'t need to be inserted into this file.',
+    'travel': 'Optional: leave it empty if the jaws move along X along. If X along runs ACROSS the '
+              'vise (so the vise sits turned on the machine), click any straight edge that runs the way '
+              'the jaws move. It is only used to tell which way that is.',
+    'seat_face_carriers': 'Click the vise face level with the carriers\' tops, the height the jaws sit '
+                          'at (on most vises its top face; it must be flat and level). The jaw mounts are '
+                          'made on the vise\'s center line at this height, so nothing on the carriers is '
+                          'clicked. Up can be left empty: it is taken from this face.',
     'fstud': 'Optional: if it mounts on a zero-point plate or bolts onto an adapter plate, click the '
              'bottom face or each stud (pattern None if it only bolts down).',
 }
@@ -191,6 +243,21 @@ def _grip_point(ents, up):
     return R.grip_from_faces((_vec(top.centroid), _normal(top)), (_vec(flank.centroid), _normal(flank)))
 
 
+def _saved_jaws_on():
+    """The Jaws mount on choice this file was last rigged with; for a file rigged before it existed,
+    worked out from its joint origins (FM_Slide = jaw 2 on a carrier)."""
+    try:
+        design = active_design()
+        attr = design.attributes.itemByName(*JAWS_ON_ATTR)
+        if attr is not None and attr.value in dict(JAWS_ON):
+            return attr.value
+        if any(jo.name == nm.SLIDE for jo in design.rootComponent.jointOrigins):
+            return ON_CARRIER2
+    except Exception:
+        pass
+    return ON_VISE
+
+
 class _Controller(object):
     def __init__(self, cmd):
         self.cmd = cmd
@@ -201,6 +268,10 @@ class _Controller(object):
         dd = i.addDropDownCommandInput('kind', 'Type', adsk.core.DropDownStyles.TextListDropDownStyle)
         for k, (key, label) in enumerate(KINDS):
             dd.listItems.add(label, key == nm.VISE)
+        jo = i.addDropDownCommandInput('jaws_on', 'Jaws mount on', adsk.core.DropDownStyles.TextListDropDownStyle)
+        cur = _saved_jaws_on()
+        for key, label in JAWS_ON:
+            jo.listItems.add(label, key == cur)
         up = i.addSelectionInput('up', 'Up', 'Click a flat face that points up (usually the top face)')
         up.addSelectionFilter('PlanarFaces')
         up.setSelectionLimits(1, 1)
@@ -213,8 +284,14 @@ class _Controller(object):
             for f in LOC_FILTERS:
                 s.addSelectionFilter(f)
             s.setSelectionLimits(lo, hi)
+        for pid in REST_PICK.values():
+            s_ = i.itemById(pid)
+            s_.clearSelectionFilter()
+            s_.addSelectionFilter('PlanarFaces')
+        tr = i.itemById('travel')
+        tr.clearSelectionFilter()
+        tr.addSelectionFilter('LinearEdges')
         i.addBoolValueInput('reversible', 'Jaws can be reversed (adds reversed jaw mounts)', True, '', False)
-        i.addBoolValueInput('separate', 'Jaw 2 rides on a separate sliding carrier file', True, '', False)
         i.addTextBoxCommandInput('help', 'What to click', '', 14, True)
         self.cmd.setDialogInitialSize(460, 760)
         self._show()
@@ -222,6 +299,13 @@ class _Controller(object):
     def _kind(self):
         name = self.inputs.itemById('kind').selectedItem.name
         return next(k for k, label in KINDS if label == name)
+
+    def _jaws_on(self):
+        """The vise's Jaws mount on choice (ON_VISE for anything else)."""
+        if self._kind() != nm.VISE:
+            return ON_VISE
+        name = self.inputs.itemById('jaws_on').selectedItem.name
+        return next(k for k, label in JAWS_ON if label == name)
 
     def _show(self):
         kind, i = self._kind(), self.inputs
@@ -232,12 +316,18 @@ class _Controller(object):
             inp.setSelectionLimits(lo if kind in kinds else 0, hi)
         # A plate's Top face can stand in for Up and for a single center receiver, since Fusion
         # won't let one face be picked in two boxes.
-        i.itemById('up').setSelectionLimits(0 if kind in (nm.PLATE, nm.ADAPTER) else 1, 1)
+        i.itemById('up').setSelectionLimits(0 if kind in (nm.PLATE, nm.ADAPTER) or kind in REST_PICK else 1, 1)
         i.itemById('receivers').setSelectionLimits(1 if kind == nm.RISER else 0, 10)
-        sep = kind == nm.VISE and i.itemById('separate').value
-        i.itemById('separate').isVisible = kind == nm.VISE
-        i.itemById('seat2').isVisible = kind == nm.VISE and not sep
-        i.itemById('seat2').setSelectionLimits(1 if kind == nm.VISE and not sep else 0, 4)
+        for pid in REST_PICK.values():
+            i.itemById(pid).setSelectionLimits(0, 1)
+        on = self._jaws_on()
+        sep = on == ON_CARRIER2
+        i.itemById('jaws_on').isVisible = kind == nm.VISE
+        i.itemById('seat1').isVisible = kind == nm.VISE and on != ON_CARRIERS
+        i.itemById('seat1').setSelectionLimits(1 if kind == nm.VISE and on != ON_CARRIERS else 0, 4)
+        i.itemById('seat2').isVisible = kind == nm.VISE and on == ON_VISE
+        i.itemById('seat2').setSelectionLimits(1 if kind == nm.VISE and on == ON_VISE else 0, 4)
+        i.itemById('travel').isVisible = kind == nm.VISE and on == ON_CARRIERS
         i.itemById('ways').isVisible = sep
         i.itemById('ways').setSelectionLimits(1 if sep else 0, 1)
         pat = i.itemById('pattern')
@@ -255,11 +345,13 @@ class _Controller(object):
         xs.setSelectionLimits(0 if kind == nm.CARRIAGE else 1, 1)
         i.itemById('reversible').isVisible = kind == nm.VISE
         steps = []
-        for pid in ['up', 'xdir', 'pattern'] + [p[0] for p in PICKS]:
+        for pid in ['jaws_on', 'up', 'xdir', 'pattern'] + [p[0] for p in PICKS]:
             inp = i.itemById(pid)
             if inp is None or not inp.isVisible:
                 continue
             txt = _explain(kind, pid)
+            if pid == 'seat_face' and on == ON_CARRIERS:
+                txt = EXPLAIN['seat_face_carriers']
             try:
                 inp.tooltip = inp.name
                 inp.tooltipDescription = txt
@@ -274,15 +366,28 @@ class _Controller(object):
                         'pallet. Fusion lets a face be clicked in one box only, so leave Up and Mounting '
                         'spots empty to take both from the Top face.',
             nm.RISER: 'Rig it as it sits on the plate. The top receiver is where the vise studs go.',
-            nm.VISE: 'Self-centering vise without jaw mounts (e.g. Lang): use the two ends of the lead '
-                     'screw as Jaw 1 and Jaw 2 mount. Both jaws are slid to the opening, so where the '
-                     'mount sits along the screw doesn\'t matter, but its height and centerline do: check '
-                     'the jaws sit right with Library > Show in 3D. (Not for Kurt-style vises: there the '
-                     'fixed jaw stays exactly on its mount.) If the model has the jaws built in, hide or '
-                     'delete them first. If jaw 2 rides on a separate sliding carrier file, tick that box '
-                     'and click the Slide surface instead of Jaw 2 mount.',
+            nm.VISE: {
+                ON_VISE: 'Self-centering vise without jaw mounts (e.g. Lang): use the two ends of the '
+                         'lead screw as Jaw 1 and Jaw 2 mount. Both jaws are slid to the opening, so where '
+                         'the mount sits along the screw doesn\'t matter, but its height and centerline '
+                         'do: check the jaws sit right with Library > Show in 3D. (Not for Kurt-style '
+                         'vises: there the fixed jaw stays exactly on its mount.) If the model has the '
+                         'jaws built in, hide or delete them first.',
+                ON_CARRIER2: 'Rig the base only (no jaws, no carrier). Click jaw 1\'s mount on the base and '
+                             'the Slide surface jaw 2\'s carrier slides on. Rig the carrier in its own file '
+                             '(type Sliding carrier), register it first, then pick it as this vise\'s '
+                             'Sliding carrier in Register.',
+                ON_CARRIERS: 'Rig the base only: if the model has the carriers or jaws in it, hide or delete '
+                             'them first. Nothing on the carriers is clicked here: the jaw mounts are made '
+                             'on the center line through Vise center, at the height of Jaws sit on. Rig the '
+                             'carrier in its own file (type Sliding carrier) and register it first; then in '
+                             'Register pick it as this vise\'s Sliding carrier and tick Both jaws move. '
+                             'Check the result with Stack > Show in 3D after saving.',
+            }[self._jaws_on()],
             nm.HARD_JAW: 'Rig one jaw as it sits on the vise. Its Mounting point must be the same spot as '
-                         'the jaw mount you clicked on the vise.',
+                         'the jaw mount you clicked on the vise. Its height comes from the Bottom face, '
+                         'so a keyed jaw lands with its face on the vise or carrier, not its key on the '
+                         'slot floor.',
             nm.FIXTURE: 'A fixture holds the stock in one fixed spot (no moving jaws). If it sits on a '
                         'zero-point plate, also click its studs so it lands on the plate.',
             nm.CARRIAGE: 'The carrier\'s Mounting point must be the same spot as the jaw mount on the '
@@ -294,31 +399,50 @@ class _Controller(object):
             [_html(x) for x in steps] + ['<b>Tip:</b> ' + _html(tip)])
 
     def changed(self, inp):
-        if inp.id in ('kind', 'separate'):
+        if inp.id in ('kind', 'jaws_on'):
             self._show()
 
     def _ents(self, pid):
         s = self.inputs.itemById(pid)
         return [s.selection(k).entity for k in range(s.selectionCount)]
 
+    def _rest_needed(self, kind):
+        """True when a jaw mount was picked with an edge or point, so its height must come from the
+        face the jaw sits on."""
+        if kind == nm.VISE and self._jaws_on() == ON_CARRIERS:
+            return True                          # no mounts clicked: the face is the only height
+        for pid in REST_MOUNTS.get(kind, ()):
+            inp = self.inputs.itemById(pid)
+            if inp is None or not inp.isVisible:
+                continue
+            if any(adsk.fusion.BRepFace.cast(e) is None for e in self._ents(pid)):
+                return True
+        return False
+
     def valid(self):
         kind, i = self._kind(), self.inputs
-        if not i.itemById('up').selectionCount and not (kind in (nm.PLATE, nm.ADAPTER)
-                                                        and i.itemById('wcs').selectionCount):
+        # Up can come from the plate's Top face, or from the face the jaw sits on.
+        up_from = 'wcs' if kind in (nm.PLATE, nm.ADAPTER) else REST_PICK.get(kind)
+        if not i.itemById('up').selectionCount and not (up_from and i.itemById(up_from).selectionCount):
             return False
         if kind != nm.CARRIAGE and not i.itemById('xdir').selectionCount:
             return False
-        sep = kind == nm.VISE and i.itemById('separate').value
+        on = self._jaws_on()
+        sep = on == ON_CARRIER2
         for pid, label, prompt, kinds, lo, hi in PICKS:
             if kind not in kinds:
                 continue
             need = lo
-            if pid == 'seat2' and sep:
+            if pid == 'seat2' and on != ON_VISE:
+                need = 0
+            if pid == 'seat1' and on == ON_CARRIERS:
                 need = 0
             if pid == 'ways':
                 need = 1 if sep else 0
             if pid == 'receivers' and kind == nm.PLATE:
                 need = 0                         # empty = one Center receiver on the Top face
+            if pid in REST_PICK.values():
+                need = 1 if self._rest_needed(kind) else 0
             if i.itemById(pid).selectionCount < need:
                 return False
         return True
@@ -334,14 +458,25 @@ class _Controller(object):
                 return
         kind = self._kind()
         ups = self._ents('up')
-        # A plate with no Up pick takes it from its Top face (a face can't be clicked in two boxes).
-        up_face = adsk.fusion.BRepFace.cast(ups[0] if ups else self._ents('wcs')[0])
-        if up_face is None:
-            _ui().messageBox('Up needs a flat face: click the plate\'s top face.',
-                             'QuickStack Rig: nothing created')
+        rest_ents = self._ents(REST_PICK[kind]) if kind in REST_PICK else []
+        rest_face = adsk.fusion.BRepFace.cast(rest_ents[0]) if rest_ents else None
+        rest = (_vec(rest_face.pointOnFace), _normal(rest_face)) if rest_face is not None else None
+        # No Up pick: a plate takes it from its Top face, a vise / carrier / jaw from the face the
+        # jaw sits on (a jaw's bottom face points down) -- a face can't be clicked in two boxes.
+        if ups:
+            up_face = adsk.fusion.BRepFace.cast(ups[0])
+            up = _normal(up_face) if up_face is not None else None
+        elif rest is not None:
+            up = R.rest_up(rest, flips=kind == nm.HARD_JAW)
+        else:
+            up_face = adsk.fusion.BRepFace.cast(self._ents('wcs')[0])
+            up = _normal(up_face) if up_face is not None else None
+        if up is None:
+            _ui().messageBox('Up needs a flat face: click the top face.', 'QuickStack Rig: nothing created')
             return
-        up = _normal(up_face)
         picks = {'up': up}
+        if rest is not None:
+            picks['rest'] = rest
         if kind != nm.CARRIAGE:
             edge = adsk.fusion.BRepEdge.cast(self._ents('xdir')[0])
             picks['x'] = tuple(b - a for a, b in zip(_vec(edge.startVertex.geometry),
@@ -362,10 +497,19 @@ class _Controller(object):
             elif kind == nm.VISE:
                 picks['stud'] = _center(self._ents('stud'))
                 picks['center'] = _location(self._ents('center')[0])
-                picks['seat1'] = _center(self._ents('seat1'))
-                if self.inputs.itemById('separate').value:
-                    picks['ways'] = _location(self._ents('ways')[0])
+                on = self._jaws_on()
+                if on == ON_CARRIERS:
+                    picks['carriers'] = True
+                    tr = self._ents('travel')
+                    if tr:
+                        e = adsk.fusion.BRepEdge.cast(tr[0])
+                        picks['travel'] = tuple(q - p_ for p_, q in zip(_vec(e.startVertex.geometry),
+                                                                         _vec(e.endVertex.geometry)))
                 else:
+                    picks['seat1'] = _center(self._ents('seat1'))
+                if on == ON_CARRIER2:
+                    picks['ways'] = _location(self._ents('ways')[0])
+                elif on == ON_VISE:
                     picks['seat2'] = _center(self._ents('seat2'))
             elif kind == nm.CARRIAGE:
                 picks['bolt'] = _center(self._ents('bolt'))
@@ -390,11 +534,14 @@ class _Controller(object):
             return
 
         made, errors = [], []
-        if kind in (nm.PLATE, nm.ADAPTER, nm.RISER, nm.CARRIAGE):
+        if kind in (nm.PLATE, nm.ADAPTER, nm.RISER, nm.CARRIAGE, nm.VISE):
             # Re-rigging: receivers / spots / carrier positions no longer in the plan (e.g.
             # FM_ZP_P1..P4, or FM_Bolt_B when position B was left empty this time) are removed. A
-            # plate re-rigged as an adapter plate loses its receivers, and the other way round.
-            if kind == nm.CARRIAGE:
+            # plate re-rigged as an adapter plate loses its receivers, and the other way round. A
+            # vise loses jaw mounts and the slide surface its new Jaws mount on choice doesn't make.
+            if kind == nm.VISE:
+                old_pos = lambda n: n.startswith('FM_JawSeat_') or n == nm.SLIDE
+            elif kind == nm.CARRIAGE:
                 old_pos = lambda n: n != nm.BOLT and nm.carrier_positions([n]) != []
             else:
                 old_pos = lambda n: bool(nm.plate_receivers([n]) or nm.adapter_spots([n]))
@@ -414,6 +561,8 @@ class _Controller(object):
                     sk.deleteMe()
             jo, err = _seat_origin(root, origin, xd, zd, sketch_name='QS rig ' + name, jo_name=name)
             (made if jo is not None else errors).append(name if jo is not None else '{}: {}'.format(name, err))
+        if kind == nm.VISE:
+            design.attributes.add(JAWS_ON_ATTR[0], JAWS_ON_ATTR[1], self._jaws_on())
         msg = 'Created {} joint origins:\n  {}'.format(len(made), '\n  '.join(made))
         if errors:
             msg += '\n\nNot created:\n  ' + '\n  '.join(errors)

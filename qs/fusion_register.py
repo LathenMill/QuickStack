@@ -8,6 +8,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
+from . import rig as R
 from .library import Library, LibraryError, DEFAULT_PATH
 
 ADDIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -258,6 +259,15 @@ def _kind(inputs):
     return next(k for k, lab in KIND_ITEMS if lab == label)
 
 
+def _rigged_jaws_on(design):
+    """Rig's Jaws mount on choice saved on the design, or None (rigged before it existed)."""
+    try:
+        attr = design.attributes.itemByName('QuickStack', 'jaws_on')
+        return attr.value if attr is not None else None
+    except Exception:
+        return None
+
+
 def _problems(inputs, state):
     """(errors, warnings) for the current dialog values."""
     kind = _kind(inputs)
@@ -288,6 +298,10 @@ def _problems(inputs, state):
                                           doc.dataFile.id if doc.dataFile else None)
         if w:
             warns.append(w)
+    if kind == nm.VISE:
+        warns.extend(R.carrier_warnings(_rigged_jaws_on(design),
+                                      inputs.itemById('carriage').selectedItem.name != '(none)',
+                                      inputs.itemById('centering').value))
     if kind == nm.CHUCK:
         try:
             nm.parse_jaw_counts(inputs.itemById('counts').value)

@@ -119,6 +119,32 @@ def receivers(points, pattern, x_dir, up):
     return receivers_from_holes(points, pattern, x_dir, up) or list(points)
 
 
+def on_face(point, face_point, up):
+    """point moved straight up or down (along up) to the height of a level face: the face a
+    jaw sits on fixes the mount's height, whatever edges were clicked for its position."""
+    u = _unit(up)
+    dh = om.dot(om.sub(face_point, point), u)
+    return tuple(point[k] + u[k] * dh for k in range(3))
+
+
+def rest_up(rest, flips=False):
+    """Up from a 'sits on' face: (face point, outward normal). A jaw's bottom face points down,
+    so its up is the other way (flips=True). The face must be level."""
+    n = _unit(rest[1])
+    return om.neg(n) if flips else n
+
+
+def _rest(picks, up):
+    """The 'sits on' face as (point, normal) checked level with up, or None."""
+    rest = picks.get('rest')
+    if rest is None:
+        return None
+    if abs(om.dot(_unit(rest[1]), up)) < 0.999:
+        raise RigError('The face it sits on must be flat and level (square to Up). Pick the flat face '
+                       'the jaw rests on, not a side or a chamfer.')
+    return rest
+
+
 def _along(x_dir, target, origin, up):
     """The vise's square axis (X along, or the one square to it) that points most nearly from
     origin toward target. Works whichever straight edge of the body was picked for X along, and
@@ -139,19 +165,65 @@ def _on_line(point, line_point, x_dir, up):
     return tuple(line_point[k] + x[k] * om.dot(d, x) + u[k] * om.dot(d, u) for k in range(3))
 
 
+# Rig's Jaws mount on choices for a vise (saved on the design as QuickStack / jaws_on).
+ON_VISE, ON_CARRIER2, ON_CARRIERS = 'vise', 'carrier2', 'carriers'
+
+
+def carrier_warnings(jaws_on, has_carrier, centering):
+    """Register warnings when a vise's Sliding carrier / Both jaws move don't fit how it was rigged."""
+    if jaws_on != ON_CARRIERS:
+        return []
+    out = []
+    if not has_carrier:
+        out.append('Rigged with both jaws on separate carriers: pick the carrier as Sliding carrier '
+                   '(register the carrier first), or stacks show the jaws with nothing under them.')
+    if not centering:
+        out.append('Rigged with both jaws on separate carriers (self-centering): tick Both jaws move, '
+                   'or jaw 1 and its carrier stay put while only jaw 2 closes.')
+    return out
+
+
+# Seats made for a vise whose jaws both ride on carrier files: this far either side of FM_Center.
+CARRIER_SEAT_CM = 2.5
+
+
+def carrier_seats(center, x_dir, travel, up):
+    """Jaw 1 and jaw 2 mount points for a vise whose jaws both ride on carrier files: either side
+    of center (already at the jaws' height) along the jaw travel. The travel is X along, or the
+    vise axis square to it when the travel edge runs across X along. Jaw 1 is on the + side of
+    that axis in the vise's own frame, so it doesn't depend on which way an edge was drawn."""
+    a = flat(x_dir, up)
+    b = om.cross(_unit(up), a)
+    axis_ = a
+    if travel is not None:
+        t = flat(travel, up)
+        axis_ = a if abs(om.dot(t, a)) >= abs(om.dot(t, b)) else b
+    return [tuple(center[k] + sgn * CARRIER_SEAT_CM * axis_[k] for k in range(3)) for sgn in (1.0, -1.0)]
+
+
 def plan(kind, picks, pattern='96', reversible=False):
     """FM_ origins to create: {name: (origin, x, z)}.
 
     picks: 'up' (vector), 'x' (vector) and, by kind,
       plate:   mount, wcs, receivers [points]
       adapter: mount, wcs, spots [points] (none: one Center spot at the top-face centre)
-      vise:    stud, center, seat1, seat2
-      jaw:     bolt, grip, grip_rev (optional)
-      carrier: bolt (position A), face_normal, bolt_b (optional, position B), slide (optional)
+      vise:    stud, center, seat1, seat2, rest (optional); or seat1 + ways (jaw 2 on a carrier
+               file); or carriers=True + rest, travel (optional) (both jaws on carrier
+               files: no seat picks)
+      jaw:     bolt, grip, grip_rev (optional), rest (optional)
+      carrier: bolt (position A), face_normal, bolt_b (optional, position B), slide (optional),
+               rest (optional)
+
+    rest: (point, outward normal) of the level face where the jaw and what it bolts to touch: the
+    vise's jaw seat face, the carrier's top face, the jaw's bottom face. When given, every jaw mount
+    (seats, carrier mounting points, the jaw's bolt) is moved up or down onto that face, so all
+    three files meet at the same height however the screw holes or key edges were clicked.
       fixture: mount, stud (optional)
     """
     up, x = _unit(picks['up']), picks.get('x') or picks.get('face_normal')
     out = {}
+    rest = _rest(picks, up) if kind in (nm.VISE, nm.HARD_JAW, nm.SOFT_JAW, nm.CARRIAGE) else None
+    on_rest = (lambda p: on_face(p, rest[0], up)) if rest is not None else (lambda p: tuple(p))
     # pattern None: a vise / fixture that only bolts down gets FM_Bottom instead of a stud.
     bottom = nm.BOTTOM if pattern is None else nm.stud_name(pattern)
     if pattern is None and kind in (nm.PLATE, nm.RISER):
@@ -173,9 +245,20 @@ def plan(kind, picks, pattern='96', reversible=False):
     elif kind == nm.VISE:
         out[bottom] = frame(picks['stud'], x, up)
         out[nm.CENTER] = frame(picks['center'], x, up)
-        seats = ((1, 'seat1'),) if picks.get('ways') is not None else ((1, 'seat1'), (2, 'seat2'))
-        for n, key in seats:
-            p = picks[key]
+        if picks.get('carriers'):
+            # Both jaws ride on separate carrier files (self-centering): the seats go on the centre
+            # line through FM_Center at the height of the face the jaws sit on. Where they sit along
+            # the travel doesn't matter: a self-centering stack slides each jaw to the stock width
+            # measured from the centre, and the carriers follow the jaws.
+            if rest is None:
+                raise RigError('Pick the face the jaws sit on (Jaws sit on): with both jaws on separate '
+                               'carriers it sets the jaws\' height.')
+            seats = [(n, p) for n, p in zip((1, 2), carrier_seats(on_rest(picks['center']), x,
+                                                                 picks.get('travel'), up))]
+        else:
+            keys = ((1, 'seat1'),) if picks.get('ways') is not None else ((1, 'seat1'), (2, 'seat2'))
+            seats = [(n, on_rest(picks[key])) for n, key in keys]
+        for n, p in seats:
             # Along the jaw travel (X along), pointed toward the vise centre: the centre only
             # picks the direction, so an off-centre click can't tip the seats sideways.
             xs = _along(x, picks['center'], p, up)
@@ -191,7 +274,7 @@ def plan(kind, picks, pattern='96', reversible=False):
             out[nm.SLIDE] = (_on_line(picks['ways'], picks['seat1'], xw, up), xw, up)
     elif kind == nm.HARD_JAW or kind == nm.SOFT_JAW:
         xj = toward(picks['bolt'], picks['grip'], up, x)
-        out[nm.BOLT] = (tuple(picks['bolt']), xj, up)
+        out[nm.BOLT] = (on_rest(picks['bolt']), xj, up)
         out[nm.GRIP] = (tuple(picks['grip']), xj, up)
         if picks.get('grip_rev') is not None:
             out[nm.GRIP_REV] = (tuple(picks['grip_rev']), om.neg(xj), up)
@@ -205,10 +288,10 @@ def plan(kind, picks, pattern='96', reversible=False):
     elif kind == nm.CARRIAGE:
         # X points out of the jaw face (toward the fixed jaw / the part), like a vise seat.
         xc = flat(picks['face_normal'], up)
-        out[nm.BOLT] = (tuple(picks['bolt']), xc, up)
+        out[nm.BOLT] = (on_rest(picks['bolt']), xc, up)
         if picks.get('bolt_b') is not None:
             # Second jaw position on the carrier: same facing, other screw holes.
-            out[nm.carrier_bolt_name('B')] = (tuple(picks['bolt_b']), xc, up)
+            out[nm.carrier_bolt_name('B')] = (on_rest(picks['bolt_b']), xc, up)
         if picks.get('slide') is not None:
             # Bottom of the carriage, lined up under its own jaw screws (same centre line).
             out[nm.SLIDE] = (_on_line(picks['slide'], picks['bolt'], xc, up), xc, up)
