@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Version numbers match
+        run: python3 tools/check_version.py
+
+      - name: Version is newer than main (pull requests)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin ${{ github.base_ref }}
+          python3 tools/check_version.py --base origin/${{ github.base_ref }}
+
+      - name: Every file compiles
+        run: for f in QuickStack.py qs/*.py; do python3 -m py_compile "$f"; done
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
