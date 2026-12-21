@@ -7,6 +7,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
+from . import fusion_pictures, pictures
 from .library import Library, LibraryError
 from .fusion_register import library_path, open_library
 
@@ -14,6 +15,7 @@ CMD_ID = 'QuickStack_Library'
 _handlers = []
 
 ST_SHOW = 'Show in 3D (opens a new design)'
+ST_PIC = 'Picture from this view'
 ST_RENAME, ST_DUP, ST_DEL = 'Rename to the name above', 'Duplicate as the name above', 'Delete this stack'
 M_RENAME, M_DEL, M_DEL_ALL = 'Rename to the name above', 'Delete this machine', 'Delete this machine and its stacks'
 W_RENAME, W_DEL = 'Rename to the name above', 'Remove from the library (the Fusion file is kept)'
@@ -39,6 +41,15 @@ def _buttons(t, items):
     """A row of plain buttons (they act as soon as they're clicked)."""
     for bid, label in items:
         t.addBoolValueInput(bid, label, False, '', False)
+
+
+def _fit_rows(box, lines, width=52):
+    """A read-only text box just tall enough for its lines (long ones wrap), so there's no empty
+    gap under it."""
+    try:
+        box.numRows = max(1, sum(1 + len(ln) // width for ln in lines))
+    except Exception:
+        pass
 
 
 def _len(cm):
@@ -80,12 +91,19 @@ class _Controller(object):
 
         t = i.addTabCommandInput('t_stacks', 'Stacks').children
         _fill(t.addDropDownCommandInput('st_sel', 'Stack', dd), list(self.stack_map) or ['(none)'])
+        fusion_pictures.add_input(t, 'st_pic')
         t.addTextBoxCommandInput('st_info', '', '', 9, True)
         t.addStringValueInput('st_name', 'Name', '')
         op = t.addValueInput('st_open', 'Jaw opening (3D view)', self._units(), adsk.core.ValueInput.createByReal(0))
         op.tooltip = 'How far apart the jaws are in the 3D view: the width they would be clamping.'
-        _buttons(t, (('b_st_show', 'Show in 3D'), ('b_st_rename', 'Rename'), ('b_st_dup', 'Duplicate'),
-                     ('b_st_del', 'Delete')))
+        _buttons(t, (('b_st_show', 'Show in 3D'), ('b_st_pic', 'Picture from this view'),
+                     ('b_st_rename', 'Rename'), ('b_st_dup', 'Duplicate'), ('b_st_del', 'Delete')))
+        t.itemById('b_st_show').tooltip = ('Opens the stack in a new design. A stack with no picture yet gets '
+                                           'one, seen from the front-right corner.')
+        t.itemById('b_st_pic').tooltip = ('Saves what the 3D view shows right now as this stack\'s picture '
+                                          '(Orient Part shows it under the stack list).\n'
+                                          'Turn and zoom the view first. Handy in a real job, where the '
+                                          'workholding has its colours.')
 
         t = i.addTabCommandInput('t_machines', 'Machines').children
         _fill(t.addDropDownCommandInput('m_sel', 'Machine', dd), list(self.machine_map) or ['(none)'])
@@ -129,6 +147,7 @@ class _Controller(object):
         i = self.inputs
         sid = self.stack_map.get(_sel(i, 'st_sel'))
         st = self.lib.stacks.get(sid)
+        fusion_pictures.show(i.itemById('st_pic'), pictures.find(self.lib.path, st), pictures.BOX_LIBRARY)
         if st is None:
             i.itemById('st_info').text = 'No stacks yet. Make one with the Stack button.'
             i.itemById('st_name').value = ''
@@ -162,6 +181,7 @@ class _Controller(object):
         errs = self.lib.check_stack(st)
         lines.append('✔ Checks out' if not errs else '✖ ' + '\n✖ '.join(errs))
         i.itemById('st_info').text = '\n'.join(lines)
+        _fit_rows(i.itemById('st_info'), lines)
         i.itemById('st_name').value = st['name']
         i.itemById('st_open').value = self._default_opening(st)
 
@@ -182,6 +202,7 @@ class _Controller(object):
                 _len(rule.get('round_cm', 0))),
             'Fusion machine: ' + (self._machine_label(m.get('fusion_machine')) or 'not set'),
             'Stacks ({}): {}'.format(len(stacks), ', '.join(stacks) or 'none')])
+        _fit_rows(i.itemById('m_info'), i.itemById('m_info').text.split('\n'))
         i.itemById('m_name').value = m['name']
 
     def _show_item(self):
@@ -209,6 +230,7 @@ class _Controller(object):
             lines.append('Plate on machines: ' + ', '.join(machines))
         lines.append('Registered {} · updated {}'.format(e.get('added', '?'), e.get('updated', '?')))
         i.itemById('w_info').text = '\n'.join(lines)
+        _fit_rows(i.itemById('w_info'), lines)
         i.itemById('w_name').value = e['name']
 
     def _machine_label(self, url):
@@ -226,7 +248,7 @@ class _Controller(object):
         elif inp.id in ACTIONS:
             try:
                 self._act(inp.id)
-            except LibraryError as ex:
+            except (LibraryError, RuntimeError) as ex:
                 _ui().messageBox(str(ex), 'QuickStack: not changed')
         elif inp.id == 'm_sel':
             self._show_machine()
@@ -270,11 +292,21 @@ class _Controller(object):
                 except Exception:
                     ui.messageBox('Click Close to open the 3D view.', 'QuickStack')
                 return
+            if act == ST_PIC:
+                fusion_pictures.take(lib, lib.stacks[sid])
+                self._show_stack()
+                ui.messageBox('Saved the 3D view as the picture of "{}".'.format(lib.stacks[sid]['name']),
+                              'QuickStack library')
+                return
             if act == ST_RENAME:
                 msg = 'Renamed to "{}".'.format(lib.rename_stack(sid, name)['name'])
             elif act == ST_DUP:
-                msg = 'Duplicated as "{}". Open it in Stack to change the position.'.format(
-                    lib.duplicate_stack(sid, name)['name'])
+                dup = lib.duplicate_stack(sid, name)
+                try:
+                    pictures.copy_picture(lib.path, lib.stacks[sid], dup)
+                except Exception:
+                    pass
+                msg = 'Duplicated as "{}". Open it in Stack to change the position.'.format(dup['name'])
             elif act == ST_DEL:
                 old = lib.stacks[sid]['name']
                 if not sure('Delete stack "{}"?'.format(old)):
@@ -315,6 +347,7 @@ class _Controller(object):
                 msg = 'Removed "{}" from the library. Its Fusion design is untouched.'.format(old)
         if msg:
             lib.save()
+            fusion_pictures.tidy(lib)
             self._refresh()
             ui.messageBox(msg, 'QuickStack library')
 
@@ -331,7 +364,7 @@ class _Controller(object):
         self._show_item()
 
 
-ACTIONS = {'b_st_show': ('t_stacks', ST_SHOW), 'b_st_rename': ('t_stacks', ST_RENAME),
+ACTIONS = {'b_st_show': ('t_stacks', ST_SHOW), 'b_st_pic': ('t_stacks', ST_PIC), 'b_st_rename': ('t_stacks', ST_RENAME),
            'b_st_dup': ('t_stacks', ST_DUP), 'b_st_del': ('t_stacks', ST_DEL),
            'b_m_rename': ('t_machines', M_RENAME), 'b_m_del': ('t_machines', M_DEL),
            'b_m_del_all': ('t_machines', M_DEL_ALL),

@@ -53,8 +53,22 @@ def show(stack_id, opening_cm):
         app.activeViewport.fit()
     except Exception:
         pass
+    _first_picture(design, lib, stack)
     trail.step('Show in 3D: done')
     return doc, res
+
+
+def _first_picture(design, lib, stack):
+    """A stack with no picture yet gets one, seen from the front-right corner (Orient and Library
+    show it). One already there is kept: Library > Picture from this view replaces it."""
+    from . import pictures, fusion_pictures
+    try:
+        if pictures.find(lib.path, stack):
+            return
+        fusion_pictures.corner_view(design)
+        fusion_pictures.take(lib, stack)
+    except Exception as ex:
+        trail.step('Show in 3D: no picture ({})'.format(ex))
 
 
 ROLE_LABELS = {'jaw1': 'Jaw 1', 'jaw2': 'Jaw 2', 'carriage1': 'Carrier 1', 'carriage2': 'Carrier 2'}

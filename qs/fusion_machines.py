@@ -339,7 +339,8 @@ class StackController(object):
         i.addStringValueInput('notes', 'Notes', '')
         i.addBoolValueInput('delete', 'Delete this stack', True, '', False)
         show = i.addBoolValueInput('show3d', 'Show in 3D after saving', True, '', _show_after_save[0])
-        show.tooltip = 'Show in 3D after saving'
+        show.tooltip = ('OK saves the stack, then opens it in a new design to check it. A stack with no picture '
+                        'gets one there (Orient Part shows it under the stack list).')
         show.tooltipDescription = ('After OK saves the stack, open it in a new design (like Library > Show '
                                    'in 3D) with the jaws at the middle of the clamping range, to check it '
                                    'goes together the way you want. If not, open Stack again and change it.')
@@ -647,6 +648,8 @@ class StackController(object):
         if cur and i.itemById('delete').value:
             self.lib.remove_stack(cur['id'])
             self.lib.save()
+            from . import fusion_pictures
+            fusion_pictures.tidy(self.lib)
             _ui().messageBox('Deleted stack "{}".'.format(cur['name']), 'QuickStack')
             return
         saved = self.lib.save_stack(self._stack_dict())

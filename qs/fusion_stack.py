@@ -9,6 +9,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
+from . import ops as qo
 from . import xform as X
 from . import trail
 from .fusion_job import (ATTR, STOCK_NAME, _recompute, _health, _unground, _fmt_matrix,
@@ -18,8 +19,9 @@ ROLE_ATTR = 'stack_role'
 URN_ATTR = 'stack_urn'          # which library file a placed piece came from
 GROUP_ATTR = 'workholding_group'
 GROUP_NAME = 'Workholding'
-GROUP_NAMES = {'op1': 'Workholding', 'prep': 'Workholding Prep', 'op2': 'Workholding Op2'}
-KEYS = ('op1', 'prep', 'op2')
+GROUP_NAMES = dict({'op1': 'Workholding', 'prep': 'Workholding Prep'},
+                   **{k: 'Workholding Op{}'.format(k[2:]) for k in qo.all_later_keys()})
+KEYS = ('op1', 'prep') + tuple(qo.all_later_keys())
 
 
 def _tname(key, role):

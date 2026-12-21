@@ -6,12 +6,18 @@ as a new job (no "same stack as last time", nothing kept from a previous build).
 
 import uuid
 
-# Parent setup name -> template slot (same keys as the per-setup template choices).
-SETUP_KEYS = (('Prep', 'prep'), ('OP 1', 'op1'), ('OP 2', 'op2'), ('OP2 Softjaws', 'softjaw'))
+from . import ops as qo
 
-# Job settings Orient uses for its defaults.
-CARRY = ('machine', 'machine_name', 'stack', 'stack_name', 'stack_prep', 'stack_op2', 'stock_spec',
-         'op1_grip', 'softjaw', 'dv_pct', 'op2_wcs', 'op2_offset')
+# Parent setup name -> template slot (same keys as the per-setup template choices).
+SETUP_KEYS = (('Prep', 'prep'), ('OP 1', 'op1'), ('OP2 Softjaws', 'softjaw')) + tuple(
+    (qo.name(qo.number(k)), k) for k in qo.all_later_keys())
+
+# Job settings Orient uses for its defaults: OP 2 and later each have a stack, WCS, work offset and
+# the side the part sits on.
+CARRY = ('machine', 'machine_name', 'stack', 'stack_name', 'stack_prep', 'stock_spec',
+         'op1_grip', 'softjaw', 'dv_pct', 'op_count') + tuple(
+    f.format(k) for k in qo.all_later_keys()
+    for f in ('stack_{}', '{}_wcs', '{}_offset', '{}_pose', '{}_turn'))
 
 PARENT_OPS = "Parent job's operations"
 

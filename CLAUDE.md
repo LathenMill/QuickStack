@@ -12,7 +12,7 @@ text in Rig, tooltips. Update help/index.html (and README.md if a command or joi
 in the same change. Write UI text in plain shop-floor words, short, no jargon.
 
 ## Layout
-- `qs/*.py` without a `fusion_` prefix (names, rig, xform, library, orient, plan, prep, softjaw,
+- `qs/*.py` without a `fusion_` prefix (names, rig, xform, library, orient, ops, plan, prep, softjaw,
   newfrom, config_file, defaults, trail): pure Python, no `adsk`. Put the logic here so it can be unit tested.
 - `qs/fusion_*.py`: the commands and dialogs (Fusion API). Not covered by the unit tests, so keep
   them thin and check them in Fusion.
@@ -73,6 +73,10 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   first gives each top-level body its own component (`BRepBody.createComponent`) and moves that
   occurrence instead. Orient still maps a body pick's click point back through the preview's
   transform (`OrientController._body_pick_item`) so validation doesn't fail.
+- `ops.py` owns the op count (OP 1 .. OP 6, a new job starts with 1) and how OP 2+ hold the part
+  (`held_pose`: which side sits down, Turn 90; Face I pick: `face_axes` + `held_point`, with
+  the part measured along those axes by Orient's `_extents`, the face saved in part space). OP 1 top down without a turn must stay exactly
+  `xform.flipped_frame`, so existing OP 2 stacks are kept on re-orient. Soft Jaws only handles that pose.
 - Setups are found by name ignoring case and spaces (`fusion_setup.find_setup`): QuickStack names
   them 'OP 1' / 'OP 2' since 0.41, older jobs have 'Op 1' / 'Op 2'.
 - Startup log: `$TMPDIR/QuickStack_startup.log`. Step log for New Job / Orient (last step before a

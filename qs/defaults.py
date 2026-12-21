@@ -5,6 +5,7 @@ they only set what a new job starts with.
 """
 
 from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
+from .ops import default_offset
 from .orient import MODE_LABELS, MODE_REL_BOX
 
 PART_FILE, PART_OPEN, PART_HERE, PART_PANEL = 'file', 'open', 'here', 'panel'
@@ -50,3 +51,14 @@ def start_value(key, rec, built, cfg):
         return BUILT_IN[key]
     return get(cfg)[key]
 
+
+def op_start(n, field, rec, built, cfg):
+    """What Orient Part's OP n 'wcs' or 'offset' starts at. OP 2: as start_value. Later ops: the
+    job's saved choice, else the Settings OP 2 WCS default and the op's own work offset (OP 3 G56,
+    OP 4 G57 ...)."""
+    if n == 2:
+        return start_value('op2_' + field, rec, built, cfg)
+    v = (rec or {}).get('op{}_{}'.format(n, field))
+    if field == 'wcs':
+        return op2_wcs(v) if v is not None else get(cfg)['op2_wcs']
+    return op2_offset(v) if v is not None else default_offset(n)

@@ -56,5 +56,24 @@ class Defaults(unittest.TestCase):
         self.assertEqual(D.start_value('stock_mode', None, True, cfg), om.MODE_REL_BOX)
 
 
+
+class LaterOpStarts(unittest.TestCase):
+    CFG = {'defaults': {'op2_wcs': L.WCS_MODEL_BOTTOM, 'op2_offset': 5}}
+
+    def test_op2_is_start_value(self):
+        self.assertEqual(D.op_start(2, 'wcs', {}, False, self.CFG), L.WCS_MODEL_BOTTOM)
+        self.assertEqual(D.op_start(2, 'offset', {}, False, self.CFG), 5)
+
+    def test_later_ops_use_their_own_offset_and_the_settings_wcs(self):
+        self.assertEqual(D.op_start(3, 'offset', {}, True, self.CFG), 3)          # G56
+        self.assertEqual(D.op_start(6, 'offset', {}, False, self.CFG), 6)         # G59
+        self.assertEqual(D.op_start(4, 'wcs', {}, True, self.CFG), L.WCS_MODEL_BOTTOM)
+
+    def test_saved_choice_wins(self):
+        rec = {'op3_offset': 4, 'op3_wcs': L.WCS_PALLET}
+        self.assertEqual(D.op_start(3, 'offset', rec, True, self.CFG), 4)
+        self.assertEqual(D.op_start(3, 'wcs', rec, True, self.CFG), L.WCS_PALLET)
+        self.assertEqual(D.op_start(3, 'offset', {'op3_offset': 1}, True, self.CFG), 2)   # G54 is OP 1's
+
 if __name__ == '__main__':
     unittest.main()

@@ -25,6 +25,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
+from . import ops as qo
 from . import softjaw as SJ
 from . import trail
 from .library import Library
@@ -619,6 +620,13 @@ class _Controller(object):
     def problem(self):
         if self.design is None:
             return 'Open a QuickStack job first.'
+        job = _job(self.design)
+        if qo.start_count(job, built=True) < 2:
+            return 'This job has OP 1 only. In Orient Part set Setups to 2 and pick an OP 2 stack first.'
+        if qo.pose(job.get('op2_pose')) != qo.POSE_TOP:
+            return ('Soft Jaws cuts the pocket for OP 2 sitting "{}" (the usual flip). This job has OP 2 '
+                    'on "{}": cut these jaws by hand.'.format(qo.pose_label(qo.POSE_TOP),
+                                                              qo.pose_label(job.get('op2_pose'))))
         if not self.stack:
             return 'This job has no OP 2 stack. Pick one in Orient Part first.'
         if self.jaw is None or self.jaw['kind'] != nm.SOFT_JAW:

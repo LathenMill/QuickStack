@@ -341,6 +341,15 @@ def place_held(res, held):
 def flipped_frame(stock_frame, point_in_stock):
     """Frame for a held object turned left over right (about the stock's Y): origin at a point
     given in stock coordinates, X and Z reversed, Y unchanged."""
+    return held_frame(stock_frame, point_in_stock, (-1, 0, 0), (0, 1, 0), (0, 0, -1))
+
+
+def held_frame(stock_frame, point_in_stock, x, y, z):
+    """Frame for a held object: origin at a point and axes given in stock coordinates (e.g. from
+    ops.held_pose), mapped into the job."""
     o = apply(stock_frame, point_in_stock)
-    x, y, z = axis(stock_frame, 0), axis(stock_frame, 1), axis(stock_frame, 2)
-    return frame(o, tuple(-c for c in x), y, tuple(-c for c in z))
+    sx, sy, sz = axis(stock_frame, 0), axis(stock_frame, 1), axis(stock_frame, 2)
+
+    def to_job(v):
+        return tuple(v[0] * sx[k] + v[1] * sy[k] + v[2] * sz[k] for k in range(3))
+    return frame(o, to_job(x), to_job(y), to_job(z))
