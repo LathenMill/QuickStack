@@ -259,13 +259,43 @@ def dump_parameters(setup, path):
 PREP_NAME, OP1_NAME, OP2_NAME = 'Prep', 'Op 1', 'Op 2'
 
 
+def _setup_input(cam):
+    """A milling SetupInput Fusion will accept. Fusion 2707 refuses setups.add ("Setup creation
+    failed") unless the stock mode is set on the input, even though it already reads Relative box.
+    The real stock (from solid, previous setup, box) is set after the setup exists."""
+    inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+    try:
+        inp.stockMode = adsk.cam.SetupStockModes.RelativeBoxStock
+    except Exception:
+        clear_api_error(cam)
+    return inp
+
+
+def clear_api_error(cam=None):
+    """After a Fusion call fails, Fusion raises the same error again on the next API call (even a
+    message box). One throwaway call takes it, so what comes next runs normally."""
+    for _ in range(2):
+        try:
+            if cam is not None:
+                cam.setups.count
+            else:
+                adsk.core.Application.get().activeDocument
+            return
+        except Exception:
+            pass
+
+
 def _find_or_create(cam, name, models, notes):
     setup = next((x for x in cam.setups if x.name == name), None)
     if setup is None:
-        inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+        inp = _setup_input(cam)
         inp.models = models
         inp.name = name
-        return cam.setups.add(inp), True
+        try:
+            return cam.setups.add(inp), True
+        except Exception as ex:
+            clear_api_error(cam)
+            raise RuntimeError('Fusion would not create the {} setup ({}).'.format(name, ex))
     err = _assign(setup, 'models', ['job_model'], models, keep_valid=True)
     if err:
         notes.append('Model not updated: ' + err)
@@ -907,10 +937,14 @@ def build_softjaw_setup(design):
     if not jaw_bodies:
         return ['OP2 Softjaws: no soft jaw bodies found in the Op 2 stack.']
     trail.step('softjaw setup: creating with {} jaw bodies'.format(len(jaw_bodies)))
-    inp = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+    inp = _setup_input(cam)
     inp.models = jaw_bodies
     inp.name = ft.SOFTJAW_SETUP
-    setup = cam.setups.add(inp)
+    try:
+        setup = cam.setups.add(inp)
+    except Exception as ex:
+        clear_api_error(cam)
+        raise RuntimeError('Fusion would not create the {} setup ({}).'.format(ft.SOFTJAW_SETUP, ex))
     # Left at the end of the list on purpose: Op 2's stock is "from preceding setup", so a setup
     # placed right above Op 2 would become Op 2's stock (and moving it there crashed Fusion).
     op2 = next((x for x in cam.setups if x.name == OP2_NAME), None)

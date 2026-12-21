@@ -375,7 +375,7 @@ class OrientController(object):
                     self.saved_o = om.Orientation(*[tuple(r) for r in rows])
             except (ValueError, TypeError):
                 pass
-        go.isExpanded = self.saved_o is None          # re-runs: the part is already oriented
+        go.isExpanded = True
         last_machine = None
         self.last_rec = {}
         if last:
@@ -470,7 +470,7 @@ class OrientController(object):
 
         i = root_inputs
         gs = i.addGroupCommandInput('g_stock', 'Stock')
-        gs.isExpanded = False                         # the machine's allowances usually just work
+        gs.isExpanded = True
         g = gs.children
         sm = g.addDropDownCommandInput('stock_mode', 'Mode', dd)
         for k, (key, label) in enumerate(om.MODE_LABELS):
@@ -490,11 +490,11 @@ class OrientController(object):
                                   'The stock body (its own component, not inside Part)')
         sol.addSelectionFilter('SolidBodies')
         sol.setSelectionLimits(0, 1)
-        # Result at the bottom, collapsed. Problems still show, in a line just above it.
+        # Result at the bottom. Problems also show in a line just above it.
         stl = root_inputs.addTextBoxCommandInput('status', '', '', 2, True)
         stl.isVisible = False
         gr = root_inputs.addGroupCommandInput('g_result', 'Result')
-        gr.isExpanded = False
+        gr.isExpanded = True
         gr.children.addTextBoxCommandInput('readout', '', '', 6, True)
         try:
             self.cmd.okButtonText = 'Build'
@@ -1442,7 +1442,14 @@ class OrientController(object):
                 _save(design, 'QuickStack: setups')
                 trail.step('OK: done')
             except Exception as ex:
-                setup_note = '\n\nSetups were not created: {}'.format(ex)
+                try:
+                    from . import fusion_setup
+                    fusion_setup.clear_api_error()
+                except Exception:
+                    pass
+                setup_note = ('\n\nSetups were not created: {}\nThe stock and stack are saved. In Manufacture, '
+                              'try Setup > New Setup. If Fusion makes one, delete it and run Orient Part '
+                              'again (click OK) to add the setups.'.format(ex))
             _ui().messageBox('Stock {} × {} × {} on {}.{}{}{}'.format(
                 self._fmt(sx), self._fmt(sy), self._fmt(sz), machine['name'],
                 getattr(self, '_stock_how', '') + stack_note + extra_note, setup_note,
