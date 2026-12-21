@@ -129,7 +129,7 @@ def _overlaps(design):
                     bb = lump.boundingBox
                     lumps.append((lump.volume, (bb.maxPoint.x - bb.minPoint.x, bb.maxPoint.y - bb.minPoint.y,
                                                 bb.maxPoint.z - bb.minPoint.z)))
-                    shapes.append(ib)
+                    shapes.append((ib, lump))          # the body keeps its lump alive
             if lumps:
                 out.append((a, b, lumps, shapes))
     return out
@@ -151,18 +151,17 @@ def _draw(design, overlaps):
     cg = root.customGraphicsGroups.add()
     tbm = adsk.fusion.TemporaryBRepManager.get()
     for a, b, lumps, shapes in overlaps:
-        drawn = set()
-        for (vol, size), body in zip(lumps, shapes):
-            if id(body) in drawn:
-                continue
-            drawn.add(id(body))
-            kinds = [F.classify(sz, v)[0] for v, sz in lumps]
-            rgb = RED if any(k in F.ERRORS for k in kinds) else YELLOW
-            try:
-                g = cg.addBRepBody(tbm.copy(body))
-                g.color = adsk.fusion.CustomGraphicsSolidColorEffect.create(adsk.core.Color.create(*rgb, 255))
-            except Exception:
-                pass
+        # Each lump in its own colour: one overlap body can hold both a bolt in its hole and a
+        # real clash between the same two parts. Fusion can't copy a lump, so draw its faces.
+        for (vol, size), (_, lump) in zip(lumps, shapes):
+            rgb = RED if F.classify(size, vol)[0] in F.ERRORS else YELLOW
+            colour = adsk.fusion.CustomGraphicsSolidColorEffect.create(adsk.core.Color.create(*rgb, 255))
+            for shell in lump.shells:
+                for face in shell.faces:
+                    try:
+                        cg.addBRepBody(tbm.copy(face)).color = colour
+                    except Exception:
+                        pass
 
 
 def check_fit(stack_id, units='mm', tell=True):

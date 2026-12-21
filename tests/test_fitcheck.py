@@ -68,6 +68,17 @@ class ReportTests(unittest.TestCase):
         text = F.report('KSC3', [('8 mm', bolts), ('47.6 mm', bolts)], 'mm', shown='8 mm')[1]
         self.assertIn('overlaps in yellow (?).', text)
         self.assertEqual(text.count('Carrier 1 and Jaw 1'), 1)          # listed once, not per opening
+        # The drive screw's overlap gets shorter as its nut moves: still one line.
+        screw_far = (1.6, 1.06, 1.6)
+        text = F.report('KSC3', [('8 mm', F.findings([('Base', 'Carrier 2', [(0.66, SCREW)])])),
+                                 ('47.6 mm', F.findings([('Base', 'Carrier 2', [(0.4, screw_far)])]))],
+                        'mm')[1]
+        self.assertEqual(text.count('Base and Carrier 2'), 1)
+        # Bolts and a dowel pin between the same two parts: both listed.
+        pin = (0.6, 0.6, 1.2)
+        fs = F.findings([('Carrier 1', 'Jaw 1', [(0.3486, BOLT), (0.3486, BOLT), (0.08, pin)])])
+        text = F.report('KSC3', [('8 mm', fs)], 'mm')[1]
+        self.assertEqual(text.count('Carrier 1 and Jaw 1'), 2)
 
 
 if __name__ == '__main__':

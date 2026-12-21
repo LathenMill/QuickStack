@@ -36,6 +36,12 @@ def classify(size, volume=None):
     return CLASH, None, None
 
 
+def diameter(size):
+    """The round size of a bolt-like overlap: the mean of its two closest sides."""
+    p = sorted(((abs(size[i] - size[j]), (size[i] + size[j]) / 2.0) for i, j in ((0, 1), (1, 2), (0, 2))))
+    return p[0][1]
+
+
 def length(cm, units):
     """A length in the user's units: mm to 2 places, inches to 3."""
     if units in ('in', 'ft'):
@@ -90,11 +96,15 @@ def report(stack_name, checks, units, shown=None):
         lines.append('At {}: {}'.format(label, '' if bad else '\u2714 no parts run into each other.'))
         for f in bad:
             lines.append('  \u2716 ' + describe(f, units))
+    # Each different overlap once. A bolt or screw is known by its diameter (its length in the
+    # overlap can change with the opening, e.g. a screw through a moving nut), so the same parts
+    # and diameter at several openings is one line; bolts and a pin between them are two.
     normal, seen = [], set()
     for _, fs in checks:
         for f in fs:
-            if f[0] == OVERLAPS and (f[1], f[2]) not in seen:
-                seen.add((f[1], f[2]))
+            key = (f[1], f[2], round(diameter(f[5]) * 20), f[6])   # to 0.5 mm
+            if f[0] == OVERLAPS and key not in seen:
+                seen.add(key)
                 normal.append(f)
     if normal:
         lines.append('')

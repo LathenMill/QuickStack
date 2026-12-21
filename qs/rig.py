@@ -183,6 +183,16 @@ def carrier_warnings(jaws_on, has_carrier, centering):
     return out
 
 
+def vise_origin_rig_makes(name):
+    """True for the vise origins Rig itself creates and may remove on a re-rig: the A and R jaw
+    seats 1 and 2, and the slide surface. Seats for other positions (e.g. B, added by hand) are
+    never Rig's to remove."""
+    if name == nm.SLIDE:
+        return True
+    seats = nm.jaw_seats([name])
+    return bool(seats) and set(seats) <= {'A', 'R'} and all(n in (1, 2) for v in seats.values() for n in v)
+
+
 # Seats made for a vise whose jaws both ride on carrier files: this far either side of FM_Center.
 CARRIER_SEAT_CM = 2.5
 

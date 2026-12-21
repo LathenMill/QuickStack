@@ -540,7 +540,7 @@ class _Controller(object):
             # plate re-rigged as an adapter plate loses its receivers, and the other way round. A
             # vise loses jaw mounts and the slide surface its new Jaws mount on choice doesn't make.
             if kind == nm.VISE:
-                old_pos = lambda n: n.startswith('FM_JawSeat_') or n == nm.SLIDE
+                old_pos = R.vise_origin_rig_makes
             elif kind == nm.CARRIAGE:
                 old_pos = lambda n: n != nm.BOLT and nm.carrier_positions([n]) != []
             else:

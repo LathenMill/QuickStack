@@ -251,3 +251,12 @@ class CarrierWarningTests(unittest.TestCase):
         self.assertIn('Both jaws move', R.carrier_warnings(R.ON_CARRIERS, True, False)[0])
         self.assertEqual(R.carrier_warnings(None, False, False), [])     # rigged before 0.37.5
         self.assertEqual(R.carrier_warnings(R.ON_VISE, False, False), [])
+
+
+class ReRigTests(unittest.TestCase):
+    def test_only_rigs_own_vise_origins_are_removed(self):
+        for name in ('FM_JawSeat_A1', 'FM_JawSeat_A2', 'FM_JawSeat_R1', 'FM_JawSeat_R2', 'FM_Slide'):
+            self.assertTrue(R.vise_origin_rig_makes(name), name)
+        for name in ('FM_JawSeat_B1', 'FM_JawSeat_B2', 'FM_JawSeat_A3', 'FM_Center', 'FM_ZP_96',
+                     'FM_BaseTop'):
+            self.assertFalse(R.vise_origin_rig_makes(name), name)
