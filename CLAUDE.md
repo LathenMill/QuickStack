@@ -56,7 +56,13 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   the dialog closes (`fusion_preview.queue`).
 - Cloud files can't be inserted into an unsaved design, so previews (and offline / soft-jaw
   copies) are body copies: geometry only, no appearances. That's expected.
-- Startup log: `$TMPDIR/QuickStack_startup.log`.
+- `cam.setups.add` fails with "3 : Setup creation failed" unless `stockMode` is set on the
+  SetupInput, even though it already reads Relative box (Fusion 2707). Make inputs with
+  `fusion_setup._setup_input`, and set the real stock after the setup exists.
+- After a Fusion API call fails, the next API call (even `ui.messageBox`) raises the same error.
+  Call `fusion_setup.clear_api_error()` before carrying on.
+- Startup log: `$TMPDIR/QuickStack_startup.log`. Step log for New Job / Orient (last step before a
+  failure or crash): `$TMPDIR/QuickStack_orient.log`.
 
 ## Checking in Fusion (Fusion MCP)
 - Use read-only scripts to inspect files (`readOnly: true`); don't save documents unless asked.
