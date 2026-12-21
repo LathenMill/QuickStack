@@ -14,7 +14,7 @@ import adsk.fusion
 
 from . import orient as om
 from . import names as nm
-from .library import Library
+from .library import Library, machine_wcs
 from .fusion_register import library_path, open_library
 from . import trail
 
@@ -1483,7 +1483,10 @@ class OrientController(object):
                                                 op2_soft=_soft_stack(self.lib, placed.get('op2')),
                                                 op2_kept=getattr(self, 'op2_kept', False),
                                                 op1_kept=getattr(self, 'op1_kept', False),
-                                                prep_kept=getattr(self, 'prep_kept', False))
+                                                prep_kept=getattr(self, 'prep_kept', False),
+                                                op1_wcs=machine_wcs(machine, 'op1'),
+                                                op2_wcs=machine_wcs(self.lib.machines.get(placed['op2'].get('machine'))
+                                                                    if 'op2' in placed else machine, 'op2'))
                 if dv is not None and 'Prep' in res:
                     try:
                         from . import fusion_prep

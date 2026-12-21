@@ -8,7 +8,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
-from .library import Library, LibraryError
+from .library import Library, LibraryError, WCS_LABELS, WCS_PART, WCS_SETUPS, machine_wcs
 from .orient import StockRule
 from .fusion_register import library_path, open_library
 
@@ -197,11 +197,22 @@ class MachineController(object):
             self.fusion_machines = fusion_machinelib.list_machines()
         except Exception:
             self.fusion_machines = []
+        wg = i.addGroupCommandInput('wcs', 'Setup WCS (where new setups put X0 Y0 Z0)')
+        tips = {'op1': 'Where the Op 1 setup puts its WCS on this machine. Pallet top center is the '
+                       'FM_PlateMount of the plate the stack sits on (adapter or zero-point plate).',
+                'op2': 'Where the Op 2 setup puts its WCS when Op 2 runs on this machine. Pallet top '
+                       'center needs an Op 2 stack; without one the part top center is used.'}
+        for key, label in (('op1', 'Op 1'), ('op2', 'Op 2')):
+            _label_above(wg.children, 'wcs_' + key, label)
+            dd = _wide(wg.children.addDropDownCommandInput('wcs_' + key, '',
+                                                           adsk.core.DropDownStyles.TextListDropDownStyle))
+            _fill(dd, [WCS_LABELS[k] for k in WCS_LABELS])
+            dd.tooltip = tips[key]
         _label_above(i, 'notes', 'Notes')
         _wide(i.addStringValueInput('notes', '', ''))
         _label_above(i, 'delete', 'Delete this machine')
         i.addBoolValueInput('delete', '', True, '', False)
-        self.cmd.setDialogInitialSize(400, 560)
+        self.cmd.setDialogInitialSize(400, 680)
         self._load()
 
     def _current(self):
@@ -226,6 +237,9 @@ class MachineController(object):
             labels.insert(1, KEEP_MACHINE)
             cur = KEEP_MACHINE
         _fill(i.itemById('fusion_machine'), labels, cur)
+        for key in WCS_SETUPS:
+            _fill(i.itemById('wcs_' + key), [WCS_LABELS[k] for k in WCS_LABELS],
+                  WCS_LABELS[machine_wcs(m, key)])
         i.itemById('notes').value = m.get('notes', '') if m else ''
         i.itemById('delete').value = False
         i.itemById('delete').isVisible = m is not None
@@ -254,9 +268,11 @@ class MachineController(object):
         plates = [p['urn'] for n, p in enumerate(self.plates) if i.itemById('plate_{}'.format(n)).value]
         rule = StockRule(i.itemById('xy').value, i.itemById('top').value,
                          i.itemById('bottom').value, i.itemById('round').value)
+        by_label = {lab: k for k, lab in WCS_LABELS.items()}
+        wcs = {key: by_label.get(_sel(i, 'wcs_' + key), WCS_PART) for key in WCS_SETUPS}
         saved = self.lib.save_machine(i.itemById('name').value, plates, rule,
                                       self._fusion_machine_url(), i.itemById('notes').value,
-                                      machine_id=m['id'] if m else None)
+                                      machine_id=m['id'] if m else None, wcs=wcs)
         self.lib.save()
         _ui().messageBox('Saved machine "{}" with {} plate(s).'.format(saved['name'], len(plates)),
                          'QuickStack')

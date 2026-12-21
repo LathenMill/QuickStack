@@ -5,7 +5,7 @@ A plain JSON file (no Fusion dependency) that can live on a shared drive.
   workholding  {urn: {urn, name, kind, joint_origins, jaw_interface?, jaw_counts?,
                       cut_opening_cm?, notes, updated}}
   machines     {id: {id, name, plates: [urn, ...], stock: StockRule dict,
-                     fusion_machine: str, notes}}
+                     fusion_machine: str, notes, wcs?: {'op1': 'part'|'pallet', 'op2': ...}}}
   stacks       {id: {id, name, machine, adapter: {urn, position, rotation} | None,
                      plate: {urn, position, pattern, rotation} | None,
                      fixture: urn, mount: joint origin name (fixtures only),
@@ -58,6 +58,25 @@ def merge_tables(base, ours, theirs):
                 th.pop(key, None)                         # we removed it
         merged[t] = th
     return merged, clashes
+
+
+# Where a machine's new setups put their WCS.
+WCS_PART = 'part'          # part (model) box, top center: as QuickStack always did
+WCS_PALLET = 'pallet'      # where the stack sits on the machine: the plate's FM_PlateMount
+WCS_LABELS = {WCS_PART: 'Part top center',
+              WCS_PALLET: 'Pallet top center (under the stack)'}
+WCS_SETUPS = ('op1', 'op2')
+
+
+def clean_wcs(wcs):
+    """{'op1': choice, 'op2': choice} with anything unknown or missing set to Part top center."""
+    wcs = wcs if isinstance(wcs, dict) else {}
+    return {k: wcs.get(k) if wcs.get(k) in WCS_LABELS else WCS_PART for k in WCS_SETUPS}
+
+
+def machine_wcs(machine, setup_key):
+    """The WCS choice a machine sets for 'op1' or 'op2' (Part top center if none)."""
+    return clean_wcs((machine or {}).get('wcs'))[setup_key] if setup_key in WCS_SETUPS else WCS_PART
 
 
 def _now():
@@ -257,7 +276,8 @@ class Library(object):
 
     # ------------------------------------------------------------ machines
 
-    def save_machine(self, name, plates=(), stock=None, fusion_machine='', notes='', machine_id=None):
+    def save_machine(self, name, plates=(), stock=None, fusion_machine='', notes='', machine_id=None,
+                     wcs=None):
         if not name.strip():
             raise LibraryError('A machine needs a name.')
         for urn in plates:
@@ -272,7 +292,7 @@ class Library(object):
         rule = stock if isinstance(stock, StockRule) else StockRule.from_dict(stock)
         self.machines[mid] = {'id': mid, 'name': name.strip(), 'plates': list(plates),
                               'stock': rule.to_dict(), 'fusion_machine': fusion_machine,
-                              'notes': notes}
+                              'notes': notes, 'wcs': clean_wcs(wcs)}
         return self.machines[mid]
 
     def machine_list(self):
@@ -469,7 +489,7 @@ class Library(object):
         m = self.machines[machine_id]
         rule = StockRule.from_dict(m.get('stock'))
         return self.save_machine(name, m.get('plates', []), rule, m.get('fusion_machine', ''),
-                                 m.get('notes', ''), machine_id=machine_id)
+                                 m.get('notes', ''), machine_id=machine_id, wcs=m.get('wcs'))
 
     def remove_machine_and_stacks(self, machine_id):
         for sid in [s['id'] for s in self.stacks.values() if s['machine'] == machine_id]:

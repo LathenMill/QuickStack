@@ -13,6 +13,8 @@ import adsk.fusion
 import adsk.cam
 
 from . import trail
+from . import names as nm
+from .library import WCS_PALLET
 
 SETUP_NAME = 'Op 1'
 
@@ -52,6 +54,15 @@ def _unquote(v):
 
 
 def _current(p):
+    """A choice parameter's value. A plain quoted expression ('point') is the value: Fusion's
+    value object can lag behind it (wcs_origin_mode reads the orientation's 'coordinateSystem'
+    after being set to 'point'). Formulas fall back to the value."""
+    try:
+        e = (p.expression or '').strip()
+        if len(e) >= 2 and e[0] == e[-1] and e[0] in '\'"' and e.count(e[0]) == 2:
+            return e[1:-1]
+    except Exception:
+        pass
     try:
         return _unquote(p.value.value)
     except Exception:
@@ -428,6 +439,177 @@ def _wcs(setup, origin, flip_z, notes, root=None, flip_x=False):
     _set_bool_checked(setup, ['wcs_orientation_flipX'], flip_x, 'WCS flip X', notes)
 
 
+PALLET_ATTR = 'wcs_pallet'      # design attribute: JSON list of setups whose WCS QuickStack put on the pallet
+ATTACH_ATTR = 'attach_base'     # ... and of setups whose Part Attach Point QuickStack put there
+
+
+def stack_base_origin(groups):
+    """The joint origin, in the job, where a placed stack sits on the machine (the adapter or
+    zero-point plate's FM_PlateMount, else a bolted-down vise's FM_Bottom / stud), or None.
+    groups: what workholding_occurrences returns (the setup's Workholding group, or old-style
+    top-level stack pieces)."""
+    from .fusion_job import ATTR
+    from .fusion_stack import ROLE_ATTR
+    pieces, occ_of = {}, {}
+    for g in groups or []:
+        try:
+            if g.attributes.itemByName(ATTR, ROLE_ATTR):
+                cands = [(g, g)]
+            else:
+                cands = [(n, n.createForAssemblyContext(g)) for n in g.component.occurrences]
+        except Exception:
+            continue
+        for native, occ in cands:
+            a = native.attributes.itemByName(ATTR, ROLE_ATTR)
+            if a and a.value not in pieces:
+                pieces[a.value] = [jo.name for jo in occ.component.jointOrigins]
+                occ_of[a.value] = occ
+    hit = nm.stack_base(pieces)
+    if hit is None:
+        return None
+    role, key = hit
+    occ = occ_of[role]
+    jo = next((j for j in occ.component.jointOrigins if j.name == key), None)
+    return jo.createForAssemblyContext(occ) if jo is not None else None
+
+
+def _wcs_at(setup, jo, notes):
+    """WCS = this joint origin: its point is X0 Y0 Z0 and its axes are the WCS axes (Z up as the
+    stack sits in use, so a turned-over Op 2 stack still gives Z toward the spindle)."""
+    before = {n: setup.parameters.itemByName(n).expression for n in ('wcs_orientation_mode', 'wcs_origin_mode')
+              if setup.parameters.itemByName(n) is not None}
+    steps = (lambda: _set_choice(setup, ['wcs_orientation_mode'], ['coordinate']),
+             lambda: _assign_param(setup, 'wcs_orientation_cSys', [jo]),
+             lambda: _set_choice(setup, ['wcs_origin_mode'], ['selected']),
+             lambda: _assign_param(setup, 'wcs_origin_point', [jo]))
+    for step in steps:
+        err = step()
+        if err:
+            notes.append('WCS on the pallet top: ' + err)
+            for n, v in before.items():          # back to how it was, so the fallback is clean
+                try:
+                    setup.parameters.itemByName(n).expression = v
+                except Exception:
+                    pass
+            return False
+    for flip in ('wcs_orientation_flipZ', 'wcs_orientation_flipX'):
+        _set_bool_checked(setup, [flip], False, 'WCS ' + flip[-5:], notes)
+    return True
+
+
+def _pallet_setups(design, attr=PALLET_ATTR):
+    import json
+    from .fusion_job import ATTR
+    a = design.attributes.itemByName(ATTR, attr) if design else None
+    try:
+        return set(json.loads(a.value)) if a else set()
+    except Exception:
+        return set()
+
+
+def _remember_pallet(design, name, on, attr=PALLET_ATTR):
+    import json
+    from .fusion_job import ATTR
+    names = _pallet_setups(design, attr)
+    names = names | {name} if on else names - {name}
+    try:
+        design.attributes.add(ATTR, attr, json.dumps(sorted(names)))
+    except Exception:
+        pass
+
+
+def _attach_at(setup, jo, notes):
+    """Part Attach Point = where the stack sits on the machine, so Fusion's machine simulation seats
+    the plate on the table, centred. (Fusion's default, the fixture box bottom center, is off
+    whenever the stack's box isn't centred on its mount or reaches below it.)"""
+    err = (_set_choice(setup, ['job_positionReference_origin_mode'], ['point'],
+                       exclude=('model', 'fixture', 'stock'))
+           or _assign_param(setup, 'job_positionReference_origin_point', [jo]))
+    if err:
+        notes.append('Part Attach Point (Machine tab) not set to the pallet top: ' + err)
+        return False
+    return True
+
+
+def _place_wcs(setup, choice, groups, flip, notes, design, root=None):
+    """A new setup's WCS and Part Attach Point. Attach point: where the stack sits on the machine.
+    WCS: there too when the machine says so (pallet), else the part box point as before."""
+    jo = stack_base_origin(groups) if groups else None
+    if jo is not None:
+        _remember_pallet(design, setup.name, _attach_at(setup, jo, notes), ATTACH_ATTR)
+    if choice == WCS_PALLET:
+        if jo is None:
+            notes.append('WCS: no stack plate found to put it on the pallet top; part top center used.')
+        elif _wcs_at(setup, jo, notes):
+            _remember_pallet(design, setup.name, True)
+            return
+    _remember_pallet(design, setup.name, False)
+    _wcs(setup, 'model', flip, notes, root if flip else None)
+
+
+def _same_joint_origin(a, b):
+    """Fusion reads a setup's joint origin back with a different token and a longer path, so also
+    compare the name and the end of the component path it sits in."""
+    if _tokens([a]) == _tokens([b]):
+        return True
+    try:
+        pa = a.assemblyContext.fullPathName if a.assemblyContext else ''
+        pb = b.assemblyContext.fullPathName if b.assemblyContext else ''
+        # Read back from a setup, the path gains Fusion's CAM prefix ('CAM Component:1+Job:1+...').
+        return a.name == b.name and (pa == pb or ('+' + pa).endswith('+' + pb) or ('+' + pb).endswith('+' + pa))
+    except Exception:
+        return False
+
+
+def _repoint_wcs(setup, groups, notes):
+    """After a setup's stack is replaced: a WCS and Part Attach Point QuickStack put on the old
+    stack's pallet top move to the new stack's. Ones picked by hand (anything but a stack's base
+    joint origin) are left."""
+    from .fusion_register import active_design
+    design = active_design()
+    if design is None:
+        return
+    jo = stack_base_origin(groups)
+    if jo is None:
+        return
+    if setup.name in _pallet_setups(design, ATTACH_ATTR) and _stale(setup, 'job_positionReference_origin_point', jo):
+        trail.step('setups: {} Part Attach Point moved to the new stack'.format(setup.name))
+        _attach_at(setup, jo, notes)
+    if setup.name in _pallet_setups(design) and _stale(setup, 'wcs_orientation_cSys', jo):
+        trail.step('setups: {} WCS moved to the new stack'.format(setup.name))
+        _wcs_at(setup, jo, notes)
+
+
+def _stale(setup, pname, jo):
+    """True when the parameter should move to jo: it's empty, or holds another stack's base joint
+    origin (FM_PlateMount / FM_Bottom / stud). False when it's already jo or was picked by hand."""
+    p = setup.parameters.itemByName(pname)
+    if p is None:
+        return False
+    try:
+        cur = p.value.value
+        try:
+            items = list(cur)                     # a BaseVector: iterable, no .item()
+        except TypeError:
+            items = [cur.item(k) for k in range(cur.count)]
+    except Exception:
+        items = []
+    if not items:
+        return True
+    e = items[0]
+    if _same_joint_origin(e, jo):
+        return False                              # already on this stack
+    try:
+        name = e.name if e.isValid else ''
+    except Exception:
+        name = ''
+    if not name:
+        return True                               # the old pick is gone
+    if 'jointorigin' not in e.objectType.lower() or not nm.is_base_point(name):
+        return False                              # picked by hand
+    return True
+
+
 def _solid_stock(setup, bodies, notes):
     try:
         if setup.stockMode != adsk.cam.SetupStockModes.SolidStock:
@@ -623,8 +805,9 @@ def _job_template(cam, setup, key, notes):
 
 def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
                  op2_fixtures=None, prep_machine_url=None, op2_machine_url=None, op2_soft=False,
-                 op2_kept=False, op1_kept=False, prep_kept=False):
-    """Create or update Prep (dovetail jobs), Op 1 and Op 2. Returns {name: notes}."""
+                 op2_kept=False, op1_kept=False, prep_kept=False, op1_wcs='part', op2_wcs='part'):
+    """Create or update Prep (dovetail jobs), Op 1 and Op 2. Returns {name: notes}.
+    op1_wcs / op2_wcs: the machine's WCS choice for new setups ('part' or 'pallet')."""
     trail.step('setups: opening Manufacture')
     cam = _cam(app)
     if cam is None:
@@ -704,7 +887,7 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
             queue_fixtures(OP1_NAME, 'op1')
     if op1_new:
         trail.step('setups: Op 1 WCS')
-        _wcs(op1, 'model', False, notes)
+        _place_wcs(op1, op1_wcs, fixtures, False, notes, design)
     trail.step('setups: Op 1 machine')
     _assign_machine(op1, machine, notes)
     if op1_new:
@@ -721,7 +904,7 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
     if op2_new:
         trail.step('setups: Op 2 stock and WCS')
         _previous_stock(op2, notes)
-        _wcs(op2, 'model', True, notes, root)
+        _place_wcs(op2, op2_wcs, op2_fixtures, True, notes, design, root)
     else:
         trail.step('setups: Op 2 stock and WCS kept as they are')
     if op2_fixtures:
@@ -785,6 +968,7 @@ def queue_fixtures(setup_name, key):
         if setup is not None and occs:
             trail.step('setups: {} fixtures'.format(setup_name))
             _fixtures(setup, occs, [])
+            _repoint_wcs(setup, occs, [])
         return
     item = (setup_name, key, _doc_token())
     if item not in _pending:
@@ -880,6 +1064,7 @@ class _Attach(adsk.core.CustomEventHandler):
                 trail.step('setups: attaching fixtures to {} (after the command)'.format(name))
                 notes = []
                 _fixtures(setup, occs, notes)
+                _repoint_wcs(setup, occs, notes)
                 problems += ['{}: {}'.format(name, n) for n in notes]
             trail.step('setups: fixtures attached')
             from .fusion_job import _save

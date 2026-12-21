@@ -121,6 +121,13 @@
     <summary><img src="../resources/machine/32x32.png" alt="">Set up a machine <span class="why">Machine</span></summary>
     <div class="body">
       <p>Name it, tick the plates that live on it (zero-point and adapter plates), pick its <b>Fusion machine</b> from your machine library (assigned to Prep, Op 1 and Op 2 so simulation, 3+2 tool angles and the post use the real machine), and set how stock is sized for new jobs: material per side, on top (default .020"), under the part, and the size to round up to.</p>
+      <p><b>Setup WCS</b> sets where new Op 1 and Op 2 setups on this machine put X0 Y0 Z0:</p>
+      <ul>
+        <li><b>Part top center</b> (the default): the top center of the part's box.</li>
+        <li><b>Pallet top center (under the stack)</b>: the <code>FM_PlateMount</code> of the plate the stack sits on (the adapter plate if there is one, else the zero-point plate), using its X, Y and Z. A vise bolted straight to the table uses its <code>FM_Bottom</code>. For Op 2 this needs an Op 2 stack; without one the part top center is used.</li>
+      </ul>
+      <p>Whichever you pick, a new setup's <b>Part Attach Point</b> (Machine tab) is put on that same pallet top point, so Fusion's machine simulation sits the plate down on the table, centered.</p>
+      <p>Both apply when a setup is first made. A setup that already exists keeps its WCS and attach point, except that ones QuickStack put on the pallet follow the stack when you change it in Orient Part. Anything you pick by hand is left alone.</p>
     </div>
   </details></li>
   <li><details>
@@ -208,8 +215,8 @@
 <div class="table-wrap"><table>
   <tr><th>Setup</th><th>Model / stock</th><th>WCS</th></tr>
   <tr><td>Prep</td><td>Dovetailed stock / raw block. Your prep template is applied and filled in.</td><td>Flipped left over right, bottom center</td></tr>
-  <tr><td>Op 1</td><td>Part / the stock body. Fixtures: the Workholding group.</td><td>Part top center</td></tr>
-  <tr><td>Op 2</td><td>Part / from preceding setup</td><td>Flipped left over right, bottom center</td></tr>
+  <tr><td>Op 1</td><td>Part / the stock body. Fixtures: the Workholding group.</td><td>Part top center, or the pallet top center under the stack (Machine &gt; Setup WCS)</td></tr>
+  <tr><td>Op 2</td><td>Part / from preceding setup</td><td>Flipped left over right, bottom center, or the pallet top center under the Op 2 stack (Machine &gt; Setup WCS)</td></tr>
 </table></div>
 <p>Prep only exists on dovetail stacks. In the browser, <b>Workholding</b>, <b>Stock</b> and <b>Part</b> each have one lightbulb.</p>
 

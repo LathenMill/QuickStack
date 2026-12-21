@@ -170,6 +170,28 @@ def bottom_point(keys):
     return find(keys, stud_name(pats[0])) if pats else None
 
 
+def stack_base(pieces):
+    """Where a placed stack sits on the machine: (role, joint origin key) or None.
+
+    pieces: {role: [joint origin names]} for the stack's pieces ('adapter', 'plate', 'holder', ...).
+    The bottom piece is the adapter plate, else the zero-point plate (both by FM_PlateMount), else
+    a vise / fixture bolted to the table (FM_Bottom, else its stud origin)."""
+    for role in ('adapter', 'plate'):
+        if role in pieces:
+            key = find(pieces[role], PLATE_MOUNT)
+            return (role, key) if key else None
+    if 'holder' in pieces:
+        key = bottom_point(pieces['holder'])
+        return ('holder', key) if key else None
+    return None
+
+
+def is_base_point(name):
+    """True for a joint origin a stack sits on the machine by (FM_PlateMount, FM_Bottom, FM_ZP_<n>)."""
+    n = leaf(name)
+    return n.lower() in (PLATE_MOUNT.lower(), BOTTOM.lower()) or _STUD_RE.match(n) is not None
+
+
 def jaw_seats(keys):
     """{position: [seat numbers]} from FM_JawSeat_<pos><n>, e.g. {'A': [1, 2], 'B': [1, 2]}."""
     out = {}
