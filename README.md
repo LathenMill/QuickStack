@@ -1,7 +1,7 @@
 # QuickStack
 
 Fusion add-in: drop a customer STEP, orient it, pick a machine and one of its saved workholding
-stacks, and get a saved job with sized stock, the stack placed and jointed, and an `Op 1` setup
+stacks, and get a saved job with sized stock, the stack placed and jointed, and an `OP 1` setup
 ready to program. Built on the named-joint-origin idea from Forefront's Fixture Manager (MIT),
 reworked around machines, stacks and stock prep.
 
@@ -10,13 +10,13 @@ reworked around machines, stacks and stock prep.
 |---|---|
 | Rig | Click through a plate / vise / jaw / fixture to create its FM_ joint origins (no STEP needed) |
 | Register | Adds the open plate / vise / jaw / fixture design to the library |
-| Machine | A machine: its zero point plates, stock sizing rule, Fusion machine, and where new Op 1 / Op 2 setups put the WCS (part top center or pallet top center) |
+| Machine | A machine: its zero point plates, stock sizing rule, Fusion machine, and where new OP 1 setups put the WCS (Stock Top Center, Pallet Top Center or Stock Bottom Center) |
 | Stack | A named stack of fixtures for a machine (plate, position, rotation, vise, jaws, where the stock sits), optionally with a second vise on the same plate holding one long stock. After saving it can show the stack in 3D, or Check fit: build it at the smallest and largest opening and list parts that run into each other |
 | New Job | Pick a STEP (or a design): new Z-up design, part copied in, opens Orient. Or work in the open design itself, no copy |
 | New From Job | Start a new part from a programmed job (open, or an .f3d on your computer): same machine, stacks and stock settings, and the parent's operations in each new setup (not generated), with a list of what to re-pick. The parent is never changed |
-| Orient Part | Orient the part, pick the machine, stacks and templates, size the stock, Build. Creates/updates the Prep (dovetail stacks), Op 1 and Op 2 setups and saves. Dovetail jaws can also grip flat stock on their dovetail edge (Op 1 grip; no Prep) |
+| Orient Part | Orient the part, pick the machine, stacks and templates, size the stock, Build. Creates/updates the Prep (dovetail stacks), OP 1 and OP 2 setups and saves. OP 2 WCS: Pallet Top Center or Model Bottom Center, and its work offset (default G55; OP 1 is G54). Dovetail jaws can also grip flat stock on their dovetail edge (OP 1 grip; no Prep) |
 | Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
-| Soft Jaws | Cut Op 2's soft jaw blanks: zero-clearance pocket from the part, relief corners for the chosen end mill |
+| Soft Jaws | Cut OP 2's soft jaw blanks: zero-clearance pocket from the part, relief corners for the chosen end mill |
 | Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them |
 | Settings | Jobs folder (Fusion), shared library location (disk), dovetail prep template |
 | Help | Opens this guide (help/index.html) in a docked panel |

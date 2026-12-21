@@ -161,8 +161,8 @@ class StockRule(object):
     """How a machine sizes raw stock around an oriented part (all cm).
 
     xy      : material added on each side in X and Y
-    top     : material on top (faced off in Op 1)
-    bottom  : material below the part (what Op 2 faces off / what sits in the jaws)
+    top     : material on top (faced off in OP 1)
+    bottom  : material below the part (what OP 2 faces off / what sits in the jaws)
     round_to: stock sizes are rounded up to this increment (0 = no rounding). In X/Y the
               rounding extra is split evenly; in Z it goes to the bottom so the top facing
               depth stays what you asked for.

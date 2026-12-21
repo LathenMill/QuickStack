@@ -1,4 +1,4 @@
-"""Soft Jaws: cut Op 2's soft jaw blanks to hold the part.
+"""Soft Jaws: cut OP 2's soft jaw blanks to hold the part.
 
 Zero-clearance pocket from the part's sections through the grip depth, a relief at every sharp
 corner of the part that pushes into the jaw, sized for the relief end mill. The jaws are made
@@ -121,7 +121,7 @@ def _section_into(sk, body, z):
 
 
 def _main_face_z(bodies, s):
-    """World Z of the part's main resting face for Op 2: the largest flat face whose outward
+    """World Z of the part's main resting face for OP 2: the largest flat face whose outward
     normal points into the jaws (s = +1 for world +Z, -1 for -Z). None if there is no such face."""
     best, z = 0.0, None
     for b in bodies:
@@ -140,8 +140,8 @@ def _main_face_z(bodies, s):
 
 
 def _measured_held(design, held):
-    """The recorded Op 2 hold, moved onto the part where it really is: centred on its outline
-    and at its top face (Op 2's bottom). Orientation stays as recorded."""
+    """The recorded OP 2 hold, moved onto the part where it really is: centred on its outline
+    and at its top face (OP 2's bottom). Orientation stays as recorded."""
     bodies = _part_bodies(design)
     if not bodies:
         return held
@@ -151,7 +151,7 @@ def _measured_held(design, held):
         xs += [bb.minPoint.x, bb.maxPoint.x]
         ys += [bb.minPoint.y, bb.maxPoint.y]
     z_lo, z_hi = _z_range(bodies)
-    # Op 2 rests on its main bottom face (a boss below it gets its own deeper pocket), so the
+    # OP 2 rests on its main bottom face (a boss below it gets its own deeper pocket), so the
     # depth is measured from that face, not from the tip of a boss.
     z_main = _main_face_z(bodies, +1)
     out = [list(row) for row in held]
@@ -239,12 +239,12 @@ def cut_jaws(design, jaw_bodies, held, depth, rest, tool_d, slices=3, fillet_r=0
     pz_lo, pz_hi = _z_range(bodies)
     jz_lo, jz_hi = _z_range(jaw_list)
     # The pocket is wherever the part is inside the jaws: the overlap of their heights. Measured,
-    # so it doesn't matter which way up the Op 2 stack sits in the design.
+    # so it doesn't matter which way up the OP 2 stack sits in the design.
     band_lo, band_hi = max(pz_lo, jz_lo), min(pz_hi, jz_hi)
     if band_hi - band_lo < 1e-4:
         raise RuntimeError('The part does not reach into the jaws (part Z {} to {}, jaws Z {} to {}). '
                            'Check the depth.'.format(*[_L(design, v) for v in (pz_lo, pz_hi, jz_lo, jz_hi)]))
-    # Which way is "into the jaws" (Op 2 down) in the job: toward the side the jaws extend to.
+    # Which way is "into the jaws" (OP 2 down) in the job: toward the side the jaws extend to.
     sgn = 1 if (jz_hi - pz_hi) >= (pz_lo - jz_lo) else -1
     jaw_top = jz_lo if sgn > 0 else jz_hi             # jaw face the part enters through
     tip = pz_hi if sgn > 0 else pz_lo                  # deepest point of the part (boss tip)
@@ -620,11 +620,11 @@ class _Controller(object):
         if self.design is None:
             return 'Open a QuickStack job first.'
         if not self.stack:
-            return 'This job has no Op 2 stack. Pick one in Orient Part first.'
+            return 'This job has no OP 2 stack. Pick one in Orient Part first.'
         if self.jaw is None or self.jaw['kind'] != nm.SOFT_JAW:
-            return 'The Op 2 stack "{}" does not use soft jaw blanks.'.format(self.stack['name'])
+            return 'The OP 2 stack "{}" does not use soft jaw blanks.'.format(self.stack['name'])
         if not self.held:
-            return 'Run Orient Part once with this Op 2 stack, then Soft Jaws.'
+            return 'Run Orient Part once with this OP 2 stack, then Soft Jaws.'
         return None
 
     def build(self):
@@ -658,9 +658,9 @@ class _Controller(object):
         trail.start('Soft Jaws')
         held = _measured_held(self.design, self.held)
         from . import fusion_setup
-        trail.step('soft jaws: placing Op 2 jaws at {:.4f} cm opening, depth {:.4f}'.format(opening, depth))
-        # Preferred: move the Op 2 stack that's already there and re-cut the same jaw bodies, so
-        # Op 2 (and OP2 Softjaws) keep pointing at bodies that exist. Rebuilding it left Op 2
+        trail.step('soft jaws: placing OP 2 jaws at {:.4f} cm opening, depth {:.4f}'.format(opening, depth))
+        # Preferred: move the OP 2 stack that's already there and re-cut the same jaw bodies, so
+        # OP 2 (and OP2 Softjaws) keep pointing at bodies that exist. Rebuilding it left OP 2
         # pointing at deleted jaws, which Fusion can't recover from.
         moved = None
         if fusion_stack.jaws_are_copies(self.design, 'op2'):
@@ -670,12 +670,12 @@ class _Controller(object):
             except Exception as ex:
                 trail.step('soft jaws: moving the stack failed ({}), rebuilding'.format(ex))
         else:
-            trail.step('soft jaws: jaws are not separate copies (older job), rebuilding the Op 2 stack')
+            trail.step('soft jaws: jaws are not separate copies (older job), rebuilding the OP 2 stack')
         self.rebuilt = moved is None
         self.retired_old = False
         if self.rebuilt:
             if fusion_setup.has_setups(adsk.core.Application.get()):
-                # The old stack is hidden, not deleted: Op 2 / OP2 Softjaws may still point at it.
+                # The old stack is hidden, not deleted: OP 2 / OP2 Softjaws may still point at it.
                 self.retired_old = fusion_stack.retire_stack(self.design, 'op2')
             else:
                 fusion_stack.remove_stack(self.design, 'op2')
@@ -696,7 +696,7 @@ class _Controller(object):
                 for b in proxy.bRepBodies:
                     jaws.add(b)
         if jaws.count == 0:
-            _ui().messageBox('No soft jaws found in the Op 2 stack.', 'QuickStack Soft Jaws')
+            _ui().messageBox('No soft jaws found in the OP 2 stack.', 'QuickStack Soft Jaws')
             return
         by_occ = {}
         for k in range(jaws.count):
@@ -724,10 +724,10 @@ class _Controller(object):
                           'slices': slices}
         self.design.attributes.add(ATTR, 'job', json.dumps(job))
         if fusion_setup.has_setups(adsk.core.Application.get()) and self.rebuilt:
-            # New stack (the old one is hidden): Op 2 gets it as its fixtures after this closes.
+            # New stack (the old one is hidden): OP 2 gets it as its fixtures after this closes.
             fusion_setup.queue_fixtures(fusion_setup.OP2_NAME, 'op2')
             if self.retired_old:
-                notes.append('The Op 2 stack had to be rebuilt; the old one is hidden as "Workholding Op2 '
+                notes.append('The OP 2 stack had to be rebuilt; the old one is hidden as "Workholding Op2 '
                              '(old N)". If OP2 Softjaws already existed, re-pick its model (the new jaws). Only '
                              'delete the old group once no setup lists its pieces as fixtures.')
         try:
@@ -740,7 +740,7 @@ class _Controller(object):
             from .fusion_job import _save
             try:
                 from .fusion_job import _hide_rigging
-                _hide_rigging(self.design)        # the re-placed Op 2 stack brings its origins back
+                _hide_rigging(self.design)        # the re-placed OP 2 stack brings its origins back
             except Exception:
                 pass
             trail.step('soft jaws: saving')
@@ -789,7 +789,7 @@ def start(panel, resources):
     from .fusion_ui import clear_command
     clear_command(ui, CMD_ID)
     cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
-        CMD_ID, 'Soft Jaws', 'Cut the Op 2 soft jaws to hold the part: zero clearance, relief corners.',
+        CMD_ID, 'Soft Jaws', 'Cut the OP 2 soft jaws to hold the part: zero clearance, relief corners.',
         os.path.join(resources, 'softjaws'))
     h = _Created()
     cd.commandCreated.add(h)

@@ -328,7 +328,7 @@ def layout_stack(stack, plate_frames, holder, holder_frames, jaw, jaw_frames, st
 
 def place_held(res, held):
     """Move a whole laid-out stack so its held object (the 'stock' frame of the layout) lands on
-    `held`, the frame of something already in place (the part for Op 2, the raw block for Prep).
+    `held`, the frame of something already in place (the part for OP 2, the raw block for Prep).
     Returns the same shape of result without the stock entries."""
     T = mul(held, inv(res['occ']['stock']))
     occ = {k: mul(T, v) for k, v in res['occ'].items() if k != 'stock'}

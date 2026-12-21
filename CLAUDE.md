@@ -61,6 +61,14 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   `fusion_setup._setup_input`, and set the real stock after the setup exists.
 - After a Fusion API call fails, the next API call (even `ui.messageBox`) raises the same error.
   Call `fusion_setup.clear_api_error()` before carrying on.
+- A CAM choice parameter's `value.value` can be stale after it's set: `wcs_origin_mode` set to
+  'point' still reads the orientation's 'coordinateSystem', even through a fresh lookup, while
+  `expression` reads `'point'`. Read choices with `fusion_setup._current` (a plain quoted
+  expression first). CadObject parameters read back as a `BaseVector` (iterate it, no `.item()`),
+  with a different entityToken and a 'CAM Component:1+<doc>:1+' path prefix
+  (`fusion_setup._same_joint_origin`).
+- Setups are found by name ignoring case and spaces (`fusion_setup.find_setup`): QuickStack names
+  them 'OP 1' / 'OP 2' since 0.41, older jobs have 'Op 1' / 'Op 2'.
 - Startup log: `$TMPDIR/QuickStack_startup.log`. Step log for New Job / Orient (last step before a
   failure or crash): `$TMPDIR/QuickStack_orient.log`.
 

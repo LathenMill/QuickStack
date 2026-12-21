@@ -31,7 +31,7 @@ def _jname(key, role):
 
 
 def _belongs(name, prefix, key):
-    """Is a QS target/joint name part of this setup's stack? Op 1 names carry no key."""
+    """Is a QS target/joint name part of this setup's stack? OP 1 names carry no key."""
     if not name.startswith(prefix):
         return False
     rest = name[len(prefix):]
@@ -74,7 +74,7 @@ def _group(design, create=True, key='op1'):
 
 
 def workholding_occurrences(design, key='op1'):
-    """What a setup should treat as fixtures: its Workholding group (or, for Op 1 in jobs made
+    """What a setup should treat as fixtures: its Workholding group (or, for OP 1 in jobs made
     before the group existed, the stack pieces at the top level)."""
     g = _group(design, create=False, key=key)
     if g is not None:
@@ -386,7 +386,7 @@ def place_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None, pre
                    frames_of(occs['carriage2']) if 'carriage2' in occs else None,
                    frames_of(occs['adapter']) if adapter else None)
     if held is not None:
-        res = X.place_held(res, held)     # Prep / Op 2: around the block or part where it already is
+        res = X.place_held(res, held)     # Prep / OP 2: around the block or part where it already is
 
     for role in ('adapter', 'plate', 'riser', 'holder', 'jaw1', 'jaw2', 'carriage1', 'carriage2',
                  'riser_b', 'holder_b', 'jaw1_b', 'jaw2_b', 'carriage1_b', 'carriage2_b'):
@@ -556,7 +556,7 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
         if _belongs(sk.name, TARGET, key):
             sk.deleteMe()
     if held is None:
-        # Op 1: the stock rides in these jaws; its joint was just removed with the others.
+        # OP 1: the stock rides in these jaws; its joint was just removed with the others.
         stock = _top_occ(design, STOCK_NAME)
         if stock is not None and 'stock' in res['occ']:
             occs['stock'] = stock
@@ -662,7 +662,7 @@ def retire_stack(design, key):
 
 
 def unjoint_stock(design):
-    """Free the stock from the Op 1 stack and put it back at the origin, so it can be resized in
+    """Free the stock from the OP 1 stack and put it back at the origin, so it can be resized in
     place (the same body: setups using it stay valid). The stack places it again afterwards."""
     root = design.rootComponent
     for j in list(root.joints):

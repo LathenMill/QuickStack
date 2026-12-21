@@ -186,6 +186,14 @@ def stack_base(pieces):
     return None
 
 
+def square_axis(v, tol=1e-3):
+    """(index 0/1/2, sign +1/-1) when unit vector v lies along a world axis, else (None, None)."""
+    for i, c in enumerate(v):
+        if abs(abs(c) - 1.0) < tol and all(abs(o) < tol for k, o in enumerate(v) if k != i):
+            return i, (1 if c > 0 else -1)
+    return None, None
+
+
 def is_base_point(name):
     """True for a joint origin a stack sits on the machine by (FM_PlateMount, FM_Bottom, FM_ZP_<n>)."""
     n = leaf(name)

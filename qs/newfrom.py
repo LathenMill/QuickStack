@@ -7,11 +7,11 @@ as a new job (no "same stack as last time", nothing kept from a previous build).
 import uuid
 
 # Parent setup name -> template slot (same keys as the per-setup template choices).
-SETUP_KEYS = (('Prep', 'prep'), ('Op 1', 'op1'), ('Op 2', 'op2'), ('OP2 Softjaws', 'softjaw'))
+SETUP_KEYS = (('Prep', 'prep'), ('OP 1', 'op1'), ('OP 2', 'op2'), ('OP2 Softjaws', 'softjaw'))
 
 # Job settings Orient uses for its defaults.
 CARRY = ('machine', 'machine_name', 'stack', 'stack_name', 'stack_prep', 'stack_op2', 'stock_spec',
-         'op1_grip', 'softjaw', 'dv_pct')
+         'op1_grip', 'softjaw', 'dv_pct', 'op2_wcs', 'op2_offset')
 
 PARENT_OPS = "Parent job's operations"
 
@@ -25,7 +25,7 @@ def _flat(name):
 
 def key_for(setup_name):
     """Slot for a parent setup, ignoring case, spaces and punctuation: 'OP1', 'op 1' and 'Op-1' are
-    all Op 1 (users rename QuickStack's setups)."""
+    all OP 1 (users rename QuickStack's setups)."""
     return {_flat(n): k for n, k in SETUP_KEYS}.get(_flat(setup_name))
 
 

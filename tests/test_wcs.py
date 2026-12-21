@@ -14,37 +14,94 @@ class MachineWcs(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(), 'lib.json')
         self.lib = Library(self.path)
 
-    def test_default_is_part_top_center(self):
+    def test_default_is_stock_top_center(self):
         m = self.lib.save_machine('HMC')
-        self.assertEqual(m['wcs'], {'op1': L.WCS_PART, 'op2': L.WCS_PART})
-        self.assertEqual(L.machine_wcs(m, 'op1'), L.WCS_PART)
+        self.assertEqual(m['wcs'], {'op1': L.WCS_STOCK_TOP})
+        self.assertEqual(L.machine_wcs(m), L.WCS_STOCK_TOP)
 
-    def test_old_machine_without_wcs_reads_as_part(self):
+    def test_old_machines_read_as_stock_top(self):
         old = {'id': 'mam', 'name': 'MAM', 'plates': [], 'stock': {}, 'fusion_machine': '', 'notes': ''}
-        self.assertEqual(L.machine_wcs(old, 'op1'), L.WCS_PART)
-        self.assertEqual(L.machine_wcs(old, 'op2'), L.WCS_PART)
-        self.assertEqual(L.machine_wcs(None, 'op1'), L.WCS_PART)
+        self.assertEqual(L.machine_wcs(old), L.WCS_STOCK_TOP)
+        self.assertEqual(L.machine_wcs(None), L.WCS_STOCK_TOP)
+        v040 = dict(old, wcs={'op1': 'part', 'op2': 'pallet'})           # saved by 0.40
+        self.assertEqual(L.machine_wcs(v040), L.WCS_STOCK_TOP)
+        self.assertEqual(L.clean_wcs(v040['wcs']), {'op1': L.WCS_STOCK_TOP})
+        self.assertEqual(L.machine_wcs(dict(old, wcs={'op1': 'pallet', 'op2': 'part'})), L.WCS_PALLET)
+
+    def test_op1_choices_and_labels(self):
+        self.assertEqual([L.WCS_LABELS[k] for k in L.OP1_WCS],
+                         ['Stock Top Center', 'Pallet Top Center', 'Stock Bottom Center'])
+        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], ['Pallet Top Center', 'Model Bottom Center'])
 
     def test_saved_and_reloaded(self):
-        self.lib.save_machine('MAM 42V', wcs={'op1': L.WCS_PALLET, 'op2': L.WCS_PART})
+        self.lib.save_machine('MAM 42V', wcs={'op1': L.WCS_STOCK_BOTTOM})
         self.lib.save()
         again = Library(self.path)
         again.load()
-        m = again.machines['mam-42v']
-        self.assertEqual(L.machine_wcs(m, 'op1'), L.WCS_PALLET)
-        self.assertEqual(L.machine_wcs(m, 'op2'), L.WCS_PART)
+        self.assertEqual(L.machine_wcs(again.machines['mam-42v']), L.WCS_STOCK_BOTTOM)
         with open(self.path) as f:
-            self.assertEqual(json.load(f)['machines']['mam-42v']['wcs']['op1'], 'pallet')
+            self.assertEqual(json.load(f)['machines']['mam-42v']['wcs'], {'op1': 'stock_bottom'})
 
-    def test_unknown_choice_falls_back(self):
-        m = self.lib.save_machine('X', wcs={'op1': 'somewhere', 'prep': L.WCS_PALLET})
-        self.assertEqual(m['wcs'], {'op1': L.WCS_PART, 'op2': L.WCS_PART})
-        self.assertEqual(L.machine_wcs(m, 'prep'), L.WCS_PART)
+    def test_unknown_or_op2_only_choice_falls_back(self):
+        for bad in ('somewhere', L.WCS_MODEL_BOTTOM):         # Model Bottom Center is OP 2 only
+            self.assertEqual(self.lib.save_machine('X' + bad, wcs={'op1': bad})['wcs'],
+                             {'op1': L.WCS_STOCK_TOP})
 
     def test_rename_keeps_wcs(self):
-        self.lib.save_machine('MAM', wcs={'op1': L.WCS_PALLET, 'op2': L.WCS_PALLET})
-        m = self.lib.rename_machine('mam', 'MAM 42V')
-        self.assertEqual(m['wcs'], {'op1': L.WCS_PALLET, 'op2': L.WCS_PALLET})
+        self.lib.save_machine('MAM', wcs={'op1': L.WCS_PALLET})
+        self.assertEqual(self.lib.rename_machine('mam', 'MAM 42V')['wcs'], {'op1': L.WCS_PALLET})
+
+
+class JobOp2Wcs(unittest.TestCase):
+    def test_default_is_pallet(self):
+        self.assertEqual(L.op2_wcs(None), L.WCS_PALLET)
+        self.assertEqual(L.op2_wcs('part'), L.WCS_PALLET)
+        self.assertEqual(L.op2_wcs(L.WCS_STOCK_TOP), L.WCS_PALLET)     # OP 1 only
+
+    def test_kept(self):
+        self.assertEqual(L.op2_wcs(L.WCS_MODEL_BOTTOM), L.WCS_MODEL_BOTTOM)
+        self.assertEqual(L.op2_wcs(L.WCS_PALLET), L.WCS_PALLET)
+
+    def test_new_from_job_carries_it(self):
+        from qs import newfrom as N
+        self.assertIn('op2_wcs', N.CARRY)
+
+
+class WorkOffsets(unittest.TestCase):
+    def test_labels(self):
+        self.assertEqual([lab for _, lab in L.WORK_OFFSETS], ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'])
+        self.assertEqual(L.offset_label(1), 'G54')
+        self.assertEqual(L.offset_label(2), 'G55')
+
+    def test_op1_is_g54_and_op2_defaults_to_g55(self):
+        self.assertEqual(L.OP1_OFFSET, 1)
+        self.assertEqual(L.op2_offset(None), 2)
+        self.assertEqual(L.op2_offset(''), 2)
+
+    def test_op2_has_no_g54(self):
+        self.assertEqual([lab for _, lab in L.OP2_OFFSETS], ['G55', 'G56', 'G57', 'G58', 'G59'])
+        self.assertEqual(L.op2_offset(1), 2)                 # G54 saved by 0.41 dev: G55
+
+    def test_op2_kept_or_cleaned(self):
+        self.assertEqual(L.op2_offset('6'), 6)
+        self.assertEqual(L.op2_offset(0), 2)
+        self.assertEqual(L.op2_offset(7), 2)
+        self.assertEqual(L.op2_offset('G55'), 2)
+
+    def test_new_from_job_carries_it(self):
+        from qs import newfrom as N
+        self.assertIn('op2_offset', N.CARRY)
+
+
+class SetupNames(unittest.TestCase):
+    def test_old_and_new_names_match(self):
+        from qs.newfrom import key_for
+        for n in ('OP 1', 'Op 1', 'OP1', 'op 1'):
+            self.assertEqual(key_for(n), 'op1', n)
+        for n in ('OP 2', 'Op 2', 'OP2'):
+            self.assertEqual(key_for(n), 'op2', n)
+        self.assertEqual(key_for('OP2 Softjaws'), 'softjaw')
+        self.assertIsNone(key_for('OP1 Incorrect'))
 
 
 class StackBase(unittest.TestCase):
@@ -78,6 +135,13 @@ class StackBase(unittest.TestCase):
             self.assertTrue(nm.is_base_point(n), n)
         for n in ('FM_WCS', 'FM_ZP_Center_96', 'FM_Center', 'FM_AP_Center', 'Joint Origin1'):
             self.assertFalse(nm.is_base_point(n), n)
+
+    def test_square_axis(self):
+        self.assertEqual(nm.square_axis((1, 0, 0)), (0, 1))
+        self.assertEqual(nm.square_axis((-1.0, -0.0, 0.0)), (0, -1))      # OP 2 plate X (turned over)
+        self.assertEqual(nm.square_axis((0, 0, -1)), (2, -1))
+        self.assertEqual(nm.square_axis((0, 0.9999999, 1e-7)), (1, 1))
+        self.assertEqual(nm.square_axis((0.7071, 0.7071, 0)), (None, None))
 
     def test_nothing_to_sit_on(self):
         self.assertIsNone(nm.stack_base({'holder': ['FM_Center']}))

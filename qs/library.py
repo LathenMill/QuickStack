@@ -5,7 +5,7 @@ A plain JSON file (no Fusion dependency) that can live on a shared drive.
   workholding  {urn: {urn, name, kind, joint_origins, jaw_interface?, jaw_counts?,
                       cut_opening_cm?, notes, updated}}
   machines     {id: {id, name, plates: [urn, ...], stock: StockRule dict,
-                     fusion_machine: str, notes, wcs?: {'op1': 'part'|'pallet', 'op2': ...}}}
+                     fusion_machine: str, notes, wcs?: {'op1': 'stock_top'|'pallet'|'stock_bottom'}}}
   stacks       {id: {id, name, machine, adapter: {urn, position, rotation} | None,
                      plate: {urn, position, pattern, rotation} | None,
                      fixture: urn, mount: joint origin name (fixtures only),
@@ -60,23 +60,55 @@ def merge_tables(base, ours, theirs):
     return merged, clashes
 
 
-# Where a machine's new setups put their WCS.
-WCS_PART = 'part'          # part (model) box, top center: as QuickStack always did
-WCS_PALLET = 'pallet'      # where the stack sits on the machine: the plate's FM_PlateMount
-WCS_LABELS = {WCS_PART: 'Part top center',
-              WCS_PALLET: 'Pallet top center (under the stack)'}
-WCS_SETUPS = ('op1', 'op2')
+# Where new setups put their WCS. OP 1's choice is the machine's; OP 2's is picked per job in Orient.
+WCS_STOCK_TOP = 'stock_top'        # stock box, top center
+WCS_PALLET = 'pallet'              # where the stack sits on the machine: the plate's FM_PlateMount
+WCS_STOCK_BOTTOM = 'stock_bottom'  # stock box, bottom center
+WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2: the part's bottom (the face up after the flip), center
+WCS_LABELS = {WCS_STOCK_TOP: 'Stock Top Center',
+              WCS_PALLET: 'Pallet Top Center',
+              WCS_STOCK_BOTTOM: 'Stock Bottom Center',
+              WCS_MODEL_BOTTOM: 'Model Bottom Center'}
+OP1_WCS = (WCS_STOCK_TOP, WCS_PALLET, WCS_STOCK_BOTTOM)
+OP2_WCS = (WCS_PALLET, WCS_MODEL_BOTTOM)
+OP2_WCS_DEFAULT = WCS_PALLET
+WCS_SETUPS = ('op1',)
+
+# Work offsets (Fusion's setup 'WCS Offset', job_workOffset): 1 = G54 ... 6 = G59.
+WORK_OFFSETS = tuple((n, 'G{}'.format(53 + n)) for n in range(1, 7))
+OP1_OFFSET = 1                     # OP 1 is always G54
+OP2_OFFSETS = WORK_OFFSETS[1:]     # OP 2: G55-G59 (G54 is OP 1's)
+OP2_OFFSET_DEFAULT = 2             # OP 2 defaults to G55, picked per job in Orient
+
+
+def op2_offset(value):
+    """A job's OP 2 work offset number (2-6, G55-G59), G55 (2) when unset, G54 or out of range."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return OP2_OFFSET_DEFAULT
+    return n if any(n == k for k, _ in OP2_OFFSETS) else OP2_OFFSET_DEFAULT
+
+
+def offset_label(n):
+    return dict(WORK_OFFSETS).get(n, 'G{}'.format(53 + n))
 
 
 def clean_wcs(wcs):
-    """{'op1': choice, 'op2': choice} with anything unknown or missing set to Part top center."""
+    """A machine's {'op1': choice}. Unknown or missing is Stock Top Center (machines saved by 0.40
+    with 'part' included); the old per-machine 'op2' is dropped, OP 2 is chosen per job now."""
     wcs = wcs if isinstance(wcs, dict) else {}
-    return {k: wcs.get(k) if wcs.get(k) in WCS_LABELS else WCS_PART for k in WCS_SETUPS}
+    return {'op1': wcs.get('op1') if wcs.get('op1') in OP1_WCS else WCS_STOCK_TOP}
 
 
-def machine_wcs(machine, setup_key):
-    """The WCS choice a machine sets for 'op1' or 'op2' (Part top center if none)."""
-    return clean_wcs((machine or {}).get('wcs'))[setup_key] if setup_key in WCS_SETUPS else WCS_PART
+def machine_wcs(machine, setup_key='op1'):
+    """The OP 1 WCS choice a machine sets (Stock Top Center if none)."""
+    return clean_wcs((machine or {}).get('wcs'))['op1'] if setup_key == 'op1' else None
+
+
+def op2_wcs(choice):
+    """A job's OP 2 WCS choice, Pallet Top Center when unset or unknown."""
+    return choice if choice in OP2_WCS else OP2_WCS_DEFAULT
 
 
 def _now():

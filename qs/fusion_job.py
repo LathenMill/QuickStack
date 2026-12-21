@@ -14,7 +14,7 @@ import adsk.fusion
 
 from . import orient as om
 from . import names as nm
-from .library import Library, machine_wcs
+from .library import Library, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
 from .fusion_register import library_path, open_library
 from . import trail
 
@@ -475,7 +475,7 @@ class OrientController(object):
                 self.last_stack_id = json.loads(last.value).get('stack')
             except ValueError:
                 pass
-        # In setup order: Prep, Op 1, Op 2.
+        # In setup order: Prep, OP 1, OP 2.
         self.saved_extra = {}
         if last:
             try:
@@ -515,7 +515,7 @@ class OrientController(object):
         i.addTextBoxCommandInput('tpl_prep', 'Ops', PARENT_OPS + ' (resized to this dovetail)' if prep_ops
                                  else os.path.basename(prep_file) if prep_file
                                  else 'Not set (Settings > Dovetail prep template)', 1, True)
-        i.addDropDownCommandInput('stack', 'Op 1', dd).tooltip = 'Op 1 stack'
+        i.addDropDownCommandInput('stack', 'OP 1', dd).tooltip = 'OP 1 stack'
         # Dovetail jaws can also hold plain flat stock: sitting on the step at the bottom of the jaw's
         # dovetail, gripped by the lip edge (no dovetail cut, no Prep). Remembered per job.
         og = i.addDropDownCommandInput('op1grip', 'Grip', dd)
@@ -524,7 +524,7 @@ class OrientController(object):
         og.tooltip = ('Cut a dovetail: the Prep op cuts it and the jaws hold the dovetail.\n'
                       'Flat stock on the dovetail edge: the stock sits on the step at the bottom of the '
                       'jaws\' dovetail and the lip edge grips its sides. No dovetail, no Prep.')
-        # Right under Grip: it's Op 1's dovetail.
+        # Right under Grip: it's OP 1's dovetail.
         try:
             dv_start = int(self.last_rec.get('dv_pct') or 75)
         except (TypeError, ValueError):
@@ -533,7 +533,22 @@ class OrientController(object):
         dv.tooltip = ('Dovetail width as a % of the stock. 5th Axis recommends at least 75%. Flats are kept '
                       'at .250" minimum.')
         tpl_dd('op1', 'Ops')
-        i.addDropDownCommandInput('stack_op2', 'Op 2', dd).tooltip = 'Op 2 stack (holds the part after the flip)'
+        i.addDropDownCommandInput('stack_op2', 'OP 2', dd).tooltip = 'OP 2 stack (holds the part after the flip)'
+        wd = i.addDropDownCommandInput('op2_wcs', 'WCS', dd)
+        saved_wcs = op2_wcs((self.last_rec or {}).get('op2_wcs'))
+        for k in OP2_WCS:
+            wd.listItems.add(WCS_LABELS[k], k == saved_wcs)
+        wd.tooltip = ('Where the OP 2 setup puts X0 Y0 Z0.\n'
+                      'Pallet Top Center: the FM_PlateMount of the plate the OP 2 stack sits on, with its '
+                      'X, Y and Z (needs an OP 2 stack; without one Model Bottom Center is used).\n'
+                      'Model Bottom Center: the center of the part\'s bottom, which faces up after the flip.\n'
+                      'Used when the OP 2 setup is made; an existing OP 2 keeps its WCS.')
+        od = i.addDropDownCommandInput('op2_offset', 'Offset', dd)
+        saved_off = op2_offset((self.last_rec or {}).get('op2_offset'))
+        for n, label in OP2_OFFSETS:
+            od.listItems.add(label, n == saved_off)
+        od.tooltip = ('Work offset for the OP 2 setup (its WCS Offset). OP 1 is always G54.\n'
+                      'Set when OP 2 is made, and again whenever you change it here.')
         tpl_dd('softjaw', 'Soft jaw')
         tpl_dd('op2', 'Ops')
         self._load_stacks()
@@ -674,7 +689,7 @@ class OrientController(object):
         return og is not None and og.selectedItem is not None and og.selectedItem.name == GRIP_EDGE
 
     def _grip(self):
-        """How Op 1 grips this job. Dovetail jaws on the edge: plain flat stock sits on the step at
+        """How OP 1 grips this job. Dovetail jaws on the edge: plain flat stock sits on the step at
         the bottom of the jaws' dovetail pocket (one dovetail depth below the lip edge, where a
         dovetailed block's bottom would be) and the lip edge grips its sides, so the jaws close on
         the full stock width. No dovetail is cut and there is no Prep."""
@@ -715,8 +730,17 @@ class OrientController(object):
         if tp is not None:
             tp.isVisible = dove
 
+    def _op2_wcs(self):
+        item = self.inputs.itemById('op2_wcs').selectedItem if self.inputs.itemById('op2_wcs') else None
+        return op2_wcs(next((k for k in OP2_WCS if item is not None and WCS_LABELS[k] == item.name), None))
+
+    def _op2_offset(self):
+        inp = self.inputs.itemById('op2_offset')
+        item = inp.selectedItem if inp else None
+        return op2_offset(next((n for n, label in OP2_OFFSETS if item is not None and label == item.name), None))
+
     def _tpl_visibility(self):
-        """Soft jaw template only when the Op 2 stack has soft jaws; Op 2 ones only with an Op 2 stack."""
+        """Soft jaw template only when the OP 2 stack has soft jaws; OP 2 ones only with an OP 2 stack."""
         st = self._extra_stack('op2')
         i = self.inputs
         if i.itemById('tpl_op2') is None:
@@ -752,7 +776,7 @@ class OrientController(object):
             dd.listItems.add(lab, lab == pick)
 
     def _load_extra_stacks(self):
-        """Prep and Op 2 stacks: any machine's stack, this machine's first."""
+        """Prep and OP 2 stacks: any machine's stack, this machine's first."""
         m = self._machine()
         self.all_stacks = {}
         mine, other = [], []
@@ -989,7 +1013,7 @@ class OrientController(object):
         return o, plan, t, (lo, hi), msg, dv
 
     def _place_extra_stacks(self, design, plan, dv):
-        """Prep stack around the raw block and Op 2 stack around the part, each turned left over
+        """Prep stack around the raw block and OP 2 stack around the part, each turned left over
         right where the block / part already sits. A stack that is the same as last time is kept
         (or moved with the block / part) so its bodies, which setups use, are never deleted; a
         replaced one is hidden as '(old)', not deleted. Returns a line for the message."""
@@ -1001,7 +1025,7 @@ class OrientController(object):
         ox, oy, oz = plan.part_offset
         wanted = {}
         if dv is not None and self._extra_stack('prep'):
-            # The raw block: full stock box, held on what is the top of the stock in Op 1.
+            # The raw block: full stock box, held on what is the top of the stock in OP 1.
             wanted['prep'] = (self._extra_stack('prep'), plan.size[1], (0.0, 0.0, plan.size[2]))
         if self._extra_stack('op2'):
             wanted['op2'] = (self._extra_stack('op2'), dims[1],
@@ -1029,12 +1053,12 @@ class OrientController(object):
             """The old stack goes: hidden if setups might use it, deleted otherwise."""
             if setups:
                 if fusion_stack.retire_stack(design, key):
-                    self.retired.append('Prep' if key == 'prep' else 'Op 2')
+                    self.retired.append('Prep' if key == 'prep' else 'OP 2')
             else:
                 fusion_stack.remove_stack(design, key)
 
         for key in ('prep', 'op2'):
-            label = 'Prep' if key == 'prep' else 'Op 2'
+            label = 'Prep' if key == 'prep' else 'OP 2'
             group = fusion_stack._group(design, create=False, key=key)
             if key not in wanted:
                 if group is not None:
@@ -1121,7 +1145,7 @@ class OrientController(object):
         design.attributes.add(ATTR, 'extra_stacks', json.dumps(
             {k: v.get('id') for k, v in self.extra_placed.items()}))
         design.attributes.add(ATTR, 'extra_widths', json.dumps(self.widths))
-        _save(design, 'QuickStack: Prep / Op 2 stacks')
+        _save(design, 'QuickStack: Prep / OP 2 stacks')
         return ('\n' + '\n'.join(notes)) if notes else ''
 
     def _fits_hint(self, stock_w, ratio):
@@ -1316,8 +1340,8 @@ class OrientController(object):
                              '(the stock shape or dovetail changed). Keep the same stock shape here, or start '
                              'a new job for a different shape.', 'QuickStack')
             return
-        # Same Op 1 stack as last time: keep its pieces and move them (jaws to the new stock), so
-        # Op 1's fixtures keep pointing at bodies that exist.
+        # Same OP 1 stack as last time: keep its pieces and move them (jaws to the new stock), so
+        # OP 1's fixtures keep pointing at bodies that exist.
         try:
             old_stack_id = json.loads(design.attributes.itemByName(ATTR, 'job').value).get('stack')
         except Exception:
@@ -1326,12 +1350,12 @@ class OrientController(object):
         self.op1_kept = bool(cur_stack and old_stack_id == cur_stack.get('id')
                              and fusion_stack._group(design, create=False, key='op1') is not None)
         self.retired = []
-        trail.step('OK: freeing the stock from the Op 1 stack')
+        trail.step('OK: freeing the stock from the OP 1 stack')
         if not self.op1_kept:
             # Different stack (or none): the old one is hidden, not deleted, while setups use it.
             if setups:
                 if fusion_stack.retire_stack(design, 'op1'):
-                    self.retired.append('Op 1')
+                    self.retired.append('OP 1')
             else:
                 fusion_stack.remove_stack(design, 'op1')
         fusion_stack.unjoint_stock(design)       # same stock body, back at the origin to resize
@@ -1382,7 +1406,9 @@ class OrientController(object):
                'dovetail': {'width_cm': dv.width, 'depth_cm': dv.depth, 'flat_cm': dv.flat} if dv else None,
                'stock_spec': self._stock_spec(),
                'op1_grip': 'edge' if self._grip().get('edge_of') == 'dovetail' else 'dovetail',
-               'dv_pct': self.inputs.itemById('dvpct').value}
+               'dv_pct': self.inputs.itemById('dvpct').value,
+               'op2_wcs': self._op2_wcs(),
+               'op2_offset': self._op2_offset()}
         # Keep what other commands saved on the job (Soft Jaws' depth, tool and gap).
         try:
             prev = json.loads(design.attributes.itemByName(ATTR, 'job').value)
@@ -1429,7 +1455,7 @@ class OrientController(object):
                         self.op1_kept = False
                         if setups:
                             if fusion_stack.retire_stack(design, 'op1'):
-                                self.retired.append('Op 1')
+                                self.retired.append('OP 1')
                         else:
                             fusion_stack.remove_stack(design, 'op1')
                 if res is None:
@@ -1484,16 +1510,18 @@ class OrientController(object):
                                                 op2_kept=getattr(self, 'op2_kept', False),
                                                 op1_kept=getattr(self, 'op1_kept', False),
                                                 prep_kept=getattr(self, 'prep_kept', False),
-                                                op1_wcs=machine_wcs(machine, 'op1'),
-                                                op2_wcs=machine_wcs(self.lib.machines.get(placed['op2'].get('machine'))
-                                                                    if 'op2' in placed else machine, 'op2'))
+                                                op1_wcs=machine_wcs(machine),
+                                                op2_wcs=self._op2_wcs(),
+                                                op2_offset=self._op2_offset(),
+                                                op2_offset_changed=self._op2_offset() != op2_offset(
+                                                    (getattr(self, 'last_rec', None) or {}).get('op2_offset')))
                 if dv is not None and 'Prep' in res:
                     try:
                         from . import fusion_prep
                         from .fusion_register import load_config
                         cfg = load_config()
                         cam = fusion_setup._cam(_app())
-                        prep = next((x for x in cam.setups if x.name == fusion_setup.PREP_NAME), None)
+                        prep = fusion_setup.find_setup(cam, fusion_setup.PREP_NAME)
                         if prep is not None:
                             trail.step('OK: filling prep template')
                             res['Prep'] = res['Prep'] + fusion_prep.fill_prep(

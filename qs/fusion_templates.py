@@ -14,8 +14,8 @@ from . import trail
 ATTR = 'QuickStack'
 NONE = '(none)'
 # setup key -> (label in New Job, setup name)
-SETUPS = (('prep', 'Prep (dovetail)', 'Prep'), ('op1', 'Op 1', 'Op 1'),
-          ('softjaw', 'OP2 Softjaws', 'OP2 Softjaws'), ('op2', 'Op 2', 'Op 2'))
+SETUPS = (('prep', 'Prep (dovetail)', 'Prep'), ('op1', 'OP 1', 'OP 1'),
+          ('softjaw', 'OP2 Softjaws', 'OP2 Softjaws'), ('op2', 'OP 2', 'OP 2'))
 SOFTJAW_SETUP = 'OP2 Softjaws'
 
 
