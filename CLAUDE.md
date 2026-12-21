@@ -1,0 +1,68 @@
+# QuickStack: notes for Claude
+
+QuickStack is a Fusion add-in (Python, `adsk` API) that turns a customer STEP into a programmed-ready
+job: the part oriented, stock sized, a saved workholding stack placed and jointed, and Prep / Op 1 /
+Op 2 setups. README.md lists the commands and the FM_ joint-origin naming; help/index.html is the
+user guide.
+
+## Who it's for
+QuickStack must be easy to use for someone who is NOT using Claude. When something is confusing,
+fix it in the add-in: clear labels, sensible defaults, warnings in the dialog, the "What to click"
+text in Rig, tooltips. Update help/index.html (and README.md if a command or joint origin changes)
+in the same change. Write UI text in plain shop-floor words, short, no jargon.
+
+## Layout
+- `qs/*.py` without a `fusion_` prefix (names, rig, xform, library, orient, plan, prep, softjaw,
+  newfrom, config_file, trail): pure Python, no `adsk`. Put the logic here so it can be unit tested.
+- `qs/fusion_*.py`: the commands and dialogs (Fusion API). Not covered by the unit tests, so keep
+  them thin and check them in Fusion.
+- `names.py` owns every FM_ name and `validate()`; `rig.py` turns Rig picks into frames;
+  `xform.py` (`layout`, `layout_stack`) places a stack; `library.py` is library.json.
+- `tests/`: unittest. `tools/`: `make_icons.py`, and `RigFixture/`, the old standalone script with
+  hard-coded presets for specific files (Rig replaced it).
+
+## Checks before saying something is done
+- `python3 -m unittest discover -s tests` (all must pass)
+- `for f in qs/*.py; do python3 -m py_compile $f; done`
+- For geometry changes, add a test with real numbers (the KSC3 frames in tests/test_adapter.py and
+  tests/test_rig.py are good fixtures), and where possible compare whole `xform.layout` results.
+
+## Versions, commits, pushing
+- Every commit bumps the version in all three: `QuickStack.manifest`, `INSTALL.md` (title line),
+  `qs/__init__.py`. Patch bump for fixes and small features, minor for a new kind or command.
+  A commit that doesn't change the add-in (e.g. only CLAUDE.md) keeps the current version.
+- Commit message: `0.x.y Short description of what changed for the user` (one line, no prefix).
+- Commit only when the user says to (e.g. "commit it"). Push only when they say "push it", and
+  then `git push origin main` (origin = the user's fork). Never push to `upstream`.
+- Don't commit `.DS_Store` or `.vscode/`.
+
+## Units and frames
+- Internal units are cm. Frames are 4x4 row-major lists with the translation in column 3
+  (`Matrix3D.asArray()` order). Vendor files are often Y-up: never assume Z-up in a file.
+- Joint origins: Z up as the thing sits in use. Vise seats point X toward the vise centre; a jaw's
+  FM_Bolt X points toward its grip; a carrier's X points out of its jaw face.
+- Read a joint origin's frame with `jo.transform` (as `fusion_stack.frames_of` does), not
+  `jo.geometry`: its axis vectors don't match the frame QuickStack uses.
+
+## Fusion API behaviour to remember
+- Fusion loads the add-in straight from this repo folder. Code changes take effect after
+  Stop then Run in Scripts and Add-Ins (QuickStack.py drops cached `qs.*` modules). Tell the user
+  when a change needs that.
+- One entity can be selected in only one selection input of a dialog. Design around it (e.g.
+  Up taken from the top face) instead of asking for the same face twice.
+- Hidden selection inputs still enforce their minimum count: set limits to 0 when hiding.
+- There's no API for the dialog's label-column width; put labels above fields if they get cut off.
+- A document can't be opened reliably from inside a command: queue a custom event and do it after
+  the dialog closes (`fusion_preview.queue`).
+- Cloud files can't be inserted into an unsaved design, so previews (and offline / soft-jaw
+  copies) are body copies: geometry only, no appearances. That's expected.
+- Startup log: `$TMPDIR/QuickStack_startup.log`.
+
+## Checking in Fusion (Fusion MCP)
+- Use read-only scripts to inspect files (`readOnly: true`); don't save documents unless asked.
+- Check a stack fits: run `sys.modules['qs.fusion_preview'].show(stack_id, opening_cm)` (builds it
+  in a new unsaved design), then `design.analyzeInterference` over all bodies with coincident faces
+  excluded, and split each result into lumps. Bolts in tapped holes modelled at tap-drill size and
+  lead screws through nuts are normal; a thin slab between a jaw and what it sits on is a rig error.
+- When the user says a file is rigged, read its FM_ frames and run them through `xform.layout`
+  before calling it right.
