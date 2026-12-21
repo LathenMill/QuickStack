@@ -137,8 +137,8 @@ class _Handler(object):
 
                     class Destroy(adsk.core.CommandEventHandler):
                         def notify(self, a):
-                            # Show in 3D opens a new design, which only works once the dialog has
-                            # closed (as in Library).
+                            # Show in 3D / Check fit open a new design, which only works once the
+                            # dialog has closed (as in Library).
                             show = getattr(ctl, 'pending_show', None)
                             if show:
                                 from . import fusion_preview
@@ -266,6 +266,7 @@ class MachineController(object):
 
 ROT_LABELS = ['0°', '90°', '180°', '270°']
 _show_after_save = [False]      # the Show in 3D checkbox remembers its last setting this session
+_fit_after_save = [False]       # and so does Check fit
 
 
 class StackController(object):
@@ -333,8 +334,16 @@ class StackController(object):
         show.tooltipDescription = ('After OK saves the stack, open it in a new design (like Library > Show '
                                    'in 3D) with the jaws at the middle of the clamping range, to check it '
                                    'goes together the way you want. If not, open Stack again and change it.')
+        fit = i.addBoolValueInput('checkfit', 'Check fit after saving', True, '', _fit_after_save[0])
+        fit.tooltip = 'Check fit after saving'
+        fit.tooltipDescription = ('After OK saves the stack, build it in a new design at the smallest and '
+                                  'largest jaw opening of its clamping range and look for parts that '
+                                  'overlap: a jaw sitting into its carrier, jaws or carriers running into '
+                                  'each other, a vise not sitting on its plate. Overlaps are listed and '
+                                  'shown in red (a problem) or yellow (usually a bolt or screw modelled in '
+                                  'its hole, which is normal). Takes a few seconds.')
         i.addTextBoxCommandInput('check', 'Check', '', 4, True)
-        self.cmd.setDialogInitialSize(420, 640)
+        self.cmd.setDialogInitialSize(420, 660)
         self._machine_changed()
         self._check()
 
@@ -634,7 +643,11 @@ class StackController(object):
         saved = self.lib.save_stack(self._stack_dict())
         self.lib.save()
         _show_after_save[0] = bool(i.itemById('show3d').value)
-        if _show_after_save[0]:
+        _fit_after_save[0] = bool(i.itemById('checkfit').value)
+        if _fit_after_save[0]:
+            # Check fit shows the stack in 3D too, so it takes the place of Show in 3D.
+            self.pending_show = (saved['id'], 0.0, 'fit', self.units)
+        elif _show_after_save[0]:
             r = self.lib.clamp_range(saved)
             self.pending_show = (saved['id'], (r[0] + r[1]) / 2.0 if r else 2 * 2.54)
         _ui().messageBox('Saved stack "{}" on {}.'.format(saved['name'], self._machine()['name']),

@@ -133,6 +133,12 @@
         <li><b>Riser</b> lifts the vise; choose which riser receiver it sits on. <i>Rotation on plate</i> turns the riser, <i>Vise rotation on riser</i> turns the vise on top of it.</li>
         <li>The check must say <i>Ready to save</i>. Make the Left / Right / reversed versions with <b>Library → Duplicate</b>.</li>
         <li>Tick <b>Show in 3D after saving</b> to check the stack goes together the way you want: OK saves it, then opens it in a new design, the same as <b>Library → Show in 3D</b>, with the jaws at the middle of the clamping range. If something's wrong, open Stack again and change it. The box stays ticked until you untick it (until Fusion restarts).</li>
+        <li>Tick <b>Check fit after saving</b> to have QuickStack look for parts that run into each other. OK saves the stack, then builds it in a new design at the smallest and the largest opening of its clamping range and lists every overlap between its parts (a few seconds):
+          <ul>
+            <li><b>✖</b> (red in the view): parts running into each other, e.g. a jaw sitting 0.4&nbsp;mm into its carrier, jaws or carriers colliding at the smallest opening, a vise not sitting on its plate. Usually a mount picked in the wrong place or at the wrong height in Rig, a clamping range past what the vise really does, or a position or rotation that doesn't fit. Fix it and check again.</li>
+            <li><b>?</b> (yellow): overlaps shaped like a bolt, screw or pin in its hole or nut. Vendor models usually draw tapped holes at tap-drill size, so the thread overlaps them: that's normal. Look at it in the view if it isn't a bolt, screw or pin.</li>
+          </ul>
+          The view is left at the opening with a problem (else the smallest), with the parts see-through and the overlaps coloured. Check fit also shows the stack, so it takes the place of Show in 3D when both are ticked. A vise with no clamping range is checked at 2&nbsp;in only.</li>
       </ul>
     </div>
   </details></li>

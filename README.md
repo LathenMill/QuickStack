@@ -11,7 +11,7 @@ reworked around machines, stacks and stock prep.
 | Rig | Click through a plate / vise / jaw / fixture to create its FM_ joint origins (no STEP needed) |
 | Register | Adds the open plate / vise / jaw / fixture design to the library |
 | Machine | A machine: its zero point plates and stock sizing rule |
-| Stack | A named stack of fixtures for a machine (plate, position, rotation, vise, jaws, where the stock sits), optionally with a second vise on the same plate holding one long stock |
+| Stack | A named stack of fixtures for a machine (plate, position, rotation, vise, jaws, where the stock sits), optionally with a second vise on the same plate holding one long stock. After saving it can show the stack in 3D, or Check fit: build it at the smallest and largest opening and list parts that run into each other |
 | New Job | Pick a STEP: new Z-up design, part imported, opens Orient |
 | New From Job | Start a new part from a programmed job (open, or an .f3d on your computer): same machine, stacks and stock settings, and the parent's operations in each new setup (not generated), with a list of what to re-pick. The parent is never changed |
 | Orient Part | Orient the part, pick the machine, stacks and templates, size the stock, Build. Creates/updates the Prep (dovetail stacks), Op 1 and Op 2 setups and saves. Dovetail jaws can also grip flat stock on their dovetail edge (Op 1 grip; no Prep) |
