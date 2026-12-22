@@ -1,4 +1,4 @@
-# Installing QuickStack 0.43.2
+# Installing QuickStack 0.44.1
 
 ## 1. Install the add-in
 1. Unzip so the folder is at
@@ -21,7 +21,8 @@ Settings is in the **Set up** dropdown on the QUICKSTACK tab.
 - **Where the library is kept**: *In Fusion* (a hub folder every computer can reach), or on disk
   with **Choose disk folder…** (pick a synced OneDrive/SharePoint folder to share it). When two
   computers edit it, each save merges the other's changes in (if both changed the same entry, the
-  later save wins).
+  later save wins). A computer that joins a library already in Fusion keeps the shared version of any
+  entry both have; its own old library is saved next to the copy as a backup.
 
 ## 3. Build your library
 Every library entry points at a design in **your own** Fusion hub, so the library is built per
@@ -43,8 +44,8 @@ say Ready to save.
 ## 4. Run a job
 **New Job** > pick a STEP > orient it (face down or up, edge along X, turn/flip) > pick machine
 and stack > OK. You get the stock, the stack, and the setups (no toolpaths): **Prep** on dovetail stacks
-(dovetailed stock from the raw block, upside down), **Op 1** (part, stock, fixtures, WCS at the
-part's top centre) and **Op 2** (part flipped, stock from Op 1), saved to your jobs folder.
+(dovetailed stock from the raw block, upside down), **Op 1** (part, stock, fixtures, WCS from
+Settings > Defaults, the part's top centre to start with) and **Op 2** (part flipped, stock from Op 1), saved to your jobs folder.
 
 ## Notes
 - Library files live in a Fusion hub; inserting them needs the job in the same hub.

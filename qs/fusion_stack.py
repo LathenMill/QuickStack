@@ -255,7 +255,7 @@ def _insert_local(design, group, df, urn, label):
 
 def _insert(design, urn, role, label, key='op1', copy=False):
     trail.step('stack {}: inserting {} ({})'.format(key, role, label))
-    from .fusion_job import local_jobs
+    from .fusion_job import stays_local
     group = _group(design, key=key)
     from . import fusion_fixcache as fc
     df = None
@@ -271,7 +271,7 @@ def _insert(design, urn, role, label, key='op1', copy=False):
         native.attributes.add(ATTR, ROLE_ATTR, role)
         native.attributes.add(ATTR, URN_ATTR, urn)
         return native.createForAssemblyContext(group)
-    if local_jobs():
+    if stays_local(design):
         native = _insert_local(design, group, df, urn, label)
         native.attributes.add(ATTR, ROLE_ATTR, role)
         native.attributes.add(ATTR, URN_ATTR, urn)

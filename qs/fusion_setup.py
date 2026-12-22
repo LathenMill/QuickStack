@@ -16,7 +16,7 @@ import adsk.cam
 from . import trail
 from . import names as nm
 from . import ops as qo
-from .library import (WCS_PALLET, WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, OP2_WCS_DEFAULT,
+from .library import (WCS_MODEL_TOP, WCS_PALLET, WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, OP2_WCS_DEFAULT,
                       OP1_OFFSET, OP2_OFFSET_DEFAULT, offset_label)
 
 
@@ -570,10 +570,11 @@ def _work_offset(setup, n, notes):
 
 def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None, part=None):
     """A new setup's WCS and Part Attach Point. Attach point: where the stack sits on the machine.
-    WCS by choice: Pallet Top Center (there too), Stock Top / Bottom Center (OP 1), or Model Bottom
-    Center (OP 2, flip True: the face sitting down on the jaws). With a stack, the WCS axes are
-    always its plate's. Pallet with no stack plate falls back to Stock Top Center on OP 1 and Model
-    Bottom Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
+    WCS by choice: Table Top Center (there too), Model Top Center (the part's side toward the
+    spindle in that op), Stock Top / Bottom Center (OP 1), or Model Bottom Center (OP 2 jobs that
+    already have it: the side down on the jaws). flip: OP 2 and later. With a stack, the WCS axes
+    are always its plate's. Table Top with no stack plate falls back to Stock Top Center on OP 1
+    and Model Top Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
     (not the plain flip), used when there's no stack plate. A stack or part that isn't square to
     the job (a picked angled face) takes its WCS axes from its own faces (part: the Part
     occurrence, for that case)."""
@@ -582,19 +583,19 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None,
         _remember_pallet(design, setup.name, _attach_at(setup, jo, notes), ATTACH_ATTR)
     if choice == WCS_PALLET:
         if jo is None:
-            notes.append('WCS: no stack plate found for Pallet Top Center; {} used.'.format(
-                'Model Bottom Center' if flip else 'Stock Top Center'))
+            notes.append('WCS: no stack plate found for Table Top Center; {} used.'.format(
+                'Model Top Center' if flip else 'Stock Top Center'))
         elif _wcs_at(setup, jo, notes):
             _remember_pallet(design, setup.name, True)
             return
     _remember_pallet(design, setup.name, False)
     _remember_pallet(design, setup.name, False, AXES_ATTR)
-    origin = 'model' if flip else 'stock'
-    side = 'bottom' if (flip or choice == WCS_STOCK_BOTTOM) else 'top'
+    origin = 'model' if flip or choice == WCS_MODEL_TOP else 'stock'
+    side = 'bottom' if choice in (WCS_MODEL_BOTTOM, WCS_STOCK_BOTTOM) else 'top'
     # Axes: the stack plate's, so the stack sits the right way round on the machine (an OP 2
     # stack is turned over left over right: X reversed). No stack: the job's axes, flipped left
     # over right for OP 2. The box point is picked after the axes, so it's in the WCS's own frame:
-    # OP 2's 'bottom' is the face sitting down on the jaws.
+    # OP 2's 'top' is the face toward the spindle (OP 1's bottom), 'bottom' the one on the jaws.
     if jo is not None and _orient_to(setup, jo, notes, design.rootComponent if design else None, groups):
         _remember_pallet(design, setup.name, True, AXES_ATTR)
     elif flip and axes is not None and _orient_axes(setup, axes[0], axes[1], notes, root,
@@ -815,7 +816,9 @@ def _repoint_wcs(setup, groups, notes):
         keep = box.expression if box is not None else None
         if _orient_to(setup, jo, notes, design.rootComponent, groups) and keep:
             try:
-                setup.parameters.itemByName('wcs_origin_boxPoint').expression = keep   # same side, new axes
+                box = setup.parameters.itemByName('wcs_origin_boxPoint')
+                if box.expression != keep:
+                    box.expression = keep                          # same side, new axes
             except Exception as ex:
                 notes.append('WCS box point not put back after the stack change: {}'.format(ex))
 
@@ -1044,14 +1047,15 @@ def _job_template(cam, setup, key, notes):
 
 
 def later_op(n, fixtures=None, machine_url=None, soft=False, kept=False, wcs=OP2_WCS_DEFAULT,
-             offset=None, offset_changed=False, axes=None, wcs_changed=False):
+             offset=None, offset_changed=False, axes=None, wcs_changed=False, turned=False):
     """What build_setups needs for OP n (n >= 2). axes: (x, z) of the part's pose in the job when
     it sits on a side rather than the plain flip (None for the flip). wcs_changed / offset_changed:
-    Orient's choice differs from the one saved with the job, so an existing setup gets it again."""
+    Orient's choice differs from the one saved with the job, so an existing setup gets it again.
+    turned: the kept stack sits turned another way in the job than before."""
     return {'n': n, 'key': qo.key(n), 'name': qo.name(n), 'fixtures': fixtures, 'machine_url': machine_url,
             'soft': soft, 'kept': kept, 'wcs': wcs,
             'offset': offset if offset is not None else qo.default_offset(n),
-            'offset_changed': offset_changed, 'axes': axes, 'wcs_changed': wcs_changed}
+            'offset_changed': offset_changed, 'axes': axes, 'wcs_changed': wcs_changed, 'turned': turned}
 
 
 def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
@@ -1179,6 +1183,9 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
                 _fixtures(setup, op['fixtures'], notes)
             elif op['kept']:
                 trail.step('setups: {} fixtures kept (stack unchanged)'.format(name))
+                if op.get('turned') and not op['wcs_changed']:
+                    # The WCS axes are the plate's: they turn with it (only ones QuickStack set).
+                    _repoint_wcs(setup, op['fixtures'], notes)
             else:
                 # Always give the setup its new stack: Fusion often keeps the old fixture list when
                 # asked to clear it (the log shows "left after release: 5"), and a setup left

@@ -4,7 +4,7 @@ Saved in the settings file as cfg['defaults']. A job's own saved choice always w
 they only set what a new job starts with.
 """
 
-from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
+from .library import OP1_WCS, OP1_WCS_DEFAULT, OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
 from .ops import default_offset
 from .orient import MODE_LABELS, MODE_REL_BOX
 
@@ -15,7 +15,8 @@ FACE_DOWN, FACE_UP = 'down', 'up'
 FACE_IS = (FACE_DOWN, FACE_UP)
 STOCK_MODES = tuple(k for k, _ in MODE_LABELS)
 
-BUILT_IN = {'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN, 'op2_wcs': OP2_WCS_DEFAULT,
+BUILT_IN = {'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN,
+            'op1_wcs': OP1_WCS_DEFAULT, 'op2_wcs': OP2_WCS_DEFAULT,
             'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX}
 
 
@@ -32,6 +33,7 @@ def get(cfg):
         'newfrom_part_from': _pick(d.get('newfrom_part_from'), NEWFROM_PART_FROM,
                                    BUILT_IN['newfrom_part_from']),
         'face_is': _pick(d.get('face_is'), FACE_IS, BUILT_IN['face_is']),
+        'op1_wcs': _pick(d.get('op1_wcs'), OP1_WCS, BUILT_IN['op1_wcs']),
         'op2_wcs': op2_wcs(d.get('op2_wcs')),
         'op2_offset': op2_offset(d.get('op2_offset')),
         'stock_mode': _pick(d.get('stock_mode'), STOCK_MODES, BUILT_IN['stock_mode']),

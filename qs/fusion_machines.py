@@ -8,7 +8,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
-from .library import Library, LibraryError, WCS_LABELS, WCS_STOCK_TOP, OP1_WCS, machine_wcs
+from .library import Library, LibraryError, WCS_LABELS, OP1_WCS, machine_wcs
 from .orient import StockRule
 from .fusion_register import library_path, open_library
 
@@ -199,8 +199,11 @@ class MachineController(object):
             self.fusion_machines = []
         _label_above(i, 'wcs_op1', 'OP 1 WCS (where new OP 1 setups put X0 Y0 Z0)')
         dd = _wide(i.addDropDownCommandInput('wcs_op1', '', adsk.core.DropDownStyles.TextListDropDownStyle))
-        _fill(dd, [WCS_LABELS[k] for k in OP1_WCS])
-        dd.tooltip = ('Stock Top Center / Stock Bottom Center: the stock box. Pallet Top Center: the '
+        _fill(dd, self._wcs_labels())
+        dd.tooltip = ('Use the Settings default: Settings > Defaults > OP 1 WCS. Pick another only when this '
+                      'machine is set up differently from the rest of the shop.\n'
+                      'Model Top Center: the part\'s box, top center. Stock Top Center / Stock Bottom Center: the '
+                      'stock box. Table Top Center: where the stack\'s bottom plate sits on the machine, the '
                       'FM_PlateMount of the plate the stack sits on (adapter or zero-point plate), with '
                       'its X, Y and Z. OP 2\'s WCS is picked for each job in Orient Part.')
         _label_above(i, 'notes', 'Notes')
@@ -212,6 +215,14 @@ class MachineController(object):
 
     def _current(self):
         return self.by_label.get(_sel(self.inputs, 'machine'))
+
+    @staticmethod
+    def _wcs_labels():
+        """OP 1 WCS choices: the Settings default (naming what it is on this computer), then each one."""
+        from . import defaults as qd
+        from .fusion_register import load_config
+        now = WCS_LABELS[qd.get(load_config())['op1_wcs']]
+        return ['Settings default (now {})'.format(now)] + [WCS_LABELS[k] for k in OP1_WCS]
 
     def _load(self):
         i, m = self.inputs, self._current()
@@ -232,7 +243,8 @@ class MachineController(object):
             labels.insert(1, KEEP_MACHINE)
             cur = KEEP_MACHINE
         _fill(i.itemById('fusion_machine'), labels, cur)
-        _fill(i.itemById('wcs_op1'), [WCS_LABELS[k] for k in OP1_WCS], WCS_LABELS[machine_wcs(m)])
+        own = machine_wcs(m)
+        _fill(i.itemById('wcs_op1'), self._wcs_labels(), WCS_LABELS[own] if own else self._wcs_labels()[0])
         i.itemById('notes').value = m.get('notes', '') if m else ''
         i.itemById('delete').value = False
         i.itemById('delete').isVisible = m is not None
@@ -262,7 +274,7 @@ class MachineController(object):
         rule = StockRule(i.itemById('xy').value, i.itemById('top').value,
                          i.itemById('bottom').value, i.itemById('round').value)
         by_label = {WCS_LABELS[k]: k for k in OP1_WCS}
-        wcs = {'op1': by_label.get(_sel(i, 'wcs_op1'), WCS_STOCK_TOP)}
+        wcs = {'op1': by_label.get(_sel(i, 'wcs_op1'))}      # None: the Settings default
         saved = self.lib.save_machine(i.itemById('name').value, plates, rule,
                                       self._fusion_machine_url(), i.itemById('notes').value,
                                       machine_id=m['id'] if m else None, wcs=wcs)

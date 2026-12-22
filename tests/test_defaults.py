@@ -11,13 +11,15 @@ class Defaults(unittest.TestCase):
         self.assertEqual(D.get({}), D.BUILT_IN)
         self.assertEqual(D.get(None), D.BUILT_IN)
         self.assertEqual(D.get({'defaults': 'junk'}), D.BUILT_IN)
+        self.assertEqual(D.BUILT_IN['op1_wcs'], L.WCS_MODEL_TOP)
+        self.assertEqual(D.get({'defaults': {'op1_wcs': L.WCS_MODEL_BOTTOM}})['op1_wcs'], L.WCS_MODEL_TOP)  # OP 2 only
         self.assertEqual(D.BUILT_IN['op2_wcs'], L.WCS_PALLET)
         self.assertEqual(D.BUILT_IN['op2_offset'], 2)                 # G55
         self.assertEqual(D.BUILT_IN['stock_mode'], om.MODE_REL_BOX)
 
     def test_saved_choices_read_back(self):
         cfg = {'defaults': {'part_from': 'here', 'newfrom_part_from': 'panel', 'face_is': 'up',
-                            'op2_wcs': L.WCS_MODEL_BOTTOM,
+                            'op1_wcs': L.WCS_PALLET, 'op2_wcs': L.WCS_MODEL_BOTTOM,
                             'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL}}
         self.assertEqual(D.get(cfg), cfg['defaults'])
 

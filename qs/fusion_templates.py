@@ -70,7 +70,7 @@ def list_templates():
     return uniq
 
 
-PARENT = 'parent'      # saved choice: use the parent job's operations (New From Job)
+from .newfrom import PARENT  # noqa: E402  (saved choice: use the parent job's operations)
 
 
 def job_choices(design):

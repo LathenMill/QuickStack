@@ -15,7 +15,9 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
 - `qs/*.py` without a `fusion_` prefix (names, rig, xform, library, orient, ops, plan, prep, softjaw,
   newfrom, config_file, defaults, trail): pure Python, no `adsk`. Put the logic here so it can be unit tested.
 - `qs/fusion_*.py`: the commands and dialogs (Fusion API). Not covered by the unit tests, so keep
-  them thin and check them in Fusion.
+  them thin and check them in Fusion. (tests/test_fusion_side.py runs a few of their decisions,
+  where jobs are saved and which stacks are kept, against a stand-in for `adsk`.)
+- Never treat "no local folder" as "the cloud is fine": ask `fusion_job.where_to_save`.
 - `names.py` owns every FM_ name and `validate()`; `rig.py` turns Rig picks into frames;
   `xform.py` (`layout`, `layout_stack`) places a stack; `library.py` is library.json.
 - `tests/`: unittest. `tools/`: `make_icons.py`, and `RigFixture/`, the old standalone script with

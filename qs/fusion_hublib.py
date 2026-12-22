@@ -37,6 +37,7 @@ def folder(cfg):
 
 META = CACHE + '.meta.json'      # which hub version the cache came from
 BASE = CACHE + '.base.json'      # the library as downloaded (for merging)
+BEFORE_JOIN = CACHE + '.before-joining.json'   # this computer's library before it first shared one
 
 
 def _files(fold):
@@ -263,14 +264,22 @@ def _upload(cfg, path):
     # Someone else saved to the hub since we downloaded: merge their changes in first.
     newest = _newest(old)
     if newest is not None and _stamp(newest) != (_read(META, {}) or {}):
-        from .library import merge_tables, atomic_write_json, SCHEMA, TABLES
+        from .library import merge_tables, first_join_base, atomic_write_json, SCHEMA
         tmp = CACHE + '.theirs'
         if newest.download(tmp, None) and os.path.exists(tmp):
-            theirs, ours = _read(tmp, {}), _read(path, {})
-            base = _read(BASE, {}) or {}
-            merged, clashes = merge_tables({t: base.get(t, {}) for t in TABLES},
-                                           {t: ours.get(t, {}) for t in TABLES},
-                                           {t: theirs.get(t, {}) for t in TABLES})
+            theirs, ours = _read(tmp), _read(path)
+            if theirs is None or ours is None:
+                # Unreadable isn't empty: merging {} would delete everything the other side has.
+                raise RuntimeError('The library {} could not be read, so nothing was merged or uploaded. Your '
+                                   'changes are saved on this computer.'.format(
+                                       'downloaded from Fusion' if theirs is None else 'on this computer'))
+            base, joined = _read(BASE), []
+            if base is None:
+                # First time this computer shares this library: its copy may be old.
+                base, joined = first_join_base(_tables(ours), _tables(theirs))
+                if joined:
+                    atomic_write_json(BEFORE_JOIN, ours)
+            merged, clashes = merge_tables(_tables(base), _tables(ours), _tables(theirs))
             merged['schema'] = SCHEMA
             atomic_write_json(path, merged)
             trail.step('hub library: merged a newer copy from Fusion ({} clash(es): {})'.format(
@@ -279,6 +288,12 @@ def _upload(cfg, path):
                 os.remove(tmp)
             except OSError:
                 pass
+            if joined:
+                trail.step('hub library: first join, kept Fusion\'s version of: ' + ', '.join(joined))
+                _app().userInterface.messageBox(
+                    'This computer now uses the shared library in Fusion.\n\n{} entr{} different here, and the '
+                    'shared version was kept. This computer\'s old library was saved as:\n{}'.format(
+                        len(joined), 'y was' if len(joined) == 1 else 'ies were', BEFORE_JOIN), 'QuickStack library')
         else:
             raise RuntimeError('A newer library is in Fusion but could not be downloaded to merge with, '
                                'so it was not overwritten. Your changes are saved on this computer; '

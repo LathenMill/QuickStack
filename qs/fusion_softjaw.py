@@ -752,7 +752,9 @@ class _Controller(object):
             except Exception:
                 pass
             trail.step('soft jaws: saving')
-            _save(self.design, 'QuickStack: soft jaws')
+            where = _save(self.design, 'QuickStack: soft jaws')
+            if 'NOT SAVED' in where or 'refused' in where:
+                notes.append(where.strip())
         except Exception as ex:
             notes.append('The job was NOT saved: {}. Save it yourself.'.format(ex))
         trail.step('soft jaws: done')
