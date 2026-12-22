@@ -876,8 +876,9 @@ class OrientController(object):
     def _op_pick(self, key, kind):
         """Part-space direction of OP n's picked face normal (kind 'face', Sits on = Face I pick) or
         X along edge ('edge'), or None. A pick in the box wins; else the one picked earlier in this
-        dialog (Fusion can let go of a pick); else the one saved with the job: a face always (Face I
-        pick needs one), an X along while its Last X along box is ticked. (Saved picks aren't put
+        dialog (Fusion can let go of a pick; clearing the box or clicking Last X along forgets it);
+        else the one saved with the job: a face always (Face I pick needs one), an X along while its
+        Last X along box is ticked. (Saved picks aren't put
         back in their boxes: Fusion copies them into OP 1's empty boxes, see CLAUDE.md.) During
         Build, the picks read when it started: once the part is jointed and stacks are placed,
         reading a pick again gives a wrong direction (OP 2 then sat on a corner of the part)."""
@@ -1605,6 +1606,10 @@ class OrientController(object):
                     self._tpl_visibility()             # Last X along shows only while the box is empty
             except Exception:
                 pass
+        elif inp.id.endswith('_xkeep'):
+            # Ticked or not, the box is empty: forget any edge remembered from earlier in this
+            # dialog, so the tick box decides (saved edge or the usual way round).
+            self.__dict__.setdefault('_op_picks', {}).pop((inp.id[:-len('_xkeep')], 'edge'), None)
         elif inp.id in ('face', 'xedge', 'mode'):
             self.turns, self.flipped = 0, False   # new picks start a fresh orientation
             if inp.id == 'face':
