@@ -48,6 +48,10 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
 - Fusion loads the add-in straight from this repo folder. Code changes take effect after
   Stop then Run in Scripts and Add-Ins (QuickStack.py drops cached `qs.*` modules). Tell the user
   when a change needs that.
+- Offline is `app.isOffLine` (capital L); `isOffline` doesn't exist. Don't read an API property
+  inside a `try` that answers with a default: a wrong name then looks like a normal answer.
+  `tests/test_api_names.py` checks every name against Fusion's own API files. It needs Fusion
+  installed, so it's skipped on GitHub: run the tests on your computer.
 - One entity can be selected in only one selection input of a dialog. Design around it (e.g.
   Up taken from the top face) instead of asking for the same face twice.
 - Hidden selection inputs still enforce their minimum count: set limits to 0 when hiding.
