@@ -108,6 +108,15 @@ def load(urn):
     return bodies, m.get('frames', {})
 
 
+def has_copy(urn):
+    """Is there a whole offline copy of this fixture here? Looks at the files only, so it's quick."""
+    bodies = (meta(urn) or {}).get('bodies') or []
+    try:
+        return bool(bodies) and all(os.path.getsize(os.path.join(_dir(urn), b['file'])) > 0 for b in bodies)
+    except (OSError, KeyError, TypeError):
+        return False
+
+
 def offline():
     """Is Fusion offline? No try/except here on purpose: this once read a misspelled name
     (isOffline) inside one, and so always answered "online". Callers show the error."""

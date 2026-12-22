@@ -670,15 +670,26 @@ class _Controller(object):
         # Preferred: move the OP 2 stack that's already there and re-cut the same jaw bodies, so
         # OP 2 (and OP2 Softjaws) keep pointing at bodies that exist. Rebuilding it left OP 2
         # pointing at deleted jaws, which Fusion can't recover from.
-        moved = None
+        moved, failed = None, False
         if fusion_stack.jaws_are_copies(self.design, 'op2'):
             try:
                 moved = fusion_stack.reposition_stack(self.design, self.lib, self.stack, opening, depth,
                                                       key='op2', held=held)
             except Exception as ex:
+                failed = True
                 trail.step('soft jaws: moving the stack failed ({}), rebuilding'.format(ex))
         else:
             trail.step('soft jaws: jaws are not separate copies (older job), rebuilding the OP 2 stack')
+        if moved is None:
+            # It has to be built again: check its fixtures BEFORE the old stack is taken out.
+            problem = fusion_stack.stack_problem(self.lib, self.stack)
+            if problem:
+                _ui().messageBox('The soft jaws were not cut: the OP 2 stack "{}" has to be placed again, and it '
+                                 'can\'t be right now. The old one was not taken out.\n\n{}{}'.format(
+                                     self.stack['name'], problem,
+                                     '\n\nQuickStack tried to move the old one first, so press Undo (Ctrl/Cmd+Z) '
+                                     'to be sure it is back in place.' if failed else ''), 'QuickStack Soft Jaws')
+                return
         self.rebuilt = moved is None
         self.retired_old = False
         if self.rebuilt:

@@ -166,7 +166,7 @@ def _fixture_copy(urn, label, df=None):
             _COPY_CACHE[urn] = got
             return got
         if df is None:
-            raise RuntimeError(_NOT_OFFLINE.format(label))
+            raise RuntimeError(_not_saved([label]))
     app = adsk.core.Application.get()
     keep = app.activeDocument
     src, ours = open_document(app, df)
@@ -199,8 +199,33 @@ def open_document(app, df):
     return app.documents.open(df, False), True
 
 
-_NOT_OFFLINE = ('"{}" isn\'t saved on this computer for offline use, and Fusion can\'t reach it right now.\n'
-                'Go online once, open Settings > Advanced, tick Save fixtures for offline and click OK.')
+def _not_saved(labels):
+    one = len(labels) == 1
+    return ('{} {} saved on this computer for offline use, and Fusion can\'t reach {} right now.\n'
+            'Go online once, open Settings > Advanced, tick Save fixtures for offline and click OK.'.format(
+                ', '.join('"{}"'.format(x) for x in labels), 'isn\'t' if one else 'aren\'t',
+                'it' if one else 'them'))
+
+
+def stack_problem(lib, stack):
+    """Why this stack can't be placed right now, naming every fixture that can't be had, or None.
+    Changes nothing: ask it BEFORE taking the old stack out, so the job isn't left with neither."""
+    from . import fusion_fixcache as fc
+    files, gone = lib.stack_files(stack)
+    lines = ['The stack\'s {} no longer in the library.'.format(
+        what + (' are' if what == 'jaws' else ' is')) for what in gone]
+    missing = [(urn, name) for urn, name in files if not fc.has_copy(urn)]
+    if missing and fc.offline():
+        lines.append(_not_saved([name for _, name in missing]))
+    else:
+        for urn, name in missing:             # a fixture with a copy here can always be placed
+            try:
+                _find_file(urn, name)
+            except RuntimeError as ex:
+                lines.append(str(ex))
+    if lines:
+        trail.step('stack "{}" can\'t be placed: {}'.format(stack.get('name'), ' / '.join(lines)))
+    return '\n'.join(lines) or None
 
 
 def _insert_copy(design, group, urn, label, df=None):
@@ -504,16 +529,14 @@ def pieces_match(design, lib, stack, key):
     return True
 
 
-def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None):
-    """Move an already placed stack's pieces to where place_stack would put them for this
-    opening, keeping the very same occurrences and bodies (so setups using them stay valid).
-    Returns the layout, or None when the placed stack doesn't match (then rebuild instead)."""
+def placed_pieces(design, lib, stack, key='op1'):
+    """{role: occurrence} of the stack already in the job, when its pieces can simply be moved
+    (reposition_stack); None when the stack has to be built again from its library files."""
     group = _group(design, create=False, key=key)
     if group is None:
         return None
     holder = lib.item(stack['fixture'])
     plate = lib.item(stack['plate']['urn']) if stack.get('plate') else None
-    jaw = lib.item(stack['jaws']['urn']) if stack.get('jaws') else None
     riser = lib.item(stack['riser']['urn']) if stack.get('riser') else None
     adapter = lib.item(stack['adapter']['urn']) if stack.get('adapter') else None
     if holder is None or stack.get('plate2'):
@@ -537,6 +560,22 @@ def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None
     # jaw. Any piece from a different file means rebuilding (the old stack is retired, not deleted).
     if not pieces_match(design, lib, stack, key):
         return None
+    return occs
+
+
+def reposition_stack(design, lib, stack, stock_w, drop=0.0, key='op1', held=None):
+    """Move an already placed stack's pieces to where place_stack would put them for this
+    opening, keeping the very same occurrences and bodies (so setups using them stay valid).
+    Returns the layout, or None when the placed stack doesn't match (then rebuild instead)."""
+    occs = placed_pieces(design, lib, stack, key)
+    if occs is None:
+        return None
+    group = _group(design, create=False, key=key)
+    holder = lib.item(stack['fixture'])
+    plate = lib.item(stack['plate']['urn']) if stack.get('plate') else None
+    jaw = lib.item(stack['jaws']['urn']) if stack.get('jaws') else None
+    riser = lib.item(stack['riser']['urn']) if stack.get('riser') else None
+    adapter = lib.item(stack['adapter']['urn']) if stack.get('adapter') else None
     px = {r: o.createForAssemblyContext(group) for r, o in occs.items()}
     res = X.layout_stack(stack, frames_of(px['plate']) if plate else None, holder,
                          frames_of(px['holder']), jaw, frames_of(px['jaw1']) if jaw else None,
