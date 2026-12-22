@@ -200,8 +200,7 @@ def open_document(app, df):
 
 
 _NOT_OFFLINE = ('"{}" isn\'t saved on this computer for offline use, and Fusion can\'t reach it right now.\n'
-                'Go online once, then click Settings > Save fixtures for offline (or place this stack once '
-                'while online).')
+                'Go online once, open Settings > Advanced, tick Save fixtures for offline and click OK.')
 
 
 def _insert_copy(design, group, urn, label, df=None):
