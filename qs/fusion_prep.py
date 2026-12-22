@@ -200,7 +200,8 @@ def fill_prep(cam, setup, stock_occ, dv, template_path, generate, stock_kept=Fal
 
     On a re-run (operations already there) the edge picks are only redone when the stock body
     was rebuilt (resized in place, Fusion keeps them), and nothing is generated: re-picking and
-    generating existing toolpaths from QuickStack has crashed Fusion."""
+    generating existing toolpaths from QuickStack has crashed Fusion. `generate`: new toolpaths
+    are generated after the dialog closes (Settings > Defaults > Toolpaths), never in here."""
     from . import trail
     notes = []
     ops = [op for op in _ops(setup) if _role(op)]
@@ -239,12 +240,8 @@ def fill_prep(cam, setup, stock_occ, dv, template_path, generate, stock_kept=Fal
     if existing:
         notes.append('Prep toolpaths updated; regenerate them (right-click Prep > Generate).')
         return notes
+    from . import fusion_templates as ft
+    notes.append(ft.added_note(setup.name, generate))
     if generate:
-        try:
-            coll = adsk.core.ObjectCollection.create()
-            for op in ops:
-                coll.add(op)
-            cam.generateToolpath(coll)
-        except Exception as ex:
-            notes.append('Toolpaths not generated: {}'.format(ex))
+        ft.queue_generate(setup.name)
     return notes
