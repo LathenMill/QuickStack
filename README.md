@@ -60,3 +60,6 @@ RL96A-4816, a Schunk PKL 160 + RL96A-3613 pallet, Lang Makro-Grip 125 + jaw, 5th
 
 ## Tests
 `python -m unittest discover tests` (no Fusion needed: orientation, stock, dovetail, layout, library).
+
+## License
+MIT, see [LICENSE](LICENSE). Forefront Manufacturing's notice is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

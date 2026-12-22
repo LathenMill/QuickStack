@@ -60,3 +60,7 @@ In GitHub > Settings > Branches, add a rule for `main`:
 - Require a pull request before merging
 - Require status checks to pass: **test**
 - Don't allow force pushes
+
+## License
+QuickStack is under the MIT License (LICENSE). By opening a pull request you agree that your change is
+under it too.
