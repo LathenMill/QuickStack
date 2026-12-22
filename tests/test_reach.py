@@ -109,7 +109,7 @@ class ClampRangeTests(unittest.TestCase):
     def test_not_set_or_not_measured_keeps_the_range_and_says_so(self):
         self.vise(None)
         self.assertEqual(self.rng('urn:soft'), (8, 47.6))
-        self.assertIn('Range is for jaw', self.lib.range_note(self.stack('urn:soft')))
+        self.assertIn('Range above is for', self.lib.range_note(self.stack('urn:soft')))
         self.vise('urn:hard')
         self.jaw('urn:soft', 'Soft', nm.SOFT_JAW, SOFT, measured=False)
         self.assertEqual(self.rng('urn:soft'), (8, 47.6))
@@ -140,6 +140,33 @@ class ClampRangeTests(unittest.TestCase):
             self.lib.remove_item('urn:hard')
         with self.assertRaises(LibraryError):
             self.vise('urn:car')
+
+    def test_what_each_jaw_gets_follows_the_picked_jaw(self):
+        text = lambda jaw: nm.ranges_by_jaw_text(self.lib.ranges_by_jaw(nm.parse_ranges(RANGES), jaw, 'ksc3'))
+        self.assertEqual(text('urn:hard'), 'Serrated: A 8-47.6, AR 84-123.6, B 47.4-87, BR 123.4-163\n'
+                                           'Soft: A 0-31.5, B 31.3-70.9')
+        # The wrong jaw picked: the typed numbers now belong to the soft jaw, and it shows.
+        self.assertTrue(text('urn:soft').startswith('Soft: A 8-47.6, B 47.4-87\nSerrated: '))
+        self.assertIn('Serrated: A 24.1-63.7, AR not known, B 63.5-103.1, BR not known', text('urn:soft'))
+
+    def test_what_each_jaw_gets_matches_the_stacks(self):
+        for name, got in self.lib.ranges_by_jaw(nm.parse_ranges(RANGES), 'urn:hard', 'KSC3'):
+            urn = 'urn:hard' if name == 'Serrated' else 'urn:soft'
+            for key, r in got.items():
+                self.assertEqual(r, self.lib.clamp_range(self.stack(urn, key[0], rev=key.endswith('R'))))
+
+    def test_what_each_jaw_gets_not_measured_or_touching(self):
+        self.jaw('urn:soft', 'Soft', nm.SOFT_JAW, SOFT, measured=False)
+        self.jaw('urn:long', 'Zlong', nm.SOFT_JAW, {'FM_Bolt': at(0), 'FM_Grip': at(6)}, (-3, 6))
+        text = nm.ranges_by_jaw_text(self.lib.ranges_by_jaw({'A': (0.8, 4.76)}, 'urn:hard', 'KSC3'))
+        self.assertIn('Soft: not known, a jaw isn\'t measured yet', text)
+        self.assertIn('Zlong: A no (the jaws touch first)', text)
+
+    def test_note_when_the_picked_jaw_cannot_be_reversed(self):
+        self.vise('urn:soft')
+        note = self.lib.range_note(self.stack('urn:hard', rev=True))
+        self.assertIn('it is set for Soft, which can\'t be reversed', note)
+        self.assertNotIn('measured', note)
 
     def test_range_text(self):
         self.assertEqual(nm.range_text((0.0, 3.148)), '0 to 31.5 mm')

@@ -231,7 +231,7 @@ class _Controller(object):
         if e.get('ranges_cm'):
             lines.append('Clamping range (mm): ' + nm.format_ranges(e['ranges_cm']))
             if e.get('range_jaw'):
-                lines.append('Range is for jaw: ' + (self.lib.item(e['range_jaw']) or {}).get('name', 'missing!'))
+                lines.append('Range above is for: ' + (self.lib.item(e['range_jaw']) or {}).get('name', 'missing!'))
         if e['kind'] in nm.JAWS:
             g = RE.grip_reach(e.get('reach_cm'), False)
             lines.append('Bolt to gripping face: ' + ('{:.2f} mm'.format(g * 10) if g is not None else

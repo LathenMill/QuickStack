@@ -326,7 +326,7 @@ class Library(object):
         users = [w['name'] for w in self.workholding.values() if w.get('range_jaw') == urn]
         if users:
             raise LibraryError('Still the jaw the clamping range is for on: {}. Pick another in Register '
-                               '(Range is for jaw) first.'.format(', '.join(sorted(users))))
+                               '(Range above is for) first.'.format(', '.join(sorted(users))))
         return self.workholding.pop(urn, None) is not None
 
     # ------------------------------------------------------------ machines
@@ -598,6 +598,26 @@ class Library(object):
         r = own or entered
         return (r[0], max(r)) if r else None
 
+    def ranges_by_jaw(self, ranges_cm, range_jaw, jaw_type):
+        """For Register, before the vise is saved: what each jaw of this jaw type gets from the typed
+        ranges when they are for range_jaw. [(jaw name, {position: (lo, hi)} or None when it isn't
+        measured)], the jaw they are for first. A position the jaws can't be used in has lo == hi,
+        one that can't be worked out (range_jaw doesn't reverse) is None; reversed positions are
+        left out for jaws that don't reverse."""
+        ref = (self.item(range_jaw) or {}).get('reach_cm')
+        out = []
+        for j in sorted(self.jaws_of_type(jaw_type), key=lambda e: e['urn'] != range_jaw):
+            got = {}
+            for key, rng in sorted((ranges_cm or {}).items()):
+                turned = key.endswith('R')
+                if turned and not nm.is_reversible(j['joint_origins']):
+                    continue
+                r = tuple(rng) if j['urn'] == range_jaw else RE.shifted(rng, ref, j.get('reach_cm'), turned)
+                got[key] = (r[0], max(r)) if r else None
+            measured = j['urn'] == range_jaw or (ref and j.get('reach_cm'))
+            out.append((j['name'], got if measured else None))
+        return out
+
     def range_note(self, stack):
         """Why the stack's clamping range may be wrong for its jaws and what to do, or None."""
         entered, own = self._ranges_of(stack)
@@ -611,8 +631,13 @@ class Library(object):
             if len(self.jaws_for(holder['urn'])) < 2:
                 return None                             # one jaw: the range can only be for that one
             return ('The clamping range may be wrong for {}. Open {}, click Register and pick the jaw '
-                    'under "Range is for jaw".'.format(jaw['name'], holder['name']))
+                    'under "Range above is for".'.format(jaw['name'], holder['name']))
         again = [e['name'] for e in ((ref, jaw) if ref is not jaw else (jaw,)) if not e.get('reach_cm')]
+        turned = bool(stack['jaws'].get('reversed')) or stack['jaws'].get('position') == 'R'
+        if not again and RE.grip_reach(ref['reach_cm'], turned) is None:
+            return ('The clamping range may be wrong for {} reversed: it is set for {}, which can\'t be '
+                    'reversed. Open {}, click Register and pick the right jaw under "Range above is '
+                    'for".'.format(jaw['name'], ref['name'], holder['name']))
         if not again:                                   # measured, but without the grip this stack uses
             again = [jaw['name']]
         return ('The clamping range may be wrong for {}: {} not measured yet. Open {} and click '
