@@ -136,7 +136,7 @@ _to_generate = []      # setup names, in order
 
 
 def generate_on():
-    """Settings > Defaults > Toolpaths: generate template toolpaths after Build."""
+    """Settings > Defaults > Toolpaths: generate toolpaths that have none yet after Build."""
     try:
         from .fusion_register import load_config
         from . import defaults
@@ -151,9 +151,48 @@ def added_note(setup_name, generate):
     return 'Template toolpaths added to {}: right-click it > Generate.'.format(setup_name)
 
 
+def _state(op):
+    try:
+        return op.operationState
+    except Exception:
+        return None
+
+
+def never_generated(setup):
+    """The setup's operations that have no toolpath yet. Suppressed ones, ones being generated now
+    and ones that don't make a toolpath (Manual NC) are left out, and so are out-of-date toolpaths."""
+    out = []
+    for x in setup.allOperations:
+        op = adsk.cam.Operation.cast(x)
+        if op is not None and _state(op) == adsk.cam.OperationStates.NoToolpathOperationState \
+                and not op.isGenerating:
+            out.append(op)
+    return out
+
+
+def has_toolpaths(setup):
+    """True when any of the setup's toolpaths has been generated (up to date or not)."""
+    made = (adsk.cam.OperationStates.IsValidOperationState, adsk.cam.OperationStates.IsInvalidOperationState)
+    return any(_state(op) in made for op in map(adsk.cam.Operation.cast, setup.allOperations) if op)
+
+
+def queue_missing(setup, design, slot):
+    """For a setup that was already there, with Settings > Defaults > Toolpaths on Yes: queue the
+    toolpaths that have never been generated (made while the setting was No, say). Operations that
+    came from a New From Job parent are only mentioned. Returns notes."""
+    if not generate_on() or not never_generated(setup):
+        return []
+    from . import newfrom
+    if newfrom.has_parent_ops(_seed(design), slot):
+        return ['Toolpaths in {0} not generated yet: this job came from New From Job, so check their '
+                'picks, then right-click {0} > Generate.'.format(setup.name)]
+    queue_generate(setup.name)
+    return ['Toolpaths in {} not generated yet: they generate after you close this message.'.format(setup.name)]
+
+
 def queue_generate(setup_name):
-    """Generate this setup's toolpaths after the dialog closes (with any others queued for this
-    document). Work queued for a document you switched away from is dropped with it."""
+    """Generate this setup's toolpaths that have none yet after the dialog closes (with any others
+    queued for this document). Work queued for a document you switched away from is dropped with it."""
     from . import fusion_setup
     doc = fusion_setup._doc_token()
     if not any(getattr(fn, 'qs_generate', None) == doc for fn, _ in fusion_setup._last):
@@ -179,8 +218,10 @@ def _generate_queued():
     found = []
     for name in names:
         setup = fusion_setup.find_setup(cam, name)
-        if setup is not None and setup.allOperations.count:
-            coll.add(setup)
+        ops = never_generated(setup) if setup is not None else []
+        for op in ops:
+            coll.add(op)
+        if ops:
             found.append(setup.name)
     if not found:
         return

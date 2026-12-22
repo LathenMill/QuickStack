@@ -115,11 +115,11 @@ class _Controller(object):
              'Orient Part: how the stock is sized.')
         heading('toolpaths', 'Toolpaths')
         drop('generate', 'Generate', list(qd.GENERATE_LABELS), d['generate'],
-             'When a template adds toolpaths to a new setup (Orient Part, Soft Jaws): generate them '
+             'After Orient Part or Soft Jaws: generate the toolpaths that have never been generated, '
              'right after you close the result message, or leave them for you to right-click > Generate. '
              'Operations copied by New From Job are never generated: they need re-picking first.')
-        g.addTextBoxCommandInput('def_gen_note', '', 'Template toolpaths in a new setup. Existing '
-                                                     'toolpaths are never regenerated for you.', 2, True)
+        g.addTextBoxCommandInput('def_gen_note', '', 'Every Build: only toolpaths that have never been '
+                                                     'generated. Regenerate out-of-date ones yourself.', 2, True)
 
     def _read_defaults(self):
         out = {}
@@ -224,8 +224,8 @@ class _Controller(object):
         if not (self.cfg.get('hub_library') and self.cfg.get('hub_library_folder_id')):
             msgs.append('Library: on this computer, ' + (self.cfg.get('library_path') or DEFAULT_PATH))
         msgs.append('Prep template: ' + (self.cfg.get('prep_template') or 'not set'))
-        msgs.append('Template toolpaths: ' + ('generated after Build' if qd.generate(self.cfg)
-                                              else 'not generated (right-click the setup > Generate)'))
+        msgs.append('New toolpaths: ' + ('generated after Build' if qd.generate(self.cfg)
+                                         else 'not generated (right-click the setup > Generate)'))
         _ui().messageBox('\n'.join(msgs), 'QuickStack settings')
 
 
@@ -263,7 +263,7 @@ def start(panel, resources):
     clear_command(ui, CMD_ID)
     cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
         CMD_ID, 'Settings', 'Where jobs and the library are saved, what New Job, New From Job and '
-                            'Orient Part start with, and whether template toolpaths are generated.',
+                            'Orient Part start with, and whether new toolpaths are generated.',
         os.path.join(resources, 'settings'))
     h = _Created()
     cd.commandCreated.add(h)

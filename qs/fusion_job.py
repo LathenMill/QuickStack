@@ -1993,7 +1993,8 @@ class OrientController(object):
                         res['Prep'] = res['Prep'] + ['Prep toolpaths not filled: {}'.format(ex)]
                 setup_note = '\nSetups: ' + ', '.join(res)
                 todo = [n for v in res.values() for n in v if n.startswith(('Run Soft Jaws', 'Prep toolpaths updated',
-                                                                         'Template toolpaths added'))]
+                                                                         'Template toolpaths added',
+                                                                         'Toolpaths in '))]
                 res = {k: [n for n in v if n not in todo] for k, v in res.items()}
                 if todo:
                     setup_note += '\n\nNext:\n' + '\n'.join(todo)

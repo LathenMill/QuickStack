@@ -2,7 +2,7 @@
 
 Saved in the settings file as cfg['defaults']. A job's own saved choice always wins over these:
 they only set what a new job starts with. 'generate' is the exception: not a dialog choice, it says
-whether template toolpaths QuickStack adds to a new setup are generated (every job).
+whether toolpaths that have never been generated are generated after Build (every job).
 """
 
 from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
@@ -15,7 +15,7 @@ NEWFROM_PART_FROM = (PART_FILE, PART_OPEN, PART_PANEL)     # New From Job always
 FACE_DOWN, FACE_UP = 'down', 'up'
 FACE_IS = (FACE_DOWN, FACE_UP)
 STOCK_MODES = tuple(k for k, _ in MODE_LABELS)
-# Template toolpaths in a new setup: generated after the dialog closes, or left for the user.
+# Toolpaths that have never been generated (new or existing setup): generated after the dialog closes, or left for the user.
 GEN_NO, GEN_YES = 'no', 'yes'
 GENERATE = (GEN_NO, GEN_YES)
 GENERATE_LABELS = ((GEN_NO, "No, I'll click Generate"), (GEN_YES, 'Yes, after Build'))
@@ -45,7 +45,7 @@ def get(cfg):
 
 
 def generate(cfg):
-    """True when template toolpaths added to a new setup are generated after the dialog closes."""
+    """True when toolpaths that have never been generated are generated after the dialog closes."""
     return get(cfg)['generate'] == GEN_YES
 
 
