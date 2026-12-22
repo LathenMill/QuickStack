@@ -42,7 +42,8 @@ position reversed). Reversed jaws are turned 180° on their bolt and grip on `FM
 (the 5th Axis V5 jaw has a dovetail on both sides of its rib). Orient keeps the clamp width inside it, cutting a dovetail down to the
 vise max when the stock is wide, and blocks stock the stack can't hold.
 
-The range is entered for one jaw (Register > *Range is for jaw*). Register measures every jaw (bolt to
+The range is entered for one jaw (Register > *Range above is for*, which lists what
+each jaw gets). Register measures every jaw (bolt to
 gripping face, and how far its body sticks out), and QuickStack shifts the range for the other jaws on
 the same travel, never closer than where the jaws touch (`qs/reach.py`).
 

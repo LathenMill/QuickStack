@@ -254,10 +254,12 @@ def _build(cmd):
                    '(A = jaws forward, R = jaws reversed). With more than one position (e.g. a carrier '
                    'with two jaw positions), add R to a position for its reversed range: '
                    '"A 0-60, AR 50-110, B 40-100, BR 90-150". For dovetail jaws this is the dovetail width.')
-    rj = inputs.addDropDownCommandInput('range_jaw', 'Range is for jaw', adsk.core.DropDownStyles.TextListDropDownStyle)
-    rj.tooltip = 'The jaw the clamping range above was measured with, usually the vendor\'s hard jaw.'
+    rj = inputs.addDropDownCommandInput('range_jaw', 'Range above is for', adsk.core.DropDownStyles.TextListDropDownStyle)
+    rj.tooltip = 'The jaw the clamping range you typed is for, usually the vendor\'s hard jaw.'
     rj.tooltipDescription = ('Other jaws grip closer to or further from their bolts, so on the same vise they '
-                             'open to a different range. QuickStack works theirs out from this one.')
+                             'open to a different range. QuickStack works theirs out from this one. Changing it leaves '
+                             'the typed range alone and changes what the other jaws get (listed below).')
+    inputs.addTextBoxCommandInput('range_list', 'Each jaw gets (mm)', '', 3, True)
     inputs.addStringValueInput('counts', 'Jaw counts (chuck)',
                                ', '.join(str(c) for c in existing.get('jaw_counts', [])) if existing else '3')
     inputs.addValueInput('opening', 'Jaw gap when cutting (soft jaw)', 'mm',
@@ -294,7 +296,7 @@ def _grip(inputs):
 
 
 def _fill_range_jaws(inputs, state):
-    """Range is for jaw: the jaws of the vise's jaw type, refilled when the type changes."""
+    """Range above is for: the jaws of the vise's jaw type, refilled when the type changes."""
     jaw_type = inputs.itemById('iface').value
     if state['range_type'] == jaw_type:
         return
@@ -307,6 +309,21 @@ def _fill_range_jaws(inputs, state):
     dd.listItems.clear()
     for lab in [NOT_SET] + sorted(state['range_jaws']):
         dd.listItems.add(lab, state['range_jaws'].get(lab) == guess)
+
+
+def _show_ranges(inputs, state, shown):
+    """Each jaw gets: the range of every jaw on this vise, from what is typed and picked now."""
+    box, jaw, text = inputs.itemById('range_list'), _range_jaw(inputs, state), ''
+    if shown and jaw:
+        try:
+            ranges = nm.parse_ranges(inputs.itemById('ranges').value)
+        except ValueError:                             # Check says what is wrong with it
+            ranges = {}
+        if ranges:
+            text = nm.ranges_by_jaw_text(state['lib'].ranges_by_jaw(ranges, jaw, inputs.itemById('iface').value))
+    box.isVisible = bool(text)
+    box.text = text
+    _fit_rows(box, text)
 
 
 def _range_jaw(inputs, state):
@@ -413,6 +430,7 @@ def _refresh(inputs, state):
     inputs.itemById('range_jaw').isVisible = kind in nm.JAWED
     if kind in nm.JAWED:
         _fill_range_jaws(inputs, state)
+    _show_ranges(inputs, state, kind in nm.JAWED)
     inputs.itemById('centering').isVisible = kind == nm.VISE
     inputs.itemById('carriage').isVisible = kind == nm.VISE
     inputs.itemById('opening').isVisible = kind == nm.SOFT_JAW
