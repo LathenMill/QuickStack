@@ -1597,10 +1597,14 @@ class OrientController(object):
         st = self._stack()
         clamp = self.lib.clamp_range(st) if st else None
         if clamp:
-            lines.append('Jaws close on {} (vise range {:.1f}-{:.1f} mm, jaw position {})'.format(
+            lines.append('Jaws close on {} (these jaws clamp {:.1f}-{:.1f} mm, jaw position {})'.format(
                 self._fmt(dv.width if dv else sy), clamp[0] * 10, clamp[1] * 10, st['jaws']['position']))
         for k, gap in getattr(self, 'gaps', {}).items():
             lines.append('{} jaw gap {}'.format(qo.name(qo.number(k)), self._fmt(gap)))
+        used = [s for s in [st] + [self._extra_stack(k) for _, k in self._later()] if s]
+        for note in dict.fromkeys(self.lib.range_note(s) for s in used):
+            if note:
+                lines.append('⚠ ' + note)
         if msg:
             lines.append('⚠ ' + msg)
         if getattr(self, 'fit_error', None):

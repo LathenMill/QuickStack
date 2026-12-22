@@ -400,6 +400,11 @@ def format_ranges(ranges_cm):
                      for k, v in sorted((ranges_cm or {}).items()))
 
 
+def range_text(rng):
+    """One clamping range (cm) for a dialog: '0 to 31.5 mm'."""
+    return '{:g} to {:g} mm'.format(*(round(v * 10, 1) for v in rng))
+
+
 _RESERVED = {'CON', 'PRN', 'AUX', 'NUL'} | {'COM%d' % k for k in range(1, 10)} | {'LPT%d' % k for k in range(1, 10)}
 
 
