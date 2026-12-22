@@ -27,13 +27,25 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
 - For geometry changes, add a test with real numbers (the KSC3 frames in tests/test_adapter.py and
   tests/test_rig.py are good fixtures), and where possible compare whole `xform.layout` results.
 
-## Versions, commits, pushing
-- Every commit bumps the version in all three: `QuickStack.manifest`, `INSTALL.md` (title line),
+## Branches, versions, commits, pushing
+CONTRIBUTING.md has the team rules. LathenMill/QuickStack `main` (`upstream`) is the official
+version; `origin` is the user's fork.
+- Never work on `main`. The fork's `main` is only a copy of `upstream/main`. To start a change:
+  `git checkout main`, `git pull upstream main`, `git push origin main`, then
+  `git checkout -b short-name-of-change`. One change (one feature or fix) per branch.
+- Branches made from `upstream/main` track it: run `git branch --unset-upstream` so a bare
+  `git push` can't go to `upstream`.
+- Every commit that changes the add-in (`qs/`, `help/`, `resources/`, `QuickStack.py`, the manifest)
+  bumps the version in all three: `QuickStack.manifest`, `INSTALL.md` (title line),
   `qs/__init__.py`. Patch bump for fixes and small features, minor for a new kind or command.
-  A commit that doesn't change the add-in (e.g. only CLAUDE.md) keeps the current version.
+  Docs, tests and tools alone (e.g. only CLAUDE.md) keep the current version.
 - Commit message: `0.x.y Short description of what changed for the user` (one line, no prefix).
+- Before pushing, also run `python3 tools/check_version.py --base upstream/main`. If another PR
+  took the number: `git fetch upstream`, `git rebase upstream/main`, take the next free version.
 - Commit only when the user says to (e.g. "commit it"). Push only when they say "push it", and
-  then `git push origin main` (origin = the user's fork). Never push to `upstream`.
+  then push the branch to the fork: `git push -u origin <branch>`, then open a pull request into
+  LathenMill/QuickStack `main` saying what it does and how it was checked. Never push to `upstream`.
+  The only push to the fork's `main` is the sync step above.
 - Don't commit `.DS_Store` or `.vscode/`.
 
 ## Units and frames
