@@ -154,9 +154,13 @@ def take(lib, stack, viewport=None):
 def tidy(lib):
     """Delete pictures of deleted stacks and old setups. Never fails. The library is read again
     from disk first: a dialog's copy can be out of date when the library is shared, and pruning by
-    it deleted pictures another computer had just taken."""
+    it deleted pictures another computer had just taken. Skipped when the file reads back with no
+    stacks but the dialog has some (a sync client in the middle of replacing it)."""
     try:
         from .library import Library
-        pic.prune(lib.path, Library(lib.path).stacks)
+        stacks = Library(lib.path).stacks
+        if lib.stacks and not stacks:
+            return
+        pic.prune(lib.path, stacks)
     except Exception:
         pass
