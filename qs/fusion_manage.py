@@ -7,6 +7,7 @@ import adsk.core
 import adsk.fusion
 
 from . import names as nm
+from . import reach as RE
 from . import fusion_pictures, pictures
 from .library import Library, LibraryError
 from .fusion_register import library_path, open_library
@@ -179,7 +180,12 @@ class _Controller(object):
                 _len(off.get('x_cm', 0)), _len(off.get('y_cm', 0)), _len(off.get('z_cm', 0)),
                 off.get('rot_deg', 0)))
         errs = self.lib.check_stack(st)
+        r, note = self.lib.clamp_range(st), self.lib.range_note(st)
+        if r:
+            lines.append('Clamps: ' + nm.range_text(r))
         lines.append('✔ Checks out' if not errs else '✖ ' + '\n✖ '.join(errs))
+        if note:
+            lines.append('⚠ ' + note)
         i.itemById('st_info').text = '\n'.join(lines)
         _fit_rows(i.itemById('st_info'), lines)
         i.itemById('st_name').value = st['name']
@@ -224,6 +230,12 @@ class _Controller(object):
                 lines.append('Sliding carrier: ' + (self.lib.item(e['carriage']) or {}).get('name', 'missing!'))
         if e.get('ranges_cm'):
             lines.append('Clamping range (mm): ' + nm.format_ranges(e['ranges_cm']))
+            if e.get('range_jaw'):
+                lines.append('Range is for jaw: ' + (self.lib.item(e['range_jaw']) or {}).get('name', 'missing!'))
+        if e['kind'] in nm.JAWS:
+            g = RE.grip_reach(e.get('reach_cm'), False)
+            lines.append('Bolt to gripping face: ' + ('{:.2f} mm'.format(g * 10) if g is not None else
+                                                      'not measured (open it and click Register again)'))
         lines.append('Joint origins: ' + ', '.join(e.get('joint_origins', [])))
         lines.append('Used by stacks: ' + (', '.join(stacks) or 'none'))
         if machines:
