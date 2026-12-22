@@ -199,9 +199,10 @@ def fill_prep(cam, setup, stock_occ, dv, template_path, generate, stock_kept=Fal
     """Apply/refresh the prep template on `setup`. Returns notes (empty when all good).
 
     On a re-run (operations already there) the edge picks are only redone when the stock body
-    was rebuilt (resized in place, Fusion keeps them), and nothing is generated: re-picking and
-    generating existing toolpaths from QuickStack has crashed Fusion. `generate`: new toolpaths
-    are generated after the dialog closes (Settings > Defaults > Toolpaths), never in here."""
+    was rebuilt (resized in place, Fusion keeps them), and toolpaths that were generated before are
+    left to the user: re-picking and generating them from QuickStack has crashed Fusion.
+    `generate`: toolpaths that have none yet are generated after the dialog closes
+    (Settings > Defaults > Toolpaths), never in here."""
     from . import trail
     notes = []
     ops = [op for op in _ops(setup) if _role(op)]
@@ -237,10 +238,13 @@ def fill_prep(cam, setup, stock_occ, dv, template_path, generate, stock_kept=Fal
             _chains(op, edges.get('shoulder', {}), notes, label)
         elif role == P.ROLE_CHAMFER and rechain:
             _chains(op, edges.get('point', {}), notes, label)
-    if existing:
-        notes.append('Prep toolpaths updated; regenerate them (right-click Prep > Generate).')
-        return notes
     from . import fusion_templates as ft
+    if existing:
+        from .fusion_register import active_design
+        missing = ft.queue_missing(setup, active_design(), 'prep') if generate else []
+        if not missing or ft.has_toolpaths(setup):
+            notes.append('Prep toolpaths updated; regenerate them (right-click Prep > Generate).')
+        return notes + missing
     notes.append(ft.added_note(setup.name, generate))
     if generate:
         ft.queue_generate(setup.name)

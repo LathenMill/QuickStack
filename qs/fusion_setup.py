@@ -1046,6 +1046,16 @@ def _job_template(cam, setup, key, notes):
         notes.append('Template not applied: {}'.format(ex))
 
 
+def _missing_toolpaths(setup, design, key, notes):
+    """A setup that was already there: generate the toolpaths that never were (after the dialog
+    closes, if Settings says so). Generated ones are left alone."""
+    try:
+        from . import fusion_templates as ft
+        notes.extend(ft.queue_missing(setup, design, key))
+    except Exception as ex:
+        notes.append('Toolpaths not checked: {}'.format(ex))
+
+
 def later_op(n, fixtures=None, machine_url=None, soft=False, kept=False, wcs=OP2_WCS_DEFAULT,
              offset=None, offset_changed=False, axes=None, wcs_changed=False):
     """What build_setups needs for OP n (n >= 2). axes: (x, z) of the part's pose in the job when
@@ -1150,6 +1160,8 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
     _assign_machine(op1, machine, notes)
     if op1_new:
         _job_template(cam, op1, 'op1', notes)
+    else:
+        _missing_toolpaths(op1, design, 'op1', notes)
     out[OP1_NAME] = notes
 
     # OP 2 and later: the part held on one of its sides. Stock = what the op before leaves.
@@ -1193,6 +1205,8 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
         _assign_machine(setup, _mach(op['machine_url']) if op['machine_url'] else machine, notes)
         if new:
             _job_template(cam, setup, key, notes)
+        else:
+            _missing_toolpaths(setup, design, key, notes)
         out[name] = notes
     if op_count is not None:
         for n in range(op_count + 1, qo.MAX_OPS + 1):
@@ -1398,7 +1412,7 @@ def build_softjaw_setup(design):
     """Create the OP2 Softjaws setup (after OP 2 in the list) for cutting the jaws: model = the
     cut soft jaws, stock = their box, WCS = model box top center, fixtures = the rest of the
     OP 2 stack, machine = OP 2's, toolpaths from the template picked in New Job. An existing
-    one is left exactly as it is. Returns notes."""
+    one is left as it is, except that toolpaths it never had are generated. Returns notes."""
     from . import fusion_stack, fusion_templates as ft
     from .fusion_register import load_config
     app = adsk.core.Application.get()
@@ -1406,8 +1420,13 @@ def build_softjaw_setup(design):
     cam = _cam(app)
     if cam is None:
         return ['OP2 Softjaws: could not open Manufacture.']
-    if find_setup(cam, ft.SOFTJAW_SETUP) is not None:
-        return ['OP2 Softjaws setup kept (same jaw bodies, re-cut): regenerate its toolpaths.']
+    kept = find_setup(cam, ft.SOFTJAW_SETUP)
+    if kept is not None:
+        missing = []
+        _missing_toolpaths(kept, design, 'softjaw', missing)
+        if missing and not ft.has_toolpaths(kept):
+            return ['OP2 Softjaws setup kept (same jaw bodies, re-cut).'] + missing
+        return ['OP2 Softjaws setup kept (same jaw bodies, re-cut): regenerate its toolpaths.'] + missing
     group = fusion_stack._group(design, create=False, key='op2')
     if group is None:
         return ['OP2 Softjaws: no OP 2 stack in this job.']
