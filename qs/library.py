@@ -3,7 +3,7 @@
 A plain JSON file (no Fusion dependency) that can live on a shared drive.
 
   workholding  {urn: {urn, name, kind, joint_origins, jaw_interface?, jaw_counts?,
-                      cut_opening_cm?, notes, updated}}
+                      notes, updated}}
   machines     {id: {id, name, plates: [urn, ...], stock: StockRule dict,
                      fusion_machine: str, notes, wcs?: {'op1': 'stock_top'|'pallet'|'stock_bottom'}}}
   stacks       {id: {id, name, machine, adapter: {urn, position, rotation} | None,
@@ -200,7 +200,7 @@ class Library(object):
     # ------------------------------------------------------------ workholding
 
     def register(self, urn, name, kind, joint_origins, jaw_interface='', jaw_counts=None,
-                 cut_opening_cm=None, notes='', grip=None, ranges_cm=None, centering=True,
+                 notes='', grip=None, ranges_cm=None, centering=True,
                  carriage=None):
         """Add or update a workholding file. Raises LibraryError if its joint origins don't fit."""
         if not urn:
@@ -210,8 +210,6 @@ class Library(object):
             errs.append('Enter a jaw type (e.g. "6in Kurt") so jaws can be matched to it.')
         if kind == nm.CHUCK and not jaw_counts:
             errs.append('Enter the jaw counts this chuck can run, e.g. 3, 6.')
-        if kind == nm.SOFT_JAW and not cut_opening_cm:
-            errs.append('Enter the soft jaw cut opening.')
         if kind == nm.VISE and carriage:
             ce = self.item(carriage)
             if ce is None or ce['kind'] != nm.CARRIAGE:
@@ -239,7 +237,7 @@ class Library(object):
                       'joint_origins': sorted(joint_origins), 'notes': notes, 'updated': _now()})
         for key, value in (('jaw_interface', jaw_interface.strip() or None),
                            ('jaw_counts', list(jaw_counts) if kind == nm.CHUCK else None),
-                           ('cut_opening_cm', cut_opening_cm if kind == nm.SOFT_JAW else None),
+                           ('cut_opening_cm', None),   # before 0.43.5; the gap is set per job in Orient
                            ('grip', dict(grip) if kind == nm.HARD_JAW and grip
                             and grip.get('type') == nm.GRIP_DOVETAIL else None),
                            ('ranges_cm', {k: list(v) for k, v in ranges_cm.items()}

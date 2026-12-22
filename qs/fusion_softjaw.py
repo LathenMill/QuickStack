@@ -51,6 +51,14 @@ def _job(design):
         return {}
 
 
+def _widths(design):
+    """{setup key: jaw opening (cm)} where Orient or Soft Jaws last put each later stack."""
+    try:
+        return json.loads(design.attributes.itemByName(ATTR, 'extra_widths').value)
+    except Exception:
+        return {}
+
+
 def _held(design, key='op2'):
     a = design.attributes.itemByName(ATTR, 'held_frames')
     try:
@@ -616,6 +624,8 @@ class _Controller(object):
         self.jaw = self.lib.item(self.stack['jaws']['urn']) if self.stack and self.stack.get('jaws') else None
         self.held = _held(self.design) if self.design else None
         self.saved = job.get('softjaw') or {}
+        # Orient's Jaw gap; older jobs: the gap last cut at, then where Orient put the jaws.
+        self.gap = job.get('op2_gap') or self.saved.get('opening_cm') or _widths(self.design).get('op2') or 2.54
 
     def problem(self):
         if self.design is None:
@@ -651,7 +661,9 @@ class _Controller(object):
         V('tool', 'Corner relief end mill', self.saved.get('tool_cm', 0.15875))
         V('corner_cl', 'Relief clearance past part corners', self.saved.get('corner_cl_cm', 0.0254))
         V('fillet', 'Fillet where reliefs meet walls', self.saved.get('fillet_cm', 0.0254))
-        V('opening', 'Jaw gap when cutting', self.saved.get('opening_cm', self.jaw.get('cut_opening_cm') or 2.54))
+        V('opening', 'Jaw gap when cutting', self.gap).tooltip = (
+            'How far apart the jaws sit when the pocket is cut. Starts at Orient Part\'s Jaw gap; a change here is '
+            'saved there too.')
         i.addIntegerSpinnerCommandInput('slices', 'Sections through the depth', 1, 9, 1, self.saved.get('slices', 3))
         i.addTextBoxCommandInput('info', '', 'Stack: {} · jaws: {}. Zero clearance; reliefs only at the '
                                              'part\'s sharp corners.'.format(self.stack['name'], self.jaw['name']), 2, True)
@@ -663,6 +675,12 @@ class _Controller(object):
         depth, tool = i.itemById('depth').value, i.itemById('tool').value
         opening, slices = i.itemById('opening').value, i.itemById('slices').value
         rest = i.itemById('rest').selectedItem.name
+        um = self.design.unitsManager
+        err, _ = SJ.check_gap(opening, clamp=self.lib.clamp_range(self.stack),
+                              fmt=lambda cm: um.formatInternalValue(cm, um.defaultLengthUnits, True))
+        if err or opening <= 0:
+            _ui().messageBox('Nothing was cut. ' + (err or 'Enter a jaw gap bigger than 0.'), 'QuickStack Soft Jaws')
+            return
         trail.start('Soft Jaws')
         held = _measured_held(self.design, self.held)
         from . import fusion_setup
@@ -730,6 +748,9 @@ class _Controller(object):
         job['softjaw'] = {'depth_cm': depth, 'rest': rest, 'tool_cm': tool, 'opening_cm': opening,
                           'fillet_cm': fillet, 'corner_cl_cm': corner_cl,
                           'slices': slices}
+        # Orient must see the gap the jaws are really at, or its next run would move them off their cut.
+        job['op2_gap'], job['op2_gap_set'] = opening, True
+        self.design.attributes.add(ATTR, 'extra_widths', json.dumps(dict(_widths(self.design), op2=opening)))
         self.design.attributes.add(ATTR, 'job', json.dumps(job))
         if fusion_setup.has_setups(adsk.core.Application.get()) and self.rebuilt:
             # New stack (the old one is hidden): OP 2 gets it as its fixtures after this closes.
