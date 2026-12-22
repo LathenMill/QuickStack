@@ -644,6 +644,29 @@ class Library(object):
                 'Register again.'.format(jaw['name'], ' and '.join(again) + (' is' if len(again) == 1 else ' are'),
                                          'it' if len(again) == 1 else 'each'))
 
+    def stack_files(self, stack):
+        """What placing a stack needs: ([(urn, name)] of its library files, each once, in the order
+        they're placed, [what the stack uses that is no longer in the library])."""
+        files, gone = [], []
+
+        def need(urn, what):
+            entry = self.item(urn)
+            if entry is None:
+                if what:
+                    gone.append(what)
+            elif urn not in [u for u, _ in files]:
+                files.append((urn, entry['name']))
+            return entry
+        for part, what in (('adapter', 'adapter plate'), ('plate', None), ('riser', 'riser')):
+            if stack.get(part):
+                need(stack[part].get('urn'), what)
+        holder = need(stack.get('fixture'), 'vise/fixture')
+        if holder is not None and holder['kind'] == nm.VISE:
+            need((stack.get('jaws') or {}).get('urn'), 'jaws')
+            if holder.get('carriage'):
+                need(holder['carriage'], None)
+        return files, gone
+
     def broken_stacks(self):
         """{stack name: [problems]} for stacks that no longer validate (e.g. a file re-registered)."""
         out = {}

@@ -1511,6 +1511,9 @@ class OrientController(object):
                     om.check_flat_clamp(width, self.lib.clamp_range(st))
                 except ValueError as ex:
                     problem = str(ex)
+            if not problem:
+                missing = fusion_stack.stack_problem(self.lib, st)
+                problem = 'can\'t be placed. ' + missing if missing else None
             if problem:
                 left = ''
                 if group is not None:
@@ -1790,6 +1793,14 @@ class OrientController(object):
         self.op1_kept = bool(cur_stack and old_stack_id == cur_stack.get('id')
                              and fusion_stack._group(design, create=False, key='op1') is not None)
         self.retired = []
+        # A stack that has to be built needs all its fixtures: check BEFORE the old one is taken out.
+        if cur_stack and not (self.op1_kept and fusion_stack.placed_pieces(design, self.lib, cur_stack, 'op1')):
+            problem = fusion_stack.stack_problem(self.lib, cur_stack)
+            if problem:
+                _ui().messageBox('Nothing was changed: the OP 1 stack "{}" can\'t be placed.\n\n{}\n\nThen run '
+                                 'Orient Part again, or pick another stack.'.format(cur_stack['name'], problem),
+                                 'QuickStack')
+                return
         trail.step('OK: freeing the stock from the OP 1 stack')
         if not self.op1_kept:
             # Different stack (or none): the old one is hidden, not deleted, while setups use it.
@@ -1900,6 +1911,11 @@ class OrientController(object):
                         trail.step('op1 move failed ({}), rebuilding'.format(ex))
                         res = None
                     if res is None:
+                        problem = fusion_stack.stack_problem(self.lib, stack)
+                        if problem:                    # moving it failed, and it can't be built again
+                            raise RuntimeError(problem + '\nThe old stack was not taken out, but it may not be '
+                                                         'in the right place. Press Undo (Ctrl/Cmd+Z) to get the '
+                                                         'job back as it was.')
                         self.op1_kept = False
                         if setups:
                             if fusion_stack.retire_stack(design, 'op1'):
