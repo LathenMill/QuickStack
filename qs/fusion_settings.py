@@ -69,8 +69,6 @@ class _Controller(object):
         g.addTextBoxCommandInput('prep', 'Dovetail prep template', self.cfg.get('prep_template') or 'Not set',
                                  2, True)
         g.addBoolValueInput('prep_browse', 'Choose template file…', False, '', False)
-        g.addBoolValueInput('prep_generate', 'Generate template toolpaths (all setups)', True, '',
-                            self.cfg.get('prep_generate', True))
         g.addBoolValueInput('offline_sync', 'Save fixtures for offline', True, '', False)
         g.addTextBoxCommandInput('offline_note', '', 'Saves a copy of every library fixture on this computer '
                                                      'when you click OK (needs Fusion online). Offline, '
@@ -115,6 +113,13 @@ class _Controller(object):
              'Orient Part: work offset for OP 2. OP 1 is always G54.')
         drop('stock_mode', 'Stock mode', list(MODE_LABELS), d['stock_mode'],
              'Orient Part: how the stock is sized.')
+        heading('toolpaths', 'Toolpaths')
+        drop('generate', 'Generate', list(qd.GENERATE_LABELS), d['generate'],
+             'When a template adds toolpaths to a new setup (Orient Part, Soft Jaws): generate them '
+             'right after you close the result message, or leave them for you to right-click > Generate. '
+             'Operations copied by New From Job are never generated: they need re-picking first.')
+        g.addTextBoxCommandInput('def_gen_note', '', 'Template toolpaths in a new setup. Existing '
+                                                     'toolpaths are never regenerated for you.', 2, True)
 
     def _read_defaults(self):
         out = {}
@@ -145,8 +150,6 @@ class _Controller(object):
             if dlg.showOpen() == adsk.core.DialogResults.DialogOK:
                 self.cfg['prep_template'] = dlg.filename
                 self.inputs.itemById('prep').text = dlg.filename
-        elif inp.id == 'prep_generate':
-            self.cfg['prep_generate'] = inp.value
         elif inp.id == 'hub_library':
             self.cfg['hub_library'] = inp.value
         elif inp.id == 'hub_use_active':
@@ -221,6 +224,8 @@ class _Controller(object):
         if not (self.cfg.get('hub_library') and self.cfg.get('hub_library_folder_id')):
             msgs.append('Library: on this computer, ' + (self.cfg.get('library_path') or DEFAULT_PATH))
         msgs.append('Prep template: ' + (self.cfg.get('prep_template') or 'not set'))
+        msgs.append('Template toolpaths: ' + ('generated after Build' if qd.generate(self.cfg)
+                                              else 'not generated (right-click the setup > Generate)'))
         _ui().messageBox('\n'.join(msgs), 'QuickStack settings')
 
 
@@ -257,8 +262,8 @@ def start(panel, resources):
     from .fusion_ui import clear_command
     clear_command(ui, CMD_ID)
     cd = ui.commandDefinitions.itemById(CMD_ID) or ui.commandDefinitions.addButtonDefinition(
-        CMD_ID, 'Settings', 'Where jobs and the library are saved, and what New Job, New From Job and '
-                            'Orient Part start with.',
+        CMD_ID, 'Settings', 'Where jobs and the library are saved, what New Job, New From Job and '
+                            'Orient Part start with, and whether template toolpaths are generated.',
         os.path.join(resources, 'settings'))
     h = _Created()
     cd.commandCreated.add(h)
