@@ -8,6 +8,7 @@ import adsk.core
 
 from .fusion_register import load_config, save_config, library_path
 from .library import DEFAULT_PATH, OP2_WCS, WCS_LABELS, OP2_OFFSETS
+from . import config_file
 from . import defaults as qd
 
 CMD_ID = 'QuickStack_Settings'
@@ -33,6 +34,14 @@ class _Controller(object):
 
     def build(self):
         i = self.inputs
+        if self.cfg.get(config_file.UNREADABLE):
+            i.addTextBoxCommandInput('err', '', 'The settings file can\'t be read right now (another program may '
+                                                'have it open). Close this and try again in a moment.', 4, True)
+            self.cmd.isOKButtonVisible = False
+            return
+        if self.cfg.get(config_file.LOST):
+            i.addTextBoxCommandInput('lost', '', 'Your settings were damaged and need setting again. Check Where '
+                                                 'jobs are saved first: jobs are not saved until you click OK.', 3, True)
         # Every group starts closed: open the one you want to change.
         # 1. Where jobs go
         grp = i.addGroupCommandInput('g_jobs', 'Where jobs are saved')
@@ -190,6 +199,7 @@ class _Controller(object):
                 msgs.append('Using the library already in {}.'.format(self.new_lib_dir))
             self.cfg['library_path'] = target
         self._read_defaults()
+        self.cfg.pop(config_file.LOST, None)         # looked at and set again
         save_config(self.cfg)
         if self.inputs.itemById('offline_sync').value:
             from . import fusion_fixcache
@@ -211,9 +221,8 @@ class _Controller(object):
             save_config(self.cfg)
         if self.cfg.get('local_jobs'):
             if not self.cfg.get('local_folder'):
-                self.cfg['local_jobs'] = False
-                save_config(self.cfg)
-                msgs.append('Jobs on this computer is OFF: choose its folder first.')
+                msgs.append('✖ Jobs stay on this computer, but NO FOLDER is chosen: jobs won\'t be saved until '
+                            'you choose one.')
             else:
                 msgs.append('Jobs: on this computer, exported to ' + self.cfg['local_folder'])
         else:

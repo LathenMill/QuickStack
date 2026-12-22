@@ -815,7 +815,9 @@ def _repoint_wcs(setup, groups, notes):
         keep = box.expression if box is not None else None
         if _orient_to(setup, jo, notes, design.rootComponent, groups) and keep:
             try:
-                setup.parameters.itemByName('wcs_origin_boxPoint').expression = keep   # same side, new axes
+                box = setup.parameters.itemByName('wcs_origin_boxPoint')
+                if box.expression != keep:
+                    box.expression = keep                          # same side, new axes
             except Exception as ex:
                 notes.append('WCS box point not put back after the stack change: {}'.format(ex))
 
@@ -1044,14 +1046,15 @@ def _job_template(cam, setup, key, notes):
 
 
 def later_op(n, fixtures=None, machine_url=None, soft=False, kept=False, wcs=OP2_WCS_DEFAULT,
-             offset=None, offset_changed=False, axes=None, wcs_changed=False):
+             offset=None, offset_changed=False, axes=None, wcs_changed=False, turned=False):
     """What build_setups needs for OP n (n >= 2). axes: (x, z) of the part's pose in the job when
     it sits on a side rather than the plain flip (None for the flip). wcs_changed / offset_changed:
-    Orient's choice differs from the one saved with the job, so an existing setup gets it again."""
+    Orient's choice differs from the one saved with the job, so an existing setup gets it again.
+    turned: the kept stack sits turned another way in the job than before."""
     return {'n': n, 'key': qo.key(n), 'name': qo.name(n), 'fixtures': fixtures, 'machine_url': machine_url,
             'soft': soft, 'kept': kept, 'wcs': wcs,
             'offset': offset if offset is not None else qo.default_offset(n),
-            'offset_changed': offset_changed, 'axes': axes, 'wcs_changed': wcs_changed}
+            'offset_changed': offset_changed, 'axes': axes, 'wcs_changed': wcs_changed, 'turned': turned}
 
 
 def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixtures=None,
@@ -1179,6 +1182,9 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
                 _fixtures(setup, op['fixtures'], notes)
             elif op['kept']:
                 trail.step('setups: {} fixtures kept (stack unchanged)'.format(name))
+                if op.get('turned') and not op['wcs_changed']:
+                    # The WCS axes are the plate's: they turn with it (only ones QuickStack set).
+                    _repoint_wcs(setup, op['fixtures'], notes)
             else:
                 # Always give the setup its new stack: Fusion often keeps the old fixture list when
                 # asked to clear it (the log shows "left after release: 5"), and a setup left

@@ -64,6 +64,17 @@ class SeedTests(unittest.TestCase):
         self.assertTrue(N.check({'stack': 's1'}, {'Op 1': 2}, None, lambda p: True))
 
 
+class ShopTemplates(unittest.TestCase):
+    def test_parent_is_never_the_shops_default(self):
+        from qs.newfrom import shop_templates, PARENT
+        self.assertEqual(shop_templates({'op1': PARENT, 'op2': 'u2'}, {'op1': 'u1', 'op2': 'old'}),
+                         {'op1': 'u1', 'op2': 'u2'})
+        self.assertEqual(shop_templates({'op1': PARENT}, {'op1': PARENT}), {'op1': ''})
+        self.assertEqual(shop_templates({'op1': PARENT, 'op2': 'u'}), {'op1': '', 'op2': 'u'})
+        self.assertEqual(shop_templates({'op1': ''}, {'op1': 'u1'}), {'op1': ''})     # (none) picked
+        self.assertEqual(shop_templates(None), {})
+
+
 if __name__ == '__main__':
     unittest.main()
 

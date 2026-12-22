@@ -1,4 +1,4 @@
-# Installing QuickStack 0.43.2
+# Installing QuickStack 0.43.3
 
 ## 1. Install the add-in
 1. Unzip so the folder is at
@@ -21,7 +21,8 @@ Settings is in the **Set up** dropdown on the QUICKSTACK tab.
 - **Where the library is kept**: *In Fusion* (a hub folder every computer can reach), or on disk
   with **Choose disk folder…** (pick a synced OneDrive/SharePoint folder to share it). When two
   computers edit it, each save merges the other's changes in (if both changed the same entry, the
-  later save wins).
+  later save wins). A computer that joins a library already in Fusion keeps the shared version of any
+  entry both have; its own old library is saved next to the copy as a backup.
 
 ## 3. Build your library
 Every library entry points at a design in **your own** Fusion hub, so the library is built per

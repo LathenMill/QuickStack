@@ -14,7 +14,7 @@ import adsk.fusion
 
 from . import orient as om
 from . import names as nm
-from .library import Library, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
+from .library import Library, stack_signature, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
 from . import ops as qo
 from . import fusion_pictures, pictures
 from .fusion_register import library_path, open_library
@@ -61,7 +61,7 @@ def _vec(v):
 
 SRC_FILE = 'A file on my computer'
 KEEP_TPL = 'Keep the saved template (not found on this computer)'
-from .newfrom import PARENT_OPS  # noqa: E402
+from .newfrom import PARENT_OPS, shop_templates  # noqa: E402
 GRIP_CUT = 'Cut a dovetail (Prep op)'
 GRIP_EDGE = 'Flat stock on the dovetail edge'
 SRC_OPEN = 'The open design (a copy)'
@@ -280,6 +280,7 @@ def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_
             bf.name = 'Customer model'
         design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
         design.attributes.add(ATTR, 'export_fresh', '1')     # gets its own export file name
+        _mark_local(design)
         if seed:
             # New From Job: Orient takes its defaults from the parent; setups get its operations.
             design.attributes.add(ATTR, 'seed', json.dumps(seed))
@@ -363,6 +364,7 @@ def _job_in_place(app):
     design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
     design.attributes.add(ATTR, 'export_fresh', '1')
     design.attributes.add(ATTR, 'in_place', '1')
+    _mark_local(design)
     if stuck:
         ui.messageBox('These stayed where they were and are not part of the job:\n' + '\n'.join(stuck) +
                       '\n\nMove them into the Part component yourself if they belong to the part.',
@@ -532,7 +534,8 @@ class OrientController(object):
         from . import fusion_templates as ft
         from .fusion_register import load_config
         self.tpls = dict(ft.list_templates())                 # label -> url
-        want = dict(load_config().get('templates', {}))
+        # (0.35 to 0.43.2 could save "the parent job's operations" as the shop's choice: dropped here.)
+        want = shop_templates(load_config().get('templates'))
         want.update({k: v for k, v in ft.job_choices(self.design).items() if v})
         prep_file = load_config().get('prep_template')
 
@@ -1384,8 +1387,26 @@ class OrientController(object):
             old_w = json.loads(design.attributes.itemByName(ATTR, 'extra_widths').value)
         except Exception:
             old_w = {}
+        try:
+            old_sigs = json.loads(design.attributes.itemByName(ATTR, 'extra_sigs').value)
+        except Exception:
+            old_sigs = {}
         self.widths = {}
+        self.sigs = {}
+        self.turned = set()                   # kept stacks that now sit turned another way in the job
         setups = fusion_setup.has_setups(_app())
+
+        def problem_with(st, jaw, width):
+            """Why this stack can't hold this width, or None."""
+            if (self.lib.item(st.get('fixture')) or {}).get('kind') == nm.CHUCK:
+                return 'is a chuck stack; chuck support isn\'t finished yet.'
+            if nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
+                return 'has dovetail jaws; pick a flat or soft-jaw stack.'
+            try:
+                om.check_flat_clamp(width, self.lib.clamp_range(st))
+            except ValueError as ex:
+                return str(ex)
+            return None
 
         def label_of(key):
             return 'Prep' if key == 'prep' else qo.name(qo.number(key))
@@ -1416,12 +1437,45 @@ class OrientController(object):
             if same and jaw is not None and jaw['kind'] == nm.SOFT_JAW and \
                     not fusion_stack.jaws_are_copies(design, key):
                 same = False                           # linked jaws (older job): Soft Jaws can't re-cut them
+            sig = stack_signature(st, self.lib.item(st.get('fixture')))
+            soft = jaw is not None and jaw['kind'] == nm.SOFT_JAW
+            edited = same and old_sigs.get(key) is not None and old_sigs[key] != sig
+            if same and old_sigs.get(key) is None:
+                # Placed before 0.43.3: no record of how the stack was then. Laying it out again is
+                # what OP 1 does every time; cut soft jaws and two-vise stacks would lose their place
+                # (or be rebuilt), so those are kept and the user is told.
+                if soft or st.get('plate2'):
+                    notes.append('{0} stack "{1}": if you changed it in Stack since this job was built, that '
+                                 'change isn\'t in this job. To bring it in, Build once with {0} on (none), then '
+                                 'pick it again.'.format(label, st['name']))
+                else:
+                    edited = True
+            if edited and problem_with(st, jaw, width) is None:
+                # The stack was changed in Stack (position, rotation, jaws reversed, seat ...) or may
+                # have been: lay the same pieces out again.
+                try:
+                    before = _plate_dirs(design, key)
+                    if fusion_stack.reposition_stack(design, self.lib, st, width, 0.0, key=key, held=held):
+                        self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
+                        self.widths[key], self.sigs[key] = width, sig
+                        after = _plate_dirs(design, key)
+                        if before and after and any(abs(a - b) > 1e-4 for a, b in zip(before, after)):
+                            self.turned.add(key)
+                        notes.append('{} stack "{}" set as it is in the library now.{}'.format(
+                            label, st['name'], ' Run Soft Jaws again: the jaws moved.' if soft else ''))
+                        continue
+                except Exception as ex:
+                    trail.step('{} re-set after an edit failed ({}), rebuilding'.format(key, ex))
+            if edited:
+                same = False                           # rebuilt below, or left with the reason
             if same and old_w.get(key) is not None and abs(old_w[key] - width) > 1e-4:
                 # Same stack, different width (e.g. a wider block): lay the jaws out again in place.
                 try:
                     if fusion_stack.reposition_stack(design, self.lib, st, width, 0.0, key=key, held=held):
                         self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
-                        self.widths[key] = width
+                        self.widths[key], self.sigs[key] = width, sig
+                        if _turned(old_held[key], held):
+                            self.turned.add(key)
                         notes.append('{} stack "{}" re-set to the new width.'.format(label, st['name']))
                         continue
                 except Exception as ex:
@@ -1430,7 +1484,7 @@ class OrientController(object):
             if same and X.close(old_held[key], held, 1e-3):
                 trail.step('OK: {} stack kept (did not move)'.format(key))
                 self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
-                self.widths[key] = width
+                self.widths[key], self.sigs[key] = width, sig
                 notes.append('{} stack "{}" kept as it was.'.format(label, st['name']))
                 continue
             if same:
@@ -1438,23 +1492,16 @@ class OrientController(object):
                     delta = X.mul(held, X.inv(old_held[key]))
                     if fusion_stack.shift_stack(design, key, delta):
                         self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
-                        self.widths[key] = width
+                        self.widths[key], self.sigs[key] = width, sig
+                        if _turned(old_held[key], held):
+                            self.turned.add(key)
                         notes.append('{} stack "{}" moved with the {}.'.format(
                             label, st['name'], 'block' if key == 'prep' else 'part (soft jaws included)'))
                         continue
                 except Exception as ex:
                     trail.step('{} move failed ({}), rebuilding'.format(key, ex))
             # Check the new stack BEFORE taking the old one out.
-            problem = None
-            if (self.lib.item(st.get('fixture')) or {}).get('kind') == nm.CHUCK:
-                problem = 'is a chuck stack; chuck support isn\'t finished yet.'
-            elif nm.grip_of(jaw)['type'] == nm.GRIP_DOVETAIL:
-                problem = 'has dovetail jaws; pick a flat or soft-jaw stack.'
-            else:
-                try:
-                    om.check_flat_clamp(width, self.lib.clamp_range(st))
-                except ValueError as ex:
-                    problem = str(ex)
+            problem = problem_with(st, jaw, width)
             if problem:
                 left = ''
                 if group is not None:
@@ -1466,6 +1513,8 @@ class OrientController(object):
                         self.extra_placed[key] = self.lib.stacks.get(old_ids[key]) or {'id': old_ids[key]}
                     if key in old_w:
                         self.widths[key] = old_w[key]
+                    if key in old_sigs:
+                        self.sigs[key] = old_sigs[key]
                 notes.append('{} stack "{}" {}{}'.format(label, st['name'], problem, left))
                 continue
             if group is not None or fusion_stack._group(design, create=False, key=key) is not None:
@@ -1474,7 +1523,7 @@ class OrientController(object):
                 trail.step('OK: placing {} stack {}'.format(key, st['name']))
                 fusion_stack.place_stack(design, self.lib, st, width, 0.0, key=key, held=held)
                 self.extra_placed[key], self.held_frames[key] = st, held
-                self.widths[key] = width
+                self.widths[key], self.sigs[key] = width, sig
                 notes.append('{} stack "{}" placed.'.format(label, st['name']))
             except Exception as ex:
                 notes.append('{} stack "{}" not placed: {}'.format(label, st['name'], ex))
@@ -1484,6 +1533,7 @@ class OrientController(object):
         design.attributes.add(ATTR, 'extra_stacks', json.dumps(
             {k: v.get('id') for k, v in self.extra_placed.items()}))
         design.attributes.add(ATTR, 'extra_widths', json.dumps(self.widths))
+        design.attributes.add(ATTR, 'extra_sigs', json.dumps(self.sigs))
         _save(design, 'QuickStack: Prep / OP 2+ stacks')
         return ('\n' + '\n'.join(notes)) if notes else ''
 
@@ -1807,7 +1857,7 @@ class OrientController(object):
             choices = self._tpl_choices()
             ft.save_job_choices(design, choices)
             cfg = load_config()
-            cfg['templates'] = choices
+            cfg['templates'] = shop_templates(choices, cfg.get('templates'))
             save_config(cfg)
         except Exception as ex:
             trail.step('templates: choices not saved ({})'.format(ex))
@@ -1860,8 +1910,8 @@ class OrientController(object):
                 'QuickStack')
             return
         if stack_err:
-            _ui().messageBox('Part and stock are placed and saved, but the stack failed:\n\n'
-                             + stack_err + _retired_note(getattr(self, 'retired', [])), 'QuickStack')
+            _ui().messageBox('Part and stock are placed, but the stack failed:\n\n'
+                             + stack_err + '\n' + saved_where + _retired_note(getattr(self, 'retired', [])), 'QuickStack')
             return
 
         extra_note = self._place_extra_stacks(design, plan, dv) if moved and not stack_err else ''
@@ -1874,7 +1924,7 @@ class OrientController(object):
                       for n, k in self._later()]
 
         def finish():
-            setup_note = ''
+            setup_note, where = '', saved_where
             try:
                 from . import fusion_setup
                 fixtures = fusion_stack.workholding_occurrences(design)
@@ -1897,7 +1947,8 @@ class OrientController(object):
                         # X along): WCS axes from the job don't follow a re-posed stack.
                         wcs_changed=(saved_wcs is not None and op2_wcs(saved_wcs) != wcs) or
                         (self.built and qo.saved_signature(last_rec, k) != sig),
-                        axes=getattr(self, 'held_axes', {}).get(k)))
+                        axes=getattr(self, 'held_axes', {}).get(k),
+                        turned=k in getattr(self, 'turned', ())))
                 res = fusion_setup.build_setups(_app(), self.part, _top_occ(design, STOCK_NAME), fixtures,
                                                 dovetail=dv is not None,
                                                 machine_url=machine.get('fusion_machine', ''),
@@ -1934,7 +1985,7 @@ class OrientController(object):
                         '{}: {}'.format(k, n) for k, v in bad.items() for n in v)
                 trail.step('OK: hiding rigging, saving')
                 _hide_rigging(design)
-                _save(design, 'QuickStack: setups')
+                where = _save(design, 'QuickStack: setups')
                 trail.step('OK: done')
             except Exception as ex:
                 try:
@@ -1948,7 +1999,7 @@ class OrientController(object):
             _ui().messageBox('Stock {} × {} × {} on {}.{}{}{}'.format(
                 self._fmt(sx), self._fmt(sy), self._fmt(sz), machine['name'],
                 getattr(self, '_stock_how', '') + stack_note + extra_note, setup_note,
-                saved_where), 'QuickStack')
+                where), 'QuickStack')
 
         from . import fusion_setup as _fs
         if _fs.has_setups(_app()):
@@ -1966,6 +2017,22 @@ def _retired_note(retired):
     return ('\nOld {} stack(s) were hidden, not deleted: look for "Workholding ... (old N)" in the browser. '
             'Setups may still use them as fixtures. Only delete one once no setup lists its pieces as fixtures '
             '(check each setup\'s Fixture tab).'.format(', '.join(retired)))
+
+
+def _turned(old, new, tol=1e-4):
+    """Do two frames (4x4) differ in direction, not just place?"""
+    return any(abs(old[r][c] - new[r][c]) > tol for r in range(3) for c in range(3))
+
+
+def _plate_dirs(design, key):
+    """The X and Z directions, in the job, of the plate a placed stack sits on (None: no plate)."""
+    from . import fusion_setup, fusion_stack
+    try:
+        jo = fusion_setup.stack_base_origin(fusion_stack.workholding_occurrences(design, key))
+        a = jo.transform.asArray() if jo is not None else None
+        return [a[0], a[4], a[8], a[2], a[6], a[10]] if a else None
+    except Exception:
+        return None
 
 
 def _rows(mx):
@@ -2215,10 +2282,38 @@ def _jobs_folder(app):
 
 
 def local_jobs():
-    """Local folder for jobs when 'Keep jobs local' is on in Settings, else None."""
+    """Local folder for jobs when 'Keep jobs local' is on in Settings, else None. None does NOT mean
+    the cloud is fine: ask where_to_save for that."""
     from .fusion_register import load_config
     cfg = load_config()
     return cfg.get('local_folder') if cfg.get('local_jobs') and cfg.get('local_folder') else None
+
+
+LOCAL_ATTR = 'local_only'        # job made with 'On this computer (never the cloud)' on
+
+
+def where_to_save(design):
+    """config_file.where_jobs_go for this job: (LOCAL, folder), (CLOUD, None) or (BLOCKED, why)."""
+    from . import config_file
+    from .fusion_register import load_config
+    is_local = any(design.attributes.itemByName(ATTR, n) is not None for n in (LOCAL_ATTR, 'export_name'))
+    try:
+        in_cloud = design.parentDocument.dataFile is not None
+    except Exception:
+        in_cloud = False                             # never saved: no data file to ask about
+    return config_file.where_jobs_go(load_config(), is_local, in_cloud)
+
+
+def stays_local(design):
+    """Fixtures go into this job as copies, not cloud links (also when it isn't clear where it goes)."""
+    from . import config_file
+    return where_to_save(design)[0] != config_file.CLOUD
+
+
+def _mark_local(design):
+    """A new job remembers that it was made to stay on this computer."""
+    if local_jobs():
+        design.attributes.add(ATTR, LOCAL_ATTR, '1')
 
 
 def _job_name(design):
@@ -2235,8 +2330,12 @@ def _save(design, note):
         doc = design.parentDocument                  # this job, even if another one is showing
     except Exception:
         doc = app.activeDocument
-    folder = local_jobs()
-    if folder:
+    from . import config_file
+    where, folder = where_to_save(design)
+    if where == config_file.BLOCKED:
+        trail.step('Save: NOT saved: ' + folder)
+        return '\n⚠ NOT SAVED. {}\nThe job is built and still open.'.format(folder)
+    if where == config_file.LOCAL:
         # Never saved to the cloud: export the whole job as .f3d to the local folder, under a
         # name this job keeps, so two jobs with the same part name don't overwrite each other.
         from .names import safe_file_name
@@ -2285,9 +2384,13 @@ def _save(design, note):
     if doc.dataFile is None:
         name = _job_name(design)
         folder = _jobs_folder(app) or app.data.activeFolder or app.data.activeProject.rootFolder
-        doc.saveAs(name, folder, 'QuickStack job', '')
+        if doc.saveAs(name, folder, 'QuickStack job', '') is False:
+            trail.step('Save: saveAs refused')
+            return '\n⚠ NOT SAVED: Fusion refused to save "{}" in {}. Save it yourself.'.format(name, folder.name)
         return '\nSaved as "{}" in {}.'.format(name, folder.name)
-    doc.save(note)
+    if doc.save(note) is False:
+        trail.step('Save: save refused')
+        return '\n⚠ NOT SAVED: Fusion refused to save the job. Save it yourself.'
     return '\nSaved.'
 
 

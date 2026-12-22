@@ -21,6 +21,21 @@ CARRY = ('machine', 'machine_name', 'stack', 'stack_name', 'stack_prep', 'stock_
 
 PARENT_OPS = "Parent job's operations"
 
+PARENT = 'parent'      # saved template choice: use the parent job's operations
+
+
+def shop_templates(choices, saved=None):
+    """The template choices to remember for the next new job. "The parent job's operations" only means
+    something in the job made from that parent, so the shop's own choice stays for that setup."""
+    saved = saved or {}
+    out = {}
+    for key, val in (choices or {}).items():
+        if val == PARENT:
+            val = saved.get(key) if saved.get(key) != PARENT else ''
+        out[key] = val or ''
+    return out
+
+
 KEEP_ORIENTATION = "Keep the parent's"
 REPICK_ORIENTATION = 'Re-pick (mirrored or turned parts)'
 

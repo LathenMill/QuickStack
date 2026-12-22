@@ -1,2 +1,19 @@
 __pycache__/
 *.pyc
+
+# Shop and customer data: never in this (public) repo
+config.json
+config.damaged-*.json
+library.json
+QuickStack library*.json*
+hub-cache/
+fixture-cache/
+new-from-job/
+*.f3d
+*.f3z
+*.step
+*.stp
+*.STEP
+*.STP
+*.f3dhsm-template
+*.log

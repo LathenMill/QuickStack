@@ -21,11 +21,13 @@ import json
 import os
 import re
 import tempfile
+import time
 
 from . import names as nm
 from .orient import StockRule
 
 SCHEMA = 1
+READ_TRIES, READ_WAIT = 5, 0.2
 DEFAULT_PATH = os.path.join(os.path.expanduser('~'), 'Documents', 'QuickStack', 'library.json')
 
 
@@ -58,6 +60,37 @@ def merge_tables(base, ours, theirs):
                 th.pop(key, None)                         # we removed it
         merged[t] = th
     return merged, clashes
+
+
+def first_join_base(ours, theirs):
+    """The merge base for a computer joining a shared library for the first time. There's no record of
+    what this computer changed, so an entry both have counts as unchanged here (theirs is kept: this
+    computer's may be an old copy) and only entries they don't have are added. Returns
+    (base, ['table/key' both have but that differ])."""
+    base, differ = {}, []
+    for t in TABLES:
+        o, th = ours.get(t, {}), theirs.get(t, {})
+        base[t] = {k: v for k, v in o.items() if k in th}
+        differ += ['{}/{}'.format(t, k) for k in sorted(base[t]) if o[k] != th[k]]
+    return base, differ
+
+
+# What decides where a stack's pieces go. Not its name, notes or machine.
+_LAYOUT_KEYS = ('fixture', 'mount', 'adapter', 'plate', 'plate2', 'riser', 'jaws', 'offsets')
+
+
+def stack_signature(stack, holder=None):
+    """Text that changes when an edit to the stack (or how its vise moves) changes where its pieces
+    go. Saved with a job, so running Orient again sees that the stack was edited. holder: the
+    library entry of the stack's vise / fixture."""
+    def clean(v):
+        if isinstance(v, dict):                      # unset, empty and zero are the same thing
+            return {k: clean(x) for k, x in v.items() if clean(x) not in (None, '', False, 0, {})}
+        return round(float(v), 6) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+    out = clean({k: (stack or {}).get(k) for k in _LAYOUT_KEYS})
+    out['centering'] = bool((holder or {}).get('centering', True))
+    out['carriage'] = (holder or {}).get('carriage') or None
+    return json.dumps(out, sort_keys=True)
 
 
 # Where new setups put their WCS. OP 1's choice is the machine's; OP 2's is picked per job in Orient.
@@ -171,11 +204,8 @@ class Library(object):
         self.merged_clashes = []
         # Someone else (another computer on a shared drive) may have saved since we loaded:
         # merge their changes in instead of writing over them.
-        try:
-            with open(self.path, 'r', encoding='utf-8') as f:
-                now = json.load(f)
-        except (OSError, ValueError):
-            now = None
+        # If it can't be read it isn't written either: that would drop the others' changes.
+        now = self._read_now()
         base = getattr(self, '_base', None)
         if now is not None and base is not None:
             theirs = {t: now.get(t, {}) for t in TABLES}
@@ -188,6 +218,25 @@ class Library(object):
         self._base = copy.deepcopy(self._tables())
         for fn in self.after_save:
             fn(self.path)
+
+    def _read_now(self):
+        """The library file as it is on disk, or None when there isn't one. LibraryError when it's
+        there but can't be read (a sync program may hold it for a moment, so it's tried a few times)."""
+        for n in range(READ_TRIES):
+            try:
+                with open(self.path, 'r', encoding='utf-8') as f:
+                    now = json.load(f)
+                if not isinstance(now, dict):
+                    raise ValueError('not a library')
+                return now
+            except FileNotFoundError:
+                return None
+            except (OSError, ValueError) as ex:
+                if n == READ_TRIES - 1:
+                    raise LibraryError('Not saved: the library file can\'t be read right now, and saving over it '
+                                       'could lose someone else\'s changes. Try again in a moment.\n{}\n({})'.format(
+                                           self.path, ex))
+                time.sleep(READ_WAIT)
 
     def _unique_id(self, table, name, current=None):
         base = slug(name)
