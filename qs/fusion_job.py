@@ -14,7 +14,7 @@ import adsk.fusion
 
 from . import orient as om
 from . import names as nm
-from .library import Library, stack_signature, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
+from .library import Library, stack_signature, op1_wcs, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
 from . import ops as qo
 from . import fusion_pictures, pictures
 from .fusion_register import library_path, open_library
@@ -627,7 +627,7 @@ class OrientController(object):
             for wk in OP2_WCS:
                 wd.listItems.add(WCS_LABELS[wk], wk == saved_wcs)
             wd.tooltip = ('Where the {0} setup puts X0 Y0 Z0.\n'
-                          'Pallet Top Center: the FM_PlateMount of the plate the {0} stack sits on, with its '
+                          'Table Top Center: the FM_PlateMount of the plate the {0} stack sits on, with its '
                           'X, Y and Z (needs a {0} stack; without one Model Bottom Center is used).\n'
                           'Model Bottom Center: the center of the part\'s side that faces the spindle in {0} '
                           '(after the usual flip, OP 1\'s bottom).\n'
@@ -1593,6 +1593,12 @@ class OrientController(object):
         if clamp:
             lines.append('Jaws close on {} (vise range {:.1f}-{:.1f} mm, jaw position {})'.format(
                 self._fmt(dv.width if dv else sy), clamp[0] * 10, clamp[1] * 10, st['jaws']['position']))
+        m = self._machine()
+        if m and not self.built:                      # a built job's OP 1 keeps the WCS it has
+            from . import defaults as qd
+            lines.append('OP 1 WCS: {} ({})'.format(
+                WCS_LABELS[op1_wcs(m, qd.get(self.qs_cfg)['op1_wcs'])],
+                'set on this machine' if machine_wcs(m) else 'from Settings'))
         if msg:
             lines.append('⚠ ' + msg)
         if getattr(self, 'fit_error', None):
@@ -1923,6 +1929,8 @@ class OrientController(object):
                                          self._op_x_dir(k)))
                       for n, k in self._later()]
 
+        from . import defaults as qd
+
         def finish():
             setup_note, where = '', saved_where
             try:
@@ -1956,7 +1964,7 @@ class OrientController(object):
                                                 prep_machine_url=mach_url(placed['prep']) if 'prep' in placed else None,
                                                 op1_kept=getattr(self, 'op1_kept', False),
                                                 prep_kept=getattr(self, 'prep_kept', False),
-                                                op1_wcs=machine_wcs(machine),
+                                                op1_wcs=op1_wcs(machine, qd.get(self.qs_cfg)['op1_wcs']),
                                                 later=later, op_count=op_count)
                 if dv is not None and 'Prep' in res:
                     try:

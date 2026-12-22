@@ -1,4 +1,4 @@
-# Installing QuickStack 0.43.3
+# Installing QuickStack 0.44.0
 
 ## 1. Install the add-in
 1. Unzip so the folder is at
@@ -44,8 +44,8 @@ say Ready to save.
 ## 4. Run a job
 **New Job** > pick a STEP > orient it (face down or up, edge along X, turn/flip) > pick machine
 and stack > OK. You get the stock, the stack, and the setups (no toolpaths): **Prep** on dovetail stacks
-(dovetailed stock from the raw block, upside down), **Op 1** (part, stock, fixtures, WCS at the
-part's top centre) and **Op 2** (part flipped, stock from Op 1), saved to your jobs folder.
+(dovetailed stock from the raw block, upside down), **Op 1** (part, stock, fixtures, WCS from
+Settings > Defaults, the part's top centre to start with) and **Op 2** (part flipped, stock from Op 1), saved to your jobs folder.
 
 ## Notes
 - Library files live in a Fusion hub; inserting them needs the job in the same hub.

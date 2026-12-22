@@ -7,7 +7,7 @@ import traceback
 import adsk.core
 
 from .fusion_register import load_config, save_config, library_path
-from .library import DEFAULT_PATH, OP2_WCS, WCS_LABELS, OP2_OFFSETS
+from .library import DEFAULT_PATH, LibraryError, OP1_WCS, machine_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS
 from . import config_file
 from . import defaults as qd
 
@@ -118,12 +118,51 @@ class _Controller(object):
         heading('orient', 'Orient Part')
         drop('face_is', 'Face is', [(qd.FACE_DOWN, MODE_DOWN), (qd.FACE_UP, MODE_UP)], d['face_is'],
              'Orient Part: whether the face you pick sits down on the jaws or faces up to the spindle.')
+        drop('op1_wcs', 'OP 1 WCS', [(k, WCS_LABELS[k]) for k in OP1_WCS], d['op1_wcs'],
+             'Where new OP 1 setups put X0 Y0 Z0, on every machine that doesn\'t have its own choice in '
+             'Machine.\nModel Top Center: the part\'s box, top center.\nStock Top / Bottom Center: the stock.\n'
+             'Table Top Center: where the stack\'s bottom plate sits on the machine (FM_PlateMount).\n'
+             'Setups that already exist are not changed.')
+        self._own_wcs(g)
         drop('op2_wcs', 'OP 2 WCS', [(k, WCS_LABELS[k]) for k in OP2_WCS], d['op2_wcs'],
              'Orient Part: where the OP 2 setup puts X0 Y0 Z0.')
         drop('op2_offset', 'OP 2 offset', list(OP2_OFFSETS), d['op2_offset'],
              'Orient Part: work offset for OP 2. OP 1 is always G54.')
         drop('stock_mode', 'Stock mode', list(MODE_LABELS), d['stock_mode'],
              'Orient Part: how the stock is sized.')
+
+    def _own_wcs(self, g):
+        """Machines with their own OP 1 WCS don't follow the setting above: name them, with a box to
+        make them follow it."""
+        self.lib, own = None, []
+        try:
+            from .fusion_register import open_library
+            self.lib = open_library()
+            own = ['{} ({})'.format(m['name'], WCS_LABELS[machine_wcs(m)]) for m in self.lib.machine_list()
+                   if machine_wcs(m)]
+        except Exception:
+            pass                                      # Settings must open even when the library can't
+        if not own:
+            return
+        g.addTextBoxCommandInput('own_wcs', '', 'These machines have their own OP 1 WCS: ' + ', '.join(own), 3, True)
+        g.addBoolValueInput('own_wcs_reset', 'Use this OP 1 WCS on them too', True, '', False).tooltip = (
+            'Clears those machines\' own choice, so they follow OP 1 WCS above. The library is shared: this '
+            'changes them for everyone who uses it.')
+
+    def _reset_own_wcs(self):
+        box = self.inputs.itemById('own_wcs_reset')
+        if box is None or not box.value:
+            return None
+        names = []
+        for m in self.lib.machine_list():
+            if machine_wcs(m):
+                m['wcs'] = {'op1': None}
+                names.append(m['name'])
+        try:
+            self.lib.save()
+        except (LibraryError, OSError) as ex:
+            return '✖ Machines not changed: {}'.format(ex)
+        return 'OP 1 WCS now follows Settings on: ' + ', '.join(names)
 
     def _read_defaults(self):
         out = {}
@@ -201,6 +240,9 @@ class _Controller(object):
         self._read_defaults()
         self.cfg.pop(config_file.LOST, None)         # looked at and set again
         save_config(self.cfg)
+        note = self._reset_own_wcs()
+        if note:
+            msgs.append(note)
         if self.inputs.itemById('offline_sync').value:
             from . import fusion_fixcache
             fusion_fixcache.queue_sync()

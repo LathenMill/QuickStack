@@ -16,7 +16,7 @@ import adsk.cam
 from . import trail
 from . import names as nm
 from . import ops as qo
-from .library import (WCS_PALLET, WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, OP2_WCS_DEFAULT,
+from .library import (WCS_MODEL_TOP, WCS_PALLET, WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, OP2_WCS_DEFAULT,
                       OP1_OFFSET, OP2_OFFSET_DEFAULT, offset_label)
 
 
@@ -570,7 +570,7 @@ def _work_offset(setup, n, notes):
 
 def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None, part=None):
     """A new setup's WCS and Part Attach Point. Attach point: where the stack sits on the machine.
-    WCS by choice: Pallet Top Center (there too), Stock Top / Bottom Center (OP 1), or Model Bottom
+    WCS by choice: Table Top Center (there too), Model Top or Stock Top / Bottom Center (OP 1), or Model Bottom
     Center (OP 2, flip True: the face sitting down on the jaws). With a stack, the WCS axes are
     always its plate's. Pallet with no stack plate falls back to Stock Top Center on OP 1 and Model
     Bottom Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
@@ -582,14 +582,14 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None,
         _remember_pallet(design, setup.name, _attach_at(setup, jo, notes), ATTACH_ATTR)
     if choice == WCS_PALLET:
         if jo is None:
-            notes.append('WCS: no stack plate found for Pallet Top Center; {} used.'.format(
+            notes.append('WCS: no stack plate found for Table Top Center; {} used.'.format(
                 'Model Bottom Center' if flip else 'Stock Top Center'))
         elif _wcs_at(setup, jo, notes):
             _remember_pallet(design, setup.name, True)
             return
     _remember_pallet(design, setup.name, False)
     _remember_pallet(design, setup.name, False, AXES_ATTR)
-    origin = 'model' if flip else 'stock'
+    origin = 'model' if flip or choice == WCS_MODEL_TOP else 'stock'
     side = 'bottom' if (flip or choice == WCS_STOCK_BOTTOM) else 'top'
     # Axes: the stack plate's, so the stack sits the right way round on the machine (an OP 2
     # stack is turned over left over right: X reversed). No stack: the job's axes, flipped left

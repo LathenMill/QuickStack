@@ -93,16 +93,20 @@ def stack_signature(stack, holder=None):
     return json.dumps(out, sort_keys=True)
 
 
-# Where new setups put their WCS. OP 1's choice is the machine's; OP 2's is picked per job in Orient.
+# Where new setups put their WCS. OP 1: Settings > Defaults, unless the machine has its own choice.
+# OP 2's is picked per job in Orient.
+WCS_MODEL_TOP = 'model_top'        # the part's box, top center
 WCS_STOCK_TOP = 'stock_top'        # stock box, top center
 WCS_PALLET = 'pallet'              # where the stack sits on the machine: the plate's FM_PlateMount
 WCS_STOCK_BOTTOM = 'stock_bottom'  # stock box, bottom center
 WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2: the part's bottom (the face up after the flip), center
-WCS_LABELS = {WCS_STOCK_TOP: 'Stock Top Center',
-              WCS_PALLET: 'Pallet Top Center',
+WCS_LABELS = {WCS_MODEL_TOP: 'Model Top Center',
+              WCS_STOCK_TOP: 'Stock Top Center',
+              WCS_PALLET: 'Table Top Center',
               WCS_STOCK_BOTTOM: 'Stock Bottom Center',
               WCS_MODEL_BOTTOM: 'Model Bottom Center'}
-OP1_WCS = (WCS_STOCK_TOP, WCS_PALLET, WCS_STOCK_BOTTOM)
+OP1_WCS_DEFAULT = WCS_MODEL_TOP
+OP1_WCS = (WCS_MODEL_TOP, WCS_STOCK_TOP, WCS_PALLET, WCS_STOCK_BOTTOM)
 OP2_WCS = (WCS_PALLET, WCS_MODEL_BOTTOM)
 OP2_WCS_DEFAULT = WCS_PALLET
 WCS_SETUPS = ('op1',)
@@ -128,19 +132,25 @@ def offset_label(n):
 
 
 def clean_wcs(wcs):
-    """A machine's {'op1': choice}. Unknown or missing is Stock Top Center (machines saved by 0.40
-    with 'part' included); the old per-machine 'op2' is dropped, OP 2 is chosen per job now."""
+    """A machine's own {'op1': choice}, None when it uses the Settings default (unknown choices and
+    machines saved before 0.40 or with 0.40's 'part' included); the old per-machine 'op2' is
+    dropped, OP 2 is chosen per job now."""
     wcs = wcs if isinstance(wcs, dict) else {}
-    return {'op1': wcs.get('op1') if wcs.get('op1') in OP1_WCS else WCS_STOCK_TOP}
+    return {'op1': wcs.get('op1') if wcs.get('op1') in OP1_WCS else None}
 
 
-def machine_wcs(machine, setup_key='op1'):
-    """The OP 1 WCS choice a machine sets (Stock Top Center if none)."""
-    return clean_wcs((machine or {}).get('wcs'))['op1'] if setup_key == 'op1' else None
+def machine_wcs(machine):
+    """The OP 1 WCS a machine sets for itself, or None: it uses the Settings default."""
+    return clean_wcs((machine or {}).get('wcs'))['op1']
+
+
+def op1_wcs(machine, default=None):
+    """Where new OP 1 setups on this machine put their WCS: its own choice, else the Settings default."""
+    return machine_wcs(machine) or (default if default in OP1_WCS else OP1_WCS_DEFAULT)
 
 
 def op2_wcs(choice):
-    """A job's OP 2 WCS choice, Pallet Top Center when unset or unknown."""
+    """A job's OP 2 WCS choice, Table Top Center when unset or unknown."""
     return choice if choice in OP2_WCS else OP2_WCS_DEFAULT
 
 

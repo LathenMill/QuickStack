@@ -1,4 +1,4 @@
-"""Machine WCS setting (Part top center / Pallet top center) and finding where a stack sits."""
+"""Machine WCS setting (Settings default or its own) and finding where a stack sits."""
 import json
 import os
 import tempfile
@@ -14,24 +14,31 @@ class MachineWcs(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(), 'lib.json')
         self.lib = Library(self.path)
 
-    def test_default_is_stock_top_center(self):
+    def test_new_machine_uses_the_settings_default(self):
         m = self.lib.save_machine('HMC')
-        self.assertEqual(m['wcs'], {'op1': L.WCS_STOCK_TOP})
-        self.assertEqual(L.machine_wcs(m), L.WCS_STOCK_TOP)
+        self.assertEqual(m['wcs'], {'op1': None})
+        self.assertIsNone(L.machine_wcs(m))
+        self.assertEqual(L.op1_wcs(m, L.WCS_PALLET), L.WCS_PALLET)
+        self.assertEqual(L.op1_wcs(m, L.WCS_STOCK_TOP), L.WCS_STOCK_TOP)
 
-    def test_old_machines_read_as_stock_top(self):
+    def test_built_in_default_is_the_part_top(self):
+        self.assertEqual(L.op1_wcs(None), L.WCS_MODEL_TOP)
+        self.assertEqual(L.op1_wcs({}, 'junk'), L.WCS_MODEL_TOP)
+
+    def test_a_machines_own_choice_wins(self):
+        for k in L.OP1_WCS:
+            self.assertEqual(L.op1_wcs({'wcs': {'op1': k}}, L.WCS_PALLET), k)
+
+    def test_machines_saved_before_the_choice_use_the_default(self):
         old = {'id': 'mam', 'name': 'MAM', 'plates': [], 'stock': {}, 'fusion_machine': '', 'notes': ''}
-        self.assertEqual(L.machine_wcs(old), L.WCS_STOCK_TOP)
-        self.assertEqual(L.machine_wcs(None), L.WCS_STOCK_TOP)
-        v040 = dict(old, wcs={'op1': 'part', 'op2': 'pallet'})           # saved by 0.40
-        self.assertEqual(L.machine_wcs(v040), L.WCS_STOCK_TOP)
-        self.assertEqual(L.clean_wcs(v040['wcs']), {'op1': L.WCS_STOCK_TOP})
+        self.assertIsNone(L.machine_wcs(old))
+        self.assertIsNone(L.machine_wcs(dict(old, wcs={'op1': 'part', 'op2': 'pallet'})))    # saved by 0.40
         self.assertEqual(L.machine_wcs(dict(old, wcs={'op1': 'pallet', 'op2': 'part'})), L.WCS_PALLET)
 
     def test_op1_choices_and_labels(self):
         self.assertEqual([L.WCS_LABELS[k] for k in L.OP1_WCS],
-                         ['Stock Top Center', 'Pallet Top Center', 'Stock Bottom Center'])
-        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], ['Pallet Top Center', 'Model Bottom Center'])
+                         ['Model Top Center', 'Stock Top Center', 'Table Top Center', 'Stock Bottom Center'])
+        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], ['Table Top Center', 'Model Bottom Center'])
 
     def test_saved_and_reloaded(self):
         self.lib.save_machine('MAM 42V', wcs={'op1': L.WCS_STOCK_BOTTOM})
@@ -45,7 +52,7 @@ class MachineWcs(unittest.TestCase):
     def test_unknown_or_op2_only_choice_falls_back(self):
         for bad in ('somewhere', L.WCS_MODEL_BOTTOM):         # Model Bottom Center is OP 2 only
             self.assertEqual(self.lib.save_machine('X' + bad, wcs={'op1': bad})['wcs'],
-                             {'op1': L.WCS_STOCK_TOP})
+                             {'op1': None})
 
     def test_rename_keeps_wcs(self):
         self.lib.save_machine('MAM', wcs={'op1': L.WCS_PALLET})

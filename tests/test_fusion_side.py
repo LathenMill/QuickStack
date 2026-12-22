@@ -198,6 +198,42 @@ class FusionSide(unittest.TestCase):
         self.assertEqual(done, [])                        # cut soft jaws keep their place
         self.assertIn('if you changed it in Stack', notes)
 
+    # ------------------------------------------------------------ OP 1 WCS
+
+    def test_op1_wcs_box_point(self):
+        from qs import library as L
+        for choice, want in ((L.WCS_MODEL_TOP, ('model', 'top')), (L.WCS_STOCK_TOP, ('stock', 'top')),
+                             (L.WCS_STOCK_BOTTOM, ('stock', 'bottom'))):
+            with mock.patch.object(self.U, '_origin_box') as box, mock.patch.object(self.U, '_wcs'):
+                self.U._place_wcs(MagicMock(), choice, None, False, [], None)
+            self.assertEqual(box.call_args[0][1:3], want)
+        jo = object()
+        with mock.patch.object(self.U, 'stack_base_origin', return_value=jo), mock.patch.object(self.U, '_attach_at'), \
+                mock.patch.object(self.U, '_wcs_at', return_value=True) as at, mock.patch.object(self.U, '_origin_box') as box:
+            self.U._place_wcs(MagicMock(), L.WCS_PALLET, [1], False, [], None)
+        self.assertIs(at.call_args[0][1], jo)
+        self.assertFalse(box.called)
+
+    def settings(self, machines, reset):
+        import importlib
+        F = importlib.import_module('qs.fusion_settings')
+        c = object.__new__(F._Controller)
+        c.lib = MagicMock()
+        c.lib.machine_list.return_value = machines
+        c.inputs = MagicMock()
+        c.inputs.itemById.return_value = types.SimpleNamespace(value=reset)
+        return c, c._reset_own_wcs()
+
+    def test_settings_resets_machines_only_when_ticked(self):
+        ms = [{'name': 'DVF 1', 'wcs': {'op1': 'stock_top'}}, {'name': 'DVF 2', 'wcs': {'op1': None}}]
+        c, note = self.settings(ms, False)
+        self.assertIsNone(note)
+        self.assertFalse(c.lib.save.called)
+        c, note = self.settings(ms, True)
+        self.assertTrue(note.endswith('DVF 1'))
+        self.assertEqual(ms[0]['wcs'], {'op1': None})
+        self.assertTrue(c.lib.save.called)
+
     # ------------------------------------------------------------ Fusion library
 
     def test_unreadable_copy_is_not_merged_as_empty(self):
