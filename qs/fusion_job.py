@@ -2342,12 +2342,39 @@ def _can_resize(design, plan, dv):
     return False
 
 
+def _square_outline(sk):
+    """Hold the box stock outline square: its sides horizontal / vertical. The API's rectangle comes
+    without those constraints, so a big size change (part re-oriented) let Fusion twist it. Also adds
+    them to jobs made before this, even with the outline already twisted: which sides are horizontal
+    is read from the StockX dimension, not from how they lie. True when the outline is fully held."""
+    if sk.isFullyConstrained:
+        return True
+    sides = [l for l in sk.sketchCurves.sketchLines if not l.isConstruction]
+    horiz = adsk.fusion.DimensionOrientations.HorizontalDimensionOrientation
+    ends = next(({d.entityOne.entityToken, d.entityTwo.entityToken} for d in sk.sketchDimensions
+                 if getattr(d, 'orientation', None) == horiz), None)
+    first = next((k for k, l in enumerate(sides)
+                  if {l.startSketchPoint.entityToken, l.endSketchPoint.entityToken} == ends), None)
+    if len(sides) != 4 or first is None:
+        return False
+    cons = sk.geometricConstraints
+    held = {c.line.entityToken for c in cons
+            if isinstance(c, (adsk.fusion.HorizontalConstraint, adsk.fusion.VerticalConstraint))}
+    for k, l in enumerate(sides):                               # the sides run round the rectangle
+        if sk.isFullyConstrained:
+            break
+        if l.entityToken not in held:
+            (cons.addHorizontal if (k - first) % 2 == 0 else cons.addVertical)(l)
+    return sk.isFullyConstrained
+
+
 def _resize_stock(design, plan, dv):
     """Resize the existing Stock body in place: same body, so setups and toolpath picks on the
     stock survive. Returns False (caller rebuilds) when the shape changed, the stock isn't
     sitting at the origin, or the new size didn't take."""
     occ = _top_occ(design, STOCK_NAME)
     if occ is None or not _matrix_close(occ.transform2, adsk.core.Matrix3D.create()):
+        trail.step('stock resize: the stock is not at the origin')
         return False
     comp = occ.component
     sketches = {sk.name: sk for sk in comp.sketches}
@@ -2366,6 +2393,8 @@ def _resize_stock(design, plan, dv):
             return False
     else:
         return False                                            # solids are always re-copied
+    if shape == 'box' and dv is None and not _square_outline(sk):
+        trail.step('stock resize: could not add the horizontal / vertical constraints to the stock outline')
     design.isComputeDeferred = True
     try:
         _set_param(design, 'StockX', sx, 'QuickStack stock length (machine X)')
@@ -2377,6 +2406,7 @@ def _resize_stock(design, plan, dv):
             lines = sk.sketchCurves.sketchLines
             pts = dv.profile(sz)
             if lines.count != len(pts):
+                trail.step('stock resize: the dovetail section has {} lines, not {}'.format(lines.count, len(pts)))
                 return False
             for k in range(lines.count):                        # line k starts at profile vertex k
                 spt = lines.item(k).startSketchPoint
@@ -2393,6 +2423,7 @@ def _resize_stock(design, plan, dv):
                 cur = circle.centerSketchPoint.geometry
                 circle.centerSketchPoint.move(adsk.core.Vector3D.create(tgt.x - cur.x, tgt.y - cur.y, 0))
     except Exception:
+        trail.step('stock resize: changing the sketch failed\n' + traceback.format_exc())
         return False
     finally:
         design.isComputeDeferred = False
@@ -2401,8 +2432,11 @@ def _resize_stock(design, plan, dv):
         bb = comp.bRepBodies.item(0).boundingBox
         got = (bb.maxPoint.x - bb.minPoint.x, bb.maxPoint.y - bb.minPoint.y, bb.maxPoint.z - bb.minPoint.z)
     except Exception:
+        trail.step('stock resize: no stock body to measure\n' + traceback.format_exc())
         return False
     if any(abs(g - w) > 1e-3 for g, w in zip(got, (sx, sy, sz))):
+        trail.step('stock resize: came out {} cm, wanted {} cm'.format(
+            ' x '.join('{:.4f}'.format(v) for v in got), ' x '.join('{:.4f}'.format(v) for v in (sx, sy, sz))))
         return False
     occ.isGrounded = True
     return True
@@ -2510,6 +2544,7 @@ def _build_box_stock(design, size, dv=None):
     diag = lines.addByTwoPoints(lo, hi)
     diag.isConstruction = True
     sk.geometricConstraints.addMidPoint(sk.originPoint, diag)
+    _square_outline(sk)
 
     ext = comp.features.extrudeFeatures.addSimple(
         sk.profiles.item(0), adsk.core.ValueInput.createByString('StockZ'),
