@@ -207,6 +207,10 @@ class FusionSide(unittest.TestCase):
             with mock.patch.object(self.U, '_origin_box') as box, mock.patch.object(self.U, '_wcs'):
                 self.U._place_wcs(MagicMock(), choice, None, False, [], None)
             self.assertEqual(box.call_args[0][1:3], want)
+        for choice, side in ((L.WCS_MODEL_TOP, 'top'), (L.WCS_MODEL_BOTTOM, 'bottom'), (L.WCS_PALLET, 'top')):
+            with mock.patch.object(self.U, '_origin_box') as box, mock.patch.object(self.U, '_wcs'):   # OP 2, no stack
+                self.U._place_wcs(MagicMock(), choice, None, True, [], None)
+            self.assertEqual(box.call_args[0][1:3], ('model', side))
         jo = object()
         with mock.patch.object(self.U, 'stack_base_origin', return_value=jo), mock.patch.object(self.U, '_attach_at'), \
                 mock.patch.object(self.U, '_wcs_at', return_value=True) as at, mock.patch.object(self.U, '_origin_box') as box:

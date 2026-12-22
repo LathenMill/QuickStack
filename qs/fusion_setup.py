@@ -570,10 +570,11 @@ def _work_offset(setup, n, notes):
 
 def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None, part=None):
     """A new setup's WCS and Part Attach Point. Attach point: where the stack sits on the machine.
-    WCS by choice: Table Top Center (there too), Model Top or Stock Top / Bottom Center (OP 1), or Model Bottom
-    Center (OP 2, flip True: the face sitting down on the jaws). With a stack, the WCS axes are
-    always its plate's. Pallet with no stack plate falls back to Stock Top Center on OP 1 and Model
-    Bottom Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
+    WCS by choice: Table Top Center (there too), Model Top Center (the part's side toward the
+    spindle in that op), Stock Top / Bottom Center (OP 1), or Model Bottom Center (OP 2 jobs that
+    already have it: the side down on the jaws). flip: OP 2 and later. With a stack, the WCS axes
+    are always its plate's. Table Top with no stack plate falls back to Stock Top Center on OP 1
+    and Model Top Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
     (not the plain flip), used when there's no stack plate. A stack or part that isn't square to
     the job (a picked angled face) takes its WCS axes from its own faces (part: the Part
     occurrence, for that case)."""
@@ -583,18 +584,18 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None,
     if choice == WCS_PALLET:
         if jo is None:
             notes.append('WCS: no stack plate found for Table Top Center; {} used.'.format(
-                'Model Bottom Center' if flip else 'Stock Top Center'))
+                'Model Top Center' if flip else 'Stock Top Center'))
         elif _wcs_at(setup, jo, notes):
             _remember_pallet(design, setup.name, True)
             return
     _remember_pallet(design, setup.name, False)
     _remember_pallet(design, setup.name, False, AXES_ATTR)
     origin = 'model' if flip or choice == WCS_MODEL_TOP else 'stock'
-    side = 'bottom' if (flip or choice == WCS_STOCK_BOTTOM) else 'top'
+    side = 'bottom' if choice in (WCS_MODEL_BOTTOM, WCS_STOCK_BOTTOM) else 'top'
     # Axes: the stack plate's, so the stack sits the right way round on the machine (an OP 2
     # stack is turned over left over right: X reversed). No stack: the job's axes, flipped left
     # over right for OP 2. The box point is picked after the axes, so it's in the WCS's own frame:
-    # OP 2's 'bottom' is the face sitting down on the jaws.
+    # OP 2's 'top' is the face toward the spindle (OP 1's bottom), 'bottom' the one on the jaws.
     if jo is not None and _orient_to(setup, jo, notes, design.rootComponent if design else None, groups):
         _remember_pallet(design, setup.name, True, AXES_ATTR)
     elif flip and axes is not None and _orient_axes(setup, axes[0], axes[1], notes, root,

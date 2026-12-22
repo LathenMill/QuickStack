@@ -38,7 +38,9 @@ class MachineWcs(unittest.TestCase):
     def test_op1_choices_and_labels(self):
         self.assertEqual([L.WCS_LABELS[k] for k in L.OP1_WCS],
                          ['Model Top Center', 'Stock Top Center', 'Table Top Center', 'Stock Bottom Center'])
-        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], ['Table Top Center', 'Model Bottom Center'])
+        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], ['Table Top Center', 'Model Top Center'])
+        self.assertEqual(L.op2_wcs_choices(L.WCS_PALLET), L.OP2_WCS)
+        self.assertIn(L.WCS_MODEL_BOTTOM, L.op2_wcs_choices(L.WCS_MODEL_BOTTOM))      # already chosen: kept
 
     def test_saved_and_reloaded(self):
         self.lib.save_machine('MAM 42V', wcs={'op1': L.WCS_STOCK_BOTTOM})
@@ -66,7 +68,8 @@ class JobOp2Wcs(unittest.TestCase):
         self.assertEqual(L.op2_wcs(L.WCS_STOCK_TOP), L.WCS_PALLET)     # OP 1 only
 
     def test_kept(self):
-        self.assertEqual(L.op2_wcs(L.WCS_MODEL_BOTTOM), L.WCS_MODEL_BOTTOM)
+        self.assertEqual(L.op2_wcs(L.WCS_MODEL_BOTTOM), L.WCS_MODEL_BOTTOM)     # jobs from 0.41 to 0.44.0
+        self.assertEqual(L.op2_wcs(L.WCS_MODEL_TOP), L.WCS_MODEL_TOP)
         self.assertEqual(L.op2_wcs(L.WCS_PALLET), L.WCS_PALLET)
 
     def test_new_from_job_carries_it(self):

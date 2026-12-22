@@ -7,7 +7,7 @@ import traceback
 import adsk.core
 
 from .fusion_register import load_config, save_config, library_path
-from .library import DEFAULT_PATH, LibraryError, OP1_WCS, machine_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS
+from .library import DEFAULT_PATH, LibraryError, OP1_WCS, machine_wcs, op2_wcs_choices, WCS_LABELS, OP2_OFFSETS
 from . import config_file
 from . import defaults as qd
 
@@ -124,8 +124,10 @@ class _Controller(object):
              'Table Top Center: where the stack\'s bottom plate sits on the machine (FM_PlateMount).\n'
              'Setups that already exist are not changed.')
         self._own_wcs(g)
-        drop('op2_wcs', 'OP 2 WCS', [(k, WCS_LABELS[k]) for k in OP2_WCS], d['op2_wcs'],
-             'Orient Part: where the OP 2 setup puts X0 Y0 Z0.')
+        drop('op2_wcs', 'OP 2 WCS', [(k, WCS_LABELS[k]) for k in op2_wcs_choices(d['op2_wcs'])], d['op2_wcs'],
+             'Orient Part: where the OP 2 setup puts X0 Y0 Z0.\nTable Top Center: where the stack\'s bottom '
+             'plate sits on the machine.\nModel Top Center: the center of the part\'s side that faces the '
+             'spindle in OP 2.')
         drop('op2_offset', 'OP 2 offset', list(OP2_OFFSETS), d['op2_offset'],
              'Orient Part: work offset for OP 2. OP 1 is always G54.')
         drop('stock_mode', 'Stock mode', list(MODE_LABELS), d['stock_mode'],

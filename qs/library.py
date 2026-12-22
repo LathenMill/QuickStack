@@ -95,11 +95,12 @@ def stack_signature(stack, holder=None):
 
 # Where new setups put their WCS. OP 1: Settings > Defaults, unless the machine has its own choice.
 # OP 2's is picked per job in Orient.
+# 'Top' is always the side toward the spindle in that op, 'bottom' the side down on the jaws.
 WCS_MODEL_TOP = 'model_top'        # the part's box, top center
 WCS_STOCK_TOP = 'stock_top'        # stock box, top center
 WCS_PALLET = 'pallet'              # where the stack sits on the machine: the plate's FM_PlateMount
 WCS_STOCK_BOTTOM = 'stock_bottom'  # stock box, bottom center
-WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2: the part's bottom (the face up after the flip), center
+WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2, 0.41 to 0.44.0: the part's side down on the jaws, center
 WCS_LABELS = {WCS_MODEL_TOP: 'Model Top Center',
               WCS_STOCK_TOP: 'Stock Top Center',
               WCS_PALLET: 'Table Top Center',
@@ -107,7 +108,7 @@ WCS_LABELS = {WCS_MODEL_TOP: 'Model Top Center',
               WCS_MODEL_BOTTOM: 'Model Bottom Center'}
 OP1_WCS_DEFAULT = WCS_MODEL_TOP
 OP1_WCS = (WCS_MODEL_TOP, WCS_STOCK_TOP, WCS_PALLET, WCS_STOCK_BOTTOM)
-OP2_WCS = (WCS_PALLET, WCS_MODEL_BOTTOM)
+OP2_WCS = (WCS_PALLET, WCS_MODEL_TOP)      # Model Bottom Center: only where it's already chosen
 OP2_WCS_DEFAULT = WCS_PALLET
 WCS_SETUPS = ('op1',)
 
@@ -151,7 +152,13 @@ def op1_wcs(machine, default=None):
 
 def op2_wcs(choice):
     """A job's OP 2 WCS choice, Table Top Center when unset or unknown."""
-    return choice if choice in OP2_WCS else OP2_WCS_DEFAULT
+    return choice if choice in OP2_WCS + (WCS_MODEL_BOTTOM,) else OP2_WCS_DEFAULT
+
+
+def op2_wcs_choices(current=None):
+    """What OP 2's WCS list offers. Model Bottom Center isn't offered any more, but a job or setting
+    that has it keeps showing it, so its WCS never changes without being told to."""
+    return OP2_WCS + ((WCS_MODEL_BOTTOM,) if current == WCS_MODEL_BOTTOM else ())
 
 
 def _now():

@@ -14,7 +14,7 @@ import adsk.fusion
 
 from . import orient as om
 from . import names as nm
-from .library import Library, stack_signature, op1_wcs, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
+from .library import Library, stack_signature, op1_wcs, machine_wcs, op2_wcs, op2_wcs_choices, WCS_LABELS, OP2_OFFSETS, op2_offset
 from . import ops as qo
 from . import fusion_pictures, pictures
 from .fusion_register import library_path, open_library
@@ -624,12 +624,12 @@ class OrientController(object):
                           'make the jaws grip its other two sides; 180° turns it end for end.')
             wd = i.addDropDownCommandInput(k + '_wcs', 'WCS', dd)
             saved_wcs = qd.op_start(n, 'wcs', self.last_rec, self.built, self.qs_cfg)
-            for wk in OP2_WCS:
+            for wk in op2_wcs_choices(saved_wcs):
                 wd.listItems.add(WCS_LABELS[wk], wk == saved_wcs)
             wd.tooltip = ('Where the {0} setup puts X0 Y0 Z0.\n'
                           'Table Top Center: the FM_PlateMount of the plate the {0} stack sits on, with its '
-                          'X, Y and Z (needs a {0} stack; without one Model Bottom Center is used).\n'
-                          'Model Bottom Center: the center of the part\'s side that faces the spindle in {0} '
+                          'X, Y and Z (needs a {0} stack; without one Model Top Center is used).\n'
+                          'Model Top Center: the center of the part\'s side that faces the spindle in {0} '
                           '(after the usual flip, OP 1\'s bottom).\n'
                           'Set when the {0} setup is made, and again whenever you change it here (until then a '
                           'WCS you set by hand in the setup is kept).'.format(qo.name(n)))
@@ -853,7 +853,7 @@ class OrientController(object):
     def _op_wcs(self, key):
         inp = self.inputs.itemById(key + '_wcs')
         item = inp.selectedItem if inp else None
-        return op2_wcs(next((k for k in OP2_WCS if item is not None and WCS_LABELS[k] == item.name), None))
+        return op2_wcs(next((k for k, lab in WCS_LABELS.items() if item is not None and lab == item.name), None))
 
     def _op_offset(self, key):
         inp = self.inputs.itemById(key + '_offset')
