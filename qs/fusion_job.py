@@ -167,9 +167,11 @@ def _source_bodies(design):
     return out
 
 
-def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_path=None):
+def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_path=None, attributes=()):
     """seed / job_name / part_path: from New From Job (the parent's settings, the name the user typed,
-    and the part file already picked in its dialog)."""
+    and the part file already picked in its dialog) or another add-in (fusion_api). attributes:
+    (group, name, text) another add-in keeps on the job; they're there before the job is first saved.
+    True when the job was made and Orient Part opened; otherwise the user has been told why not."""
     app, ui = _app(), _ui()
     try:
         lib = open_library()
@@ -286,8 +288,11 @@ def _new_job(source, panel_file, templates=None, seed=None, job_name=None, part_
         if templates:
             from . import fusion_templates
             fusion_templates.save_job_choices(design, templates)
+        for group, attr_name, text in attributes:
+            design.attributes.add(group, attr_name, text)
         app.activeViewport.fit()
         ui.commandDefinitions.itemById(ORIENT_CMD).execute()
+        return True
     except Exception:
         ui.messageBox('New Job failed:\n' + traceback.format_exc(), 'QuickStack')
 

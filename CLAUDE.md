@@ -16,6 +16,7 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   newfrom, config_file, defaults, trail): pure Python, no `adsk`. Put the logic here so it can be unit tested.
 - `qs/fusion_*.py`: the commands and dialogs (Fusion API). Not covered by the unit tests, so keep
   them thin and check them in Fusion.
+- `fusion_api.py`: what other add-ins may call (`stacks`, `new_job`). Don't rename or take away anything there.
 - `names.py` owns every FM_ name and `validate()`; `rig.py` turns Rig picks into frames;
   `xform.py` (`layout`, `layout_stack`) places a stack; `library.py` is library.json.
 - `tests/`: unittest. `tools/`: `make_icons.py`, and `RigFixture/`, the old standalone script with

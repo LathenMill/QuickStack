@@ -7,6 +7,7 @@ as a new job (no "same stack as last time", nothing kept from a previous build).
 import uuid
 
 from . import ops as qo
+from . import orient as om
 
 # Parent setup name -> template slot (same keys as the per-setup template choices).
 SETUP_KEYS = (('Prep', 'prep'), ('OP 1', 'op1'), ('OP2 Softjaws', 'softjaw')) + tuple(
@@ -56,6 +57,24 @@ def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None, 
                 seed['dv_pct'] = pct
         except (TypeError, ValueError, IndexError, ZeroDivisionError):
             pass
+    return seed
+
+
+def start_seed(stack=None, machine=None, stock_cm=None, seed_id=None):
+    """The seed for a job another add-in starts (fusion_api): the stack picked there and the size of
+    the stock on hand, (X, Y, Z) in cm as it sits in OP 1. None when it picked neither. There is no
+    parent, so nothing else is set and Orient starts the rest as for any new job."""
+    if stack is None and stock_cm is None:
+        return None
+    seed = {'id': seed_id or uuid.uuid4().hex[:12], 'op_count': 1, 'ops': {}, 'repick': {}}
+    if stack is not None:
+        seed.update(machine=stack['machine'], machine_name=(machine or {}).get('name'),
+                    stack=stack['id'], stack_name=stack['name'])
+    if stock_cm is not None:
+        size = [float(v) for v in stock_cm]
+        if len(size) != 3 or not all(0 < v < float('inf') for v in size):
+            raise ValueError('The stock needs three sizes above zero: X, Y and Z.')
+        seed['stock_spec'] = {'mode': om.MODE_FIX_BOX, 'values': dict(zip(om.FIXED_KEYS[om.MODE_FIX_BOX], size))}
     return seed
 
 
