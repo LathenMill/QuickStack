@@ -28,6 +28,7 @@ class App(object):
     def __init__(self, offline):
         self.isOffLine = offline
         self.boxes = []
+        self.measureManager = None                     # these jobs have no part to measure
         self.userInterface = types.SimpleNamespace(
             activeCommand='SelectCommand', messageBox=lambda text, *rest: self.boxes.append(text))
 
@@ -258,7 +259,7 @@ class OldStackStays(StandIn):
             self.orient(same_stack=True)
         self.assertEqual(calls, ['placed_pieces', 'unjoint_stock'])
 
-    def later_op(self):
+    def later_op(self, saved=None):
         job = importlib.import_module('qs.fusion_job')
         c = object.__new__(job.OrientController)
         c.lib, c.retired, c._last_o, c.last_rec, c.built = library(), [], None, {}, False
@@ -267,7 +268,10 @@ class OldStackStays(StandIn):
         c._op_pose, c._op_turn, c._op_x_dir = lambda k: job.qo.POSE_TOP, lambda k: 0, lambda k: None
         c._extra_stack = lambda k: VISE_STACK if k == 'op2' else None
         design = mock.MagicMock()
-        design.attributes.itemByName.side_effect = lambda g, n: types.SimpleNamespace(value='{}')
+        design.attributes.itemByName.side_effect = \
+            lambda g, n: types.SimpleNamespace(value=json.dumps((saved or {}).get(n, {})))
+        design.attributes.add.side_effect = lambda g, n, value: self.saved.__setitem__(n, json.loads(value))
+        self.saved = {}
         group = lambda d, create=True, key='op1': mock.MagicMock() if key == 'op2' else None
         with mock.patch.object(self.fs, '_group', side_effect=group), mock.patch.object(job, '_save'), \
                 mock.patch('qs.fusion_setup.has_setups', return_value=True):
@@ -281,6 +285,21 @@ class OldStackStays(StandIn):
         self.assertIn('OP 2 stack "New stack" can\'t be placed. "Vise" isn\'t saved. The old one was left in place.',
                       note)
 
+    def test_later_op_does_not_say_in_place_after_a_move_that_failed(self):
+        far = [[1, 0, 0, 50], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        for width, tried in ((1.0, 'reposition_stack'), (5.0, 'shift_stack')):       # new width / same width
+            self.fusion(True)
+            fail = RuntimeError('did not stay put')
+            calls = self.stacks('"Vise" isn\'t saved.', reposition_stack=fail, shift_stack=fail, pieces_match=True)
+            note = self.later_op({'extra_stacks': {'op2': 's1'}, 'held_frames': {'op2': far},
+                                  'extra_widths': {'op2': width}})
+            self.assertIn(tried, calls)
+            self.assertEqual(calls[-1], 'stack_problem')
+            self.assertNotIn('left in place', note)
+            self.assertIn('Undo', note)
+            self.assertEqual(self.saved['extra_stacks'], {'op2': 's1'})
+            self.assertEqual((self.saved['held_frames'], self.saved['extra_widths']), ({}, {}))
+
     def test_later_op_is_replaced_when_the_fixtures_are_there(self):
         self.fusion(True)
         calls = self.stacks(None, place_stack=None)
@@ -290,7 +309,8 @@ class OldStackStays(StandIn):
     def soft_jaws(self):
         sj = importlib.import_module('qs.fusion_softjaw')
         c = object.__new__(sj._Controller)
-        c.design, c.lib, c.stack, c.held = mock.MagicMock(), library(), VISE_STACK, None
+        c.design, c.lib, c.stack = mock.MagicMock(), library(), VISE_STACK
+        c.held = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
         c.inputs = mock.MagicMock()
         c.inputs.itemById.return_value.value = 1.0
         with mock.patch.object(sj, '_measured_held', return_value=None), mock.patch.object(sj.trail, 'start'), \
