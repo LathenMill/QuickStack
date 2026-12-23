@@ -1419,7 +1419,8 @@ def build_softjaw_setup(design):
     """Create the OP2 Softjaws setup (after OP 2 in the list) for cutting the jaws: model = the
     cut soft jaws, stock = their box, WCS = model box top center, fixtures = the rest of the
     OP 2 stack, machine = OP 2's, toolpaths from the template picked in New Job. An existing
-    one is left as it is, except that toolpaths it never had are generated. Returns notes."""
+    one is left as it is, except that toolpaths it never had are generated (not while an old OP 2
+    stack is still in the job: the setup may be on its jaws). Returns notes."""
     from . import fusion_stack, fusion_templates as ft
     from .fusion_register import load_config
     app = adsk.core.Application.get()
@@ -1429,6 +1430,11 @@ def build_softjaw_setup(design):
         return ['OP2 Softjaws: could not open Manufacture.']
     kept = find_setup(cam, ft.SOFTJAW_SETUP)
     if kept is not None:
+        if fusion_stack.has_retired(design, 'op2'):
+            # Its model may still be the old, hidden jaws: toolpaths on those look fine and are wrong.
+            return ['OP2 Softjaws setup kept, no toolpaths generated: an old OP 2 stack is still in this job '
+                    '("Workholding Op2 (old N)", hidden). Check that the setup\'s model is the new jaws, re-pick '
+                    'it if not, then right-click OP2 Softjaws > Generate.']
         missing = []
         _missing_toolpaths(kept, design, 'softjaw', missing)
         if missing and not ft.has_toolpaths(kept):

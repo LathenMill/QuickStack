@@ -63,5 +63,32 @@ class PrepToolpaths(FusionStandIn):
         self.assertIn('Check their picks', notes)
 
 
+class SoftJawToolpaths(FusionStandIn):
+    def kept(self, *groups):
+        """Soft Jaws run again on a job that has its OP2 Softjaws setup, with these stacks in the job."""
+        fs, ft = self.load('fusion_setup'), self.load('fusion_templates')
+
+        def occ(group):
+            o = mock.MagicMock()
+            o.attributes.itemByName.side_effect = lambda g, n: types.SimpleNamespace(value=group) if group else None
+            return o
+        design = mock.MagicMock()
+        design.rootComponent.occurrences = [occ(g) for g in groups]
+        with mock.patch.object(fs, '_cam'), mock.patch.object(fs, 'find_setup'), \
+                mock.patch.object(ft, 'has_toolpaths', return_value=False), \
+                mock.patch.object(ft, 'queue_missing', return_value=['they generate after']) as queued:
+            notes = fs.build_softjaw_setup(design)
+        return queued.called, ' '.join(notes)
+
+    def test_generated_when_the_jaws_are_the_same(self):
+        self.assertEqual(self.kept(None, 'op1', 'op1_old1', 'op2')[0], True)
+
+    def test_not_generated_while_the_old_jaws_are_in_the_job(self):
+        queued, notes = self.kept(None, 'op1', 'op2_old1', 'op2')
+        self.assertFalse(queued)
+        self.assertIn('no toolpaths generated', notes)
+        self.assertIn('model is the new jaws', notes)
+
+
 if __name__ == '__main__':
     unittest.main()
