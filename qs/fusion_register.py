@@ -137,8 +137,10 @@ def configuration_table(design):
 
 
 def jaw_reach(design):
-    """The jaw's bolt-to-gripping-face distances and how far its bodies stick out (reach.measure),
-    from the file's top-level joint origins and visible bodies. None when it can't be measured."""
+    """(distances, problem): the jaw's bolt-to-gripping-face distances and how far its bodies stick out
+    (reach.measure), from the file's top-level joint origins and visible bodies. Distances are None,
+    and problem says what to do, when any of it can't be measured: without the bodies, a jaw that
+    sticks out past its gripping face would seem to close further than it can."""
     root = design.rootComponent
     frames = {}
     for jo in root.jointOrigins:
@@ -148,8 +150,8 @@ def jaw_reach(design):
         except Exception:
             pass
     bolt = nm.find(list(frames), nm.BOLT)
-    if bolt is None:
-        return None
+    if bolt is None or nm.find(list(frames), nm.GRIP) is None:
+        return None, 'Could not measure this jaw: it needs FM_Bolt and FM_Grip at the top level of the file.'
     b = frames[bolt]
     x, y, o = ([b[r][c] for r in range(3)] for c in (0, 1, 3))
     along, across = adsk.core.Vector3D.create(*x), adsk.core.Vector3D.create(*y)
@@ -157,15 +159,18 @@ def jaw_reach(design):
     ends = []
     for body in list(root.bRepBodies) + [q for occ in root.allOccurrences if occ.isLightBulbOn
                                          for q in occ.bRepBodies]:
+        if not (body.isSolid and body.isVisible):
+            continue
         try:
-            if body.isSolid and body.isVisible:
-                box = mm.getOrientedBoundingBox(body, along, across)
-                c = box.centerPoint
-                mid = (c.x - o[0]) * x[0] + (c.y - o[1]) * x[1] + (c.z - o[2]) * x[2]
-                ends += [mid - box.length / 2.0, mid + box.length / 2.0]
+            box = mm.getOrientedBoundingBox(body, along, across)
+            c = box.centerPoint
         except Exception:
-            pass
-    return RE.measure(frames, (min(ends), max(ends)) if ends else None)
+            return None, 'Could not measure this jaw: Fusion can\'t measure its body "{}".'.format(body.name)
+        mid = (c.x - o[0]) * x[0] + (c.y - o[1]) * x[1] + (c.z - o[2]) * x[2]
+        ends += [mid - box.length / 2.0, mid + box.length / 2.0]
+    if not ends:
+        return None, 'Could not measure this jaw: its bodies are hidden. Show them, then click Register again.'
+    return RE.measure(frames, (min(ends), max(ends))), None
 
 
 # ------------------------------------------------------------------ command
@@ -268,9 +273,10 @@ def _build(cmd):
     _fit_rows(inputs.addTextBoxCommandInput('lib', 'Library', library_path(), 2, True), library_path())
 
     cmd.setDialogInitialSize(420, 520)
+    reach, reach_problem = jaw_reach(design)
     state = {'fm_keys': fm_keys, 'design': design, 'doc': doc, 'carriages': state_carriages, 'lib': lib,
              'carriage_keys': carriage_keys, 'urn': doc.dataFile.id if doc.dataFile else None,
-             'reach': jaw_reach(design), 'range_jaws': {}, 'range_type': None,
+             'reach': reach, 'reach_problem': reach_problem, 'range_jaws': {}, 'range_type': None,
              'existing': existing is not None}
 
     on_change = _Changed(state)
@@ -409,7 +415,7 @@ def _problems(inputs, state):
         except ValueError as ex:
             errs.append(str(ex))
     if kind in nm.JAWS and not state['reach']:
-        warns.append('Could not measure this jaw, so its own clamping range can\'t be worked out.')
+        warns.append(state['reach_problem'] + ' Until then its own clamping range can\'t be worked out.')
     loose = loose_occurrences(design)
     if loose:
         errs.append('Not grounded (would stay behind when the fixture moves): ' + ', '.join(loose))

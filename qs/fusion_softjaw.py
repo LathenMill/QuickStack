@@ -148,6 +148,24 @@ def _main_face_z(bodies, s):
     return z
 
 
+def _width_across(design, held):
+    """The part's size across the OP 2 jaws (the hold's Y), or None without a part."""
+    x, y = ([held[r][c] for r in range(3)] for c in (0, 1))
+    mm = adsk.core.Application.get().measureManager
+    ends = []
+    for b in _part_bodies(design):
+        try:
+            box = mm.getOrientedBoundingBox(b, adsk.core.Vector3D.create(*y), adsk.core.Vector3D.create(*x))
+            c, half = box.centerPoint, box.length / 2.0
+        except Exception:                             # as _z_range: the plain box instead
+            lo, hi = b.boundingBox.minPoint, b.boundingBox.maxPoint
+            c = adsk.core.Point3D.create((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, (lo.z + hi.z) / 2.0)
+            half = (abs(y[0]) * (hi.x - lo.x) + abs(y[1]) * (hi.y - lo.y) + abs(y[2]) * (hi.z - lo.z)) / 2.0
+        mid = c.x * y[0] + c.y * y[1] + c.z * y[2]
+        ends += [mid - half, mid + half]
+    return max(ends) - min(ends) if ends else None
+
+
 def _measured_held(design, held):
     """The recorded OP 2 hold, moved onto the part where it really is: centred on its outline
     and at its top face (OP 2's bottom). Orientation stays as recorded."""
@@ -676,10 +694,15 @@ class _Controller(object):
         opening, slices = i.itemById('opening').value, i.itemById('slices').value
         rest = i.itemById('rest').selectedItem.name
         um = self.design.unitsManager
-        err, _ = SJ.check_gap(opening, clamp=self.lib.clamp_range(self.stack),
-                              fmt=lambda cm: um.formatInternalValue(cm, um.defaultLengthUnits, True))
-        if err or opening <= 0:
-            _ui().messageBox('Nothing was cut. ' + (err or 'Enter a jaw gap bigger than 0.'), 'QuickStack Soft Jaws')
+        err, gap_warning = 'Enter a jaw gap bigger than 0.', None
+        if opening > 0:
+            range_note = self.lib.range_note(self.stack)
+            err, gap_warning = SJ.check_gap(opening, _width_across(self.design, self.held),
+                                            self.lib.clamp_range(self.stack), auto=False,
+                                            unsure=range_note is not None,
+                                            fmt=lambda cm: um.formatInternalValue(cm, um.defaultLengthUnits, True))
+        if err:
+            _ui().messageBox('Nothing was cut. ' + err[0].upper() + err[1:], 'QuickStack Soft Jaws')
             return
         trail.start('Soft Jaws')
         held = _measured_held(self.design, self.held)
@@ -754,6 +777,10 @@ class _Controller(object):
                                                     fillet, corner_cl, blank=blank)
         replaced = any(n.startswith(_REPLACED) for n in notes)
         notes = [n for n in notes if not n.startswith(_REPLACED)]
+        if gap_warning:
+            notes.append(gap_warning)
+            if range_note:
+                notes.append(range_note)
 
         job = _job(self.design)
         job['softjaw'] = {'depth_cm': depth, 'rest': rest, 'tool_cm': tool, 'opening_cm': opening,
