@@ -1361,14 +1361,21 @@ class _Attach(adsk.core.CustomEventHandler):
                     continue
                 trail.step('setups: attaching fixtures to {} (after the command)'.format(name))
                 notes = []
-                _fixtures(setup, occs, notes)
-                _repoint_wcs(setup, occs, notes)
+                try:
+                    _fixtures(setup, occs, notes)
+                    _repoint_wcs(setup, occs, notes)
+                except Exception as ex:            # the other setups still get theirs
+                    clear_api_error(cam)
+                    trail.step('setups: {} fixtures failed ({})'.format(name, ex))
+                    notes.append('Fixtures not attached: {}'.format(ex))
                 problems += ['{}: {}'.format(name, n) for n in notes]
             trail.step('setups: fixtures attached')
             from .fusion_job import _save
             _save(design, 'QuickStack: fixtures attached')
         except Exception as ex:
-            problems.append(str(ex))
+            clear_api_error()
+            problems += ['{}: Fixtures not attached.'.format(p[0]) for p in _pending] + [str(ex)]
+            _pending[:] = []                       # no event is coming for these, and _last waits for them
         if problems:
             app.userInterface.messageBox('Fixtures not attached to every setup. Pick them in the setup '
                                          '(Fixture tab) if needed:\n\n' + '\n'.join(problems), 'QuickStack')
