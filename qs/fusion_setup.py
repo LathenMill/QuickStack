@@ -1036,9 +1036,12 @@ def _job_template(cam, setup, key, notes):
             return
         url = ft.job_choices(active_design()).get(key)
         if url and url != ft.PARENT and ft.apply(cam, setup, url, False, notes):
-            # Not generated from QuickStack: generating from the API crashed Fusion on OP2 Softjaws
-            # and is untested here. One click for the user.
-            notes.append('Template toolpaths added to {}: right-click it > Generate.'.format(setup.name))
+            # Never generated inside the command (that crashed Fusion on OP2 Softjaws). With
+            # Settings > Defaults > Toolpaths on Yes, they're generated after the dialog closes.
+            gen = ft.generate_on()
+            notes.append(ft.added_note(setup.name, gen))
+            if gen:
+                ft.queue_generate(setup.name)
     except Exception as ex:
         notes.append('Template not applied: {}'.format(ex))
 
@@ -1208,6 +1211,7 @@ _pending = []
 _attach_handlers = []
 _IN_COMMAND = [True]
 _calls = []
+_last = []          # run after _calls and the fixtures (toolpath generation)
 _RETRIES = [0]
 
 
@@ -1223,6 +1227,16 @@ def queue_call(fn):
     """Run fn() after the current command has closed (outside it, changes to existing setups
     behave like a normal edit)."""
     _calls.append((fn, _doc_token()))
+    try:
+        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
+    except Exception:
+        pass
+
+
+def queue_last(fn):
+    """Run fn() after the current command has closed, once the other queued calls and fixture
+    attachments are done (so toolpaths are generated with the setups complete)."""
+    _last.append((fn, _doc_token()))
     try:
         adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
     except Exception:
@@ -1276,7 +1290,7 @@ def _wait_idle(tries=300):
 
 class _Attach(adsk.core.CustomEventHandler):
     def notify(self, args):
-        if not _pending and not _calls:
+        if not _pending and not _calls and not _last:
             return
         _wait_idle()
         app = adsk.core.Application.get()
@@ -1300,8 +1314,9 @@ class _Attach(adsk.core.CustomEventHandler):
             return
         _RETRIES[0] = 0
         here = _doc_token()
-        skipped = [c for c in _calls if c[1] != here] + [p for p in _pending if p[2] != here]
+        skipped = [c for c in _calls + _last if c[1] != here] + [p for p in _pending if p[2] != here]
         _calls[:] = [c for c in _calls if c[1] == here]
+        _last[:] = [c for c in _last if c[1] == here]
         _pending[:] = [p for p in _pending if p[2] == here]
         if skipped:
             app.userInterface.messageBox('You switched to another document before QuickStack finished '
@@ -1318,8 +1333,20 @@ class _Attach(adsk.core.CustomEventHandler):
                                              + traceback.format_exc(), 'QuickStack')
             finally:
                 _IN_COMMAND[0] = True
-        if not _pending:
-            return
+        if _pending:
+            self._attach(app)
+        if _pending or _calls:
+            return                  # a call queued more work: its event runs the last calls after it
+        while _last:
+            fn, _ = _last.pop(0)
+            try:
+                fn()
+            except Exception:
+                import traceback
+                app.userInterface.messageBox('QuickStack failed after the dialog closed:\n'
+                                             + traceback.format_exc(), 'QuickStack')
+
+    def _attach(self, app):
         problems = []
         try:
             from . import fusion_stack
@@ -1334,14 +1361,21 @@ class _Attach(adsk.core.CustomEventHandler):
                     continue
                 trail.step('setups: attaching fixtures to {} (after the command)'.format(name))
                 notes = []
-                _fixtures(setup, occs, notes)
-                _repoint_wcs(setup, occs, notes)
+                try:
+                    _fixtures(setup, occs, notes)
+                    _repoint_wcs(setup, occs, notes)
+                except Exception as ex:            # the other setups still get theirs
+                    clear_api_error(cam)
+                    trail.step('setups: {} fixtures failed ({})'.format(name, ex))
+                    notes.append('Fixtures not attached: {}'.format(ex))
                 problems += ['{}: {}'.format(name, n) for n in notes]
             trail.step('setups: fixtures attached')
             from .fusion_job import _save
             _save(design, 'QuickStack: fixtures attached')
         except Exception as ex:
-            problems.append(str(ex))
+            clear_api_error()
+            problems += ['{}: Fixtures not attached.'.format(p[0]) for p in _pending] + [str(ex)]
+            _pending[:] = []                       # no event is coming for these, and _last waits for them
         if problems:
             app.userInterface.messageBox('Fixtures not attached to every setup. Pick them in the setup '
                                          '(Fixture tab) if needed:\n\n' + '\n'.join(problems), 'QuickStack')
@@ -1423,9 +1457,12 @@ def build_softjaw_setup(design):
     if url == ft.PARENT:
         url = None
     if url:
-        # Not generated here: generating this setup's toolpaths from QuickStack has crashed
-        # Fusion twice. One click for the user (right-click the setup > Generate).
+        # Not generated here: generating this setup's toolpaths inside Soft Jaws has crashed
+        # Fusion twice. With Settings > Defaults > Toolpaths on Yes, after the dialog closes.
         if ft.apply(cam, setup, url, False, notes):
-            notes.append('Toolpaths added but not generated: right-click OP2 Softjaws > Generate.')
+            gen = ft.generate_on()
+            notes.append(ft.added_note(ft.SOFTJAW_SETUP, gen))
+            if gen:
+                ft.queue_generate(ft.SOFTJAW_SETUP)
     trail.step('softjaw setup: done')
     return notes
