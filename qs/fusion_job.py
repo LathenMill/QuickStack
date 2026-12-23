@@ -62,6 +62,7 @@ def _vec(v):
 
 SRC_FILE = 'A file on my computer'
 KEEP_TPL = 'Keep the saved template (not found on this computer)'
+from . import newfrom  # noqa: E402
 from .newfrom import PARENT_OPS  # noqa: E402
 GRIP_CUT = 'Cut a dovetail (Prep op)'
 GRIP_EDGE = 'Flat stock on the dovetail edge'
@@ -1858,7 +1859,7 @@ class OrientController(object):
                 job[key] = val
         if 'softjaw' not in job:                  # New From Job: the parent's Soft Jaws settings
             try:
-                sj = json.loads(design.attributes.itemByName(ATTR, 'seed').value).get('softjaw')
+                sj = newfrom.soft_jaw_settings(json.loads(design.attributes.itemByName(ATTR, 'seed').value))
                 if sj:
                     job['softjaw'] = sj
             except Exception:

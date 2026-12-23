@@ -233,6 +233,13 @@ class JawGapTests(unittest.TestCase):
         self.assertIn('under each side', warn)
         self.assertIsNotNone(S.check_gap(0.1, None, self.KSC3_A)[0])        # Soft Jaws: range only
 
+    def test_check_only_offers_0_where_0_works(self):
+        for gap, width in ((0.1, 2.413), (2.54, 2.413)):
+            self.assertIn('0 to let QuickStack pick it', S.check_gap(gap, width, self.KSC3_A)[0])
+            err = S.check_gap(gap, width, self.KSC3_A, auto=False)[0]
+            self.assertNotIn('QuickStack', err)
+            self.assertTrue(err.endswith(('in that range.', 'smaller gap.')), err)
+
     def test_start_gap(self):
         self.assertEqual(S.start_gap({'op2_gap': 1.5, 'op2_gap_set': True}, 'op2', True), 1.5)
         self.assertIsNone(S.start_gap({'op2_gap': 1.5, 'op2_gap_set': False}, 'op2', True))
