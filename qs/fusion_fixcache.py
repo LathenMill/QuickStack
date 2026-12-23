@@ -1,6 +1,7 @@
 """Offline copies of the library fixtures: each fixture's solid bodies (.smt) and FM_ joint
-origins (meta.json), on this computer. Filled whenever a fixture is used online, or all at once
-from Settings, so stacks can be placed with Fusion offline."""
+origins (meta.json), on this computer. Filled whenever a fixture is copied online (previews, soft
+jaws, jobs on this computer; not linked fixtures), or all at once from Settings, so stacks can be
+placed with Fusion offline."""
 
 import json
 import os
@@ -107,11 +108,19 @@ def load(urn):
     return bodies, m.get('frames', {})
 
 
-def offline():
+def has_copy(urn):
+    """Is there a whole offline copy of this fixture here? Looks at the files only, so it's quick."""
+    bodies = (meta(urn) or {}).get('bodies') or []
     try:
-        return bool(adsk.core.Application.get().isOffline)
-    except Exception:
+        return bool(bodies) and all(os.path.getsize(os.path.join(_dir(urn), b['file'])) > 0 for b in bodies)
+    except (OSError, KeyError, TypeError):
         return False
+
+
+def offline():
+    """Is Fusion offline? No try/except here on purpose: this once read a misspelled name
+    (isOffline) inside one, and so always answered "online". Callers show the error."""
+    return bool(adsk.core.Application.get().isOffLine)      # capital L
 
 
 # ---- "Save fixtures for offline": runs after the Settings command closes (opening files
@@ -182,10 +191,10 @@ class _Sync(adsk.core.CustomEventHandler):
     def notify(self, args):
         ui = adsk.core.Application.get().userInterface
         _wait_idle()
-        if offline():
-            ui.messageBox('Fusion is offline. Go online, then save the fixtures for offline.', 'QuickStack')
-            return
         try:
+            if offline():
+                ui.messageBox('Fusion is offline. Go online, then save the fixtures for offline.', 'QuickStack')
+                return
             saved, already, failed = sync_all()
             msg = ['Fixtures saved for offline use: {} new or updated, {} already up to date.'.format(saved, already)]
             if failed:

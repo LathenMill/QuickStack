@@ -74,8 +74,8 @@ class _Controller(object):
         g.addBoolValueInput('offline_sync', 'Save fixtures for offline', True, '', False)
         g.addTextBoxCommandInput('offline_note', '', 'Saves a copy of every library fixture on this computer '
                                                      'when you click OK (needs Fusion online). Offline, '
-                                                     'stacks are built from these copies. Fixtures you use '
-                                                     'online are saved automatically.', 3, True)
+                                                     'stacks are built from these copies. Do it again '
+                                                     'after adding or changing a fixture.', 3, True)
         self.cmd.setDialogInitialSize(460, 640)
 
     def _build_defaults(self, i):
