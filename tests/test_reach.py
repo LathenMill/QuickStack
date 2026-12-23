@@ -53,9 +53,8 @@ class ClampRangeTests(unittest.TestCase):
         self.vise('urn:hard')
 
     def jaw(self, urn, name, kind, frames, ends=None, measured=True):
-        kw = {'cut_opening_cm': 2.54} if kind == nm.SOFT_JAW else {}
         self.lib.register(urn, name, kind, list(frames), jaw_interface='KSC3',
-                          reach=RE.measure(frames, ends) if measured else None, **kw)
+                          reach=RE.measure(frames, ends) if measured else None)
 
     def vise(self, range_jaw, ranges=RANGES):
         return self.lib.register('urn:ksc', 'KSC3 Base', nm.VISE, VISE, jaw_interface='KSC3', carriage='urn:car',

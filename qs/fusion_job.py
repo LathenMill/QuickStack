@@ -16,6 +16,7 @@ from . import orient as om
 from . import names as nm
 from .library import Library, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
 from . import ops as qo
+from . import softjaw as sjaw
 from . import fusion_pictures, pictures
 from .fusion_register import library_path, open_library
 from . import trail
@@ -61,6 +62,7 @@ def _vec(v):
 
 SRC_FILE = 'A file on my computer'
 KEEP_TPL = 'Keep the saved template (not found on this computer)'
+from . import newfrom  # noqa: E402
 from .newfrom import PARENT_OPS  # noqa: E402
 GRIP_CUT = 'Cut a dovetail (Prep op)'
 GRIP_EDGE = 'Flat stock on the dovetail edge'
@@ -588,7 +590,19 @@ class OrientController(object):
             fusion_pictures.add_input(i, 'pic_' + k)
             tpl_dd(k, 'Template')
             if n == 2:
-                tpl_dd('softjaw', 'Soft jaw')
+                tpl_dd('softjaw', 'Jaw cut').tooltip = (
+                    'Toolpath template for cutting the soft jaws themselves, not the part. Used in the '
+                    'OP2 Softjaws setup that the Soft Jaws command makes.\n'
+                    'The Template above is for machining the part in OP 2. An existing setup is not changed.')
+            start = sjaw.start_gap(self.last_rec, k, self.built)
+            jg = i.addValueInput(k + '_gap', 'Jaw gap', units, adsk.core.ValueInput.createByReal(start or 0.0))
+            jg.tooltip = ('How far apart the soft jaws sit in {} when the pocket is cut.\n'
+                          'QuickStack starts it at about half the part\'s size across the jaws, inside what the '
+                          'vise opens to in this jaw position, and it follows the part. Type your own to keep '
+                          'it; type 0 to go back.\n'
+                          'It must be smaller than the part, so there is jaw left to cut into.'.format(qo.name(n)))
+            if start:
+                self._manual.add(k + '_gap')
             pd = i.addDropDownCommandInput(k + '_pose', 'Sits on', dd)
             saved_pose = qo.pose(self.last_rec.get(k + '_pose'))
             for pk, label in qo.POSES:
@@ -934,6 +948,42 @@ class OrientController(object):
                 out.append('{}: {}.'.format(qo.name(n), ex))
         return out
 
+    def _check_gaps(self, o, lo, hi):
+        """Jaw gap of each op on soft jaws: filled in from the part unless the user typed one. Fills
+        self.gaps ({key: cm}, read by _place_extra_stacks) and self.gap_warnings; returns what
+        stops Build."""
+        self.gaps, self.gap_warnings = {}, []
+        errors = []
+        step = 0.127 if 'in' in self.um.defaultLengthUnits or 'ft' in self.um.defaultLengthUnits else 0.1
+        for n, k in self._later():
+            st = self._extra_stack(k)
+            if not _soft_stack(self.lib, st):
+                continue
+            pose = self._op_pose(k)
+            try:
+                if pose == qo.POSE_FACE or self._op_x_dir(k) is not None:
+                    width = self._measured_pose(k, o, lo)[4]
+                else:
+                    width = qo.held_pose(lo, hi, pose, self._op_turn(k))[4]
+            except ValueError:
+                continue                               # no face picked yet: _op_problems says so
+            clamp = self.lib.clamp_range(st)
+            inp = self.inputs.itemById(k + '_gap')
+            if k + '_gap' not in self._manual or inp.value <= 0:
+                gap = sjaw.auto_gap(width, clamp, step)
+                self._filled[k + '_gap'] = gap
+                if abs(inp.value - gap) > 1e-9:
+                    inp.value = gap
+            else:
+                gap = inp.value
+            self.gaps[k] = gap
+            err, warn = sjaw.check_gap(gap, width, clamp, self._fmt)
+            if err:
+                errors.append('{}: {}'.format(qo.name(n), err))
+            if warn:
+                self.gap_warnings.append('{}: {}'.format(qo.name(n), warn))
+        return errors
+
     def _op_turn(self, key):
         """Turn, as quarter turns (0-3)."""
         inp = self.inputs.itemById(key + '_turn')
@@ -956,6 +1006,7 @@ class OrientController(object):
             i.itemById(k + '_xkeep').isVisible = on and self._saved_x_dir(k) is not None and \
                 not i.itemById(k + '_xedge').selectionCount
             i.itemById('tpl_' + k).isVisible = on and self._extra_stack(k) is not None
+            i.itemById(k + '_gap').isVisible = on and _soft_stack(self.lib, self._extra_stack(k))
         i.itemById('tpl_softjaw').isVisible = count >= 2 and _soft_stack(self.lib, self._extra_stack('op2'))
         self._pictures()
 
@@ -1312,7 +1363,7 @@ class OrientController(object):
                 except ValueError:
                     dv = None
         self.op_error = None
-        problems = self._op_problems(o)
+        problems = self._op_problems(o) + self._check_gaps(o, lo, hi)
         if problems:
             self.op_error = ' '.join(problems)
             if strict:
@@ -1384,6 +1435,9 @@ class OrientController(object):
             old_w = json.loads(design.attributes.itemByName(ATTR, 'extra_widths').value)
         except Exception:
             old_w = {}
+        cut_at = (self.last_rec.get('softjaw') or {}).get('opening_cm')
+        if self.built and cut_at and 'op2_gap' not in self.last_rec:
+            old_w['op2'] = cut_at          # older job: Soft Jaws moved the jaws without saving it here
         self.widths = {}
         setups = fusion_setup.has_setups(_app())
 
@@ -1408,8 +1462,8 @@ class OrientController(object):
             st, width, held = wanted[key]
             jaw = self.lib.item(st['jaws']['urn']) if st.get('jaws') else None
             if jaw is not None and jaw['kind'] == nm.SOFT_JAW:
-                # Soft jaws sit at their cut opening; the pocket (Soft Jaws button) holds the part.
-                width = jaw.get('cut_opening_cm') or width
+                # Soft jaws sit at the job's Jaw gap; the pocket (Soft Jaws button) holds the part.
+                width = self.gaps.get(key) or width
             same = group is not None and old_ids.get(key) == st.get('id') and old_held.get(key)
             if same and not fusion_stack.pieces_match(design, self.lib, st, key):
                 same = False                           # the stack was edited to use other files
@@ -1422,7 +1476,9 @@ class OrientController(object):
                     if fusion_stack.reposition_stack(design, self.lib, st, width, 0.0, key=key, held=held):
                         self.extra_placed[key], self.held_frames[key], self.kept[key] = st, held, True
                         self.widths[key] = width
-                        notes.append('{} stack "{}" re-set to the new width.'.format(label, st['name']))
+                        notes.append('{} stack "{}" re-set to the new {}.'.format(
+                            label, st['name'], 'jaw gap. If its pocket was already cut, run Soft Jaws again'
+                            if jaw is not None and jaw['kind'] == nm.SOFT_JAW else 'width'))
                         continue
                 except Exception as ex:
                     trail.step('{} re-set failed ({}), rebuilding'.format(key, ex))
@@ -1543,6 +1599,8 @@ class OrientController(object):
         if clamp:
             lines.append('Jaws close on {} (these jaws clamp {:.1f}-{:.1f} mm, jaw position {})'.format(
                 self._fmt(dv.width if dv else sy), clamp[0] * 10, clamp[1] * 10, st['jaws']['position']))
+        for k, gap in getattr(self, 'gaps', {}).items():
+            lines.append('{} jaw gap {}'.format(qo.name(qo.number(k)), self._fmt(gap)))
         used = [s for s in [st] + [self._extra_stack(k) for _, k in self._later()] if s]
         for note in dict.fromkeys(self.lib.range_note(s) for s in used):
             if note:
@@ -1553,6 +1611,7 @@ class OrientController(object):
             lines.append('✖ ' + self.fit_error)
         if getattr(self, 'op_error', None):
             lines.append('✖ ' + self.op_error)
+        lines += ['⚠ ' + w for w in getattr(self, 'gap_warnings', [])]
         problems = [ln for ln in lines if ln.startswith('✖') or
                     (ln.startswith('⚠') and not (msg and ln == '⚠ ' + msg))]
         self.inputs.itemById('readout').text = '\n'.join(ln for ln in lines if ln not in problems)
@@ -1580,7 +1639,7 @@ class OrientController(object):
             self.flipped = not self.flipped
         elif inp.id in ('stock_mode', 'cyl_axis'):
             self._stock_visibility()
-        elif inp.id in ('fx', 'fy', 'fz', 'cdia', 'clen'):
+        elif inp.id in ('fx', 'fy', 'fz', 'cdia', 'clen') or inp.id.endswith('_gap'):
             # Typed by the user (not QuickStack's own fill): keep it. 0 goes back to following the part.
             val = adsk.core.ValueCommandInput.cast(inp).value
             if val <= 0:
@@ -1594,6 +1653,8 @@ class OrientController(object):
         elif inp.id in ('stack', 'op1grip'):
             self._dv_visibility()
         elif inp.id == 'op_count' or inp.id.endswith('_pose') or (inp.id.startswith('stack_') and inp.id != 'stack'):
+            if inp.id.startswith('stack_'):            # another stack opens differently: pick the gap again
+                self._manual.discard(inp.id[len('stack_'):] + '_gap')
             self._tpl_visibility()
         elif (inp.id.endswith('_face') and inp.id != 'face') or (inp.id.endswith('_xedge') and inp.id != 'xedge'):
             key, kind = (inp.id[:-len('_face')], 'face') if inp.id.endswith('_face') else \
@@ -1789,6 +1850,9 @@ class OrientController(object):
                         k + '_turn': qo.TURNS[self._op_turn(k)],
                         k + '_face_n': list(self._op_face_normal(k) or []) or None,
                         k + '_x_dir': list(self._op_x_dir(k) or []) or None})
+            if qo.number(k) <= self._op_count():       # past the count: the saved gap stays (kept below)
+                job.update({k + '_gap': self.gaps.get(k),
+                            k + '_gap_set': k in self.gaps and k + '_gap' in self._manual})
         # Keep what other commands saved on the job (Soft Jaws' depth, tool and gap).
         try:
             prev = json.loads(design.attributes.itemByName(ATTR, 'job').value)
@@ -1799,7 +1863,7 @@ class OrientController(object):
                 job[key] = val
         if 'softjaw' not in job:                  # New From Job: the parent's Soft Jaws settings
             try:
-                sj = json.loads(design.attributes.itemByName(ATTR, 'seed').value).get('softjaw')
+                sj = newfrom.soft_jaw_settings(json.loads(design.attributes.itemByName(ATTR, 'seed').value))
                 if sj:
                     job['softjaw'] = sj
             except Exception:

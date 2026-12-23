@@ -260,8 +260,6 @@ def _build(cmd):
                              'open to a different range. QuickStack works theirs out from this one.')
     inputs.addStringValueInput('counts', 'Jaw counts (chuck)',
                                ', '.join(str(c) for c in existing.get('jaw_counts', [])) if existing else '3')
-    inputs.addValueInput('opening', 'Jaw gap when cutting (soft jaw)', 'mm',
-                         adsk.core.ValueInput.createByReal((existing or {}).get('cut_opening_cm', 2.54)))
     inputs.addStringValueInput('notes', 'Notes', existing.get('notes', '') if existing else '')
     inputs.addTextBoxCommandInput('found', 'Joint origins', '', 6, True)
     inputs.addTextBoxCommandInput('check', 'Check', '', 4, True)
@@ -415,7 +413,6 @@ def _refresh(inputs, state):
         _fill_range_jaws(inputs, state)
     inputs.itemById('centering').isVisible = kind == nm.VISE
     inputs.itemById('carriage').isVisible = kind == nm.VISE
-    inputs.itemById('opening').isVisible = kind == nm.SOFT_JAW
     found = state['fm_keys']
     text = '\n'.join(found) if found else 'No FM_ joint origins found.'
     inputs.itemById('found').text = text
@@ -471,7 +468,6 @@ class _Execute(adsk.core.CommandEventHandler):
                 joint_origins=self.state['fm_keys'],
                 jaw_interface=inputs.itemById('iface').value,
                 jaw_counts=counts,
-                cut_opening_cm=inputs.itemById('opening').value if kind == nm.SOFT_JAW else None,
                 notes=inputs.itemById('notes').value,
                 grip=_grip(inputs) if kind == nm.HARD_JAW else None,
                 ranges_cm=nm.parse_ranges(inputs.itemById('ranges').value) if kind in nm.JAWED else None,
