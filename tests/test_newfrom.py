@@ -80,6 +80,23 @@ class SeedExtras(unittest.TestCase):
         self.assertNotIn('dv_pct', NF.build_seed({'machine': 'm1'}, 'P', True, {}, 'id1'))
 
 
+class SoftJawSettings(unittest.TestCase):
+    PARENT = {'softjaw': {'opening_cm': 6.0, 'depth_cm': 0.5, 'tool_cm': 0.3}}
+
+    def test_the_parents_gap_stays_behind(self):
+        from qs import newfrom as NF
+        got = NF.soft_jaw_settings(NF.build_seed(self.PARENT, 'P', True, {}, 'id1'))
+        self.assertEqual(got, {'depth_cm': 0.5, 'tool_cm': 0.3})
+        self.assertEqual(NF.soft_jaw_settings({}), {})
+        self.assertEqual(NF.soft_jaw_settings(None), {})
+
+    def test_op2_added_later_starts_with_its_own_gap(self):
+        """Built with OP 1 only, so no op2_gap is saved; then Setups goes to 2."""
+        from qs import newfrom as NF, softjaw as S
+        job = {'op_count': 1, 'softjaw': NF.soft_jaw_settings(NF.build_seed(self.PARENT, 'P', True, {}, 'id1'))}
+        self.assertIsNone(S.start_gap(job, 'op2', built=True))
+
+
 class RenamedSetups(unittest.TestCase):
     def test_case_and_spaces(self):
         from qs.newfrom import key_for

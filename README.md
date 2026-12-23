@@ -32,7 +32,7 @@ New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup,
 | Vise | `FM_Center`, `FM_JawSeat_<pos>1/2` (X toward centre), optional `FM_BaseTop`, stud `FM_ZP_<pattern>` or `FM_Bottom` (bolts down only) |
 | Chuck | `FM_Center`, one `FM_JawSeat_A1`, stud; jaw counts entered at register (chucks can be registered, but chuck stacks can't be built yet) |
 | Hard jaw | `FM_Bolt` (matches the seat), `FM_Grip` (where the part sits), optional `FM_GripRev`, `FM_Grip2/3` |
-| Soft jaw | `FM_Bolt`, `FM_Grip`, cut opening entered at register |
+| Soft jaw | `FM_Bolt`, `FM_Grip` (the jaw gap is set per job in Orient Part) |
 | Fixture | `FM_Mount` (bottom centre of the stock), stud (or `FM_Bottom`) if it goes on a plate or adapter plate |
 | Sliding carrier | `FM_Bolt` (jaw position A), optional `FM_Bolt_B` (a second place the jaw bolts on), optional `FM_Slide` (its bottom on the vise ways) |
 
@@ -41,6 +41,10 @@ forward, R = reversed; with a two-position carrier `A, AR, B, BR`, where a trail
 position reversed). Reversed jaws are turned 180° on their bolt and grip on `FM_GripRev`
 (the 5th Axis V5 jaw has a dovetail on both sides of its rib). Orient keeps the clamp width inside it, cutting a dovetail down to the
 vise max when the stock is wide, and blocks stock the stack can't hold.
+
+The range is entered for one jaw (Register > *Range is for jaw*). Register measures every jaw (bolt to
+gripping face, and how far its body sticks out), and QuickStack shifts the range for the other jaws on
+the same travel, never closer than where the jaws touch (`qs/reach.py`).
 
 Jaws match a vise by **jaw type** text (only letters and digits count, case ignored). Jaws can be *flat* or
 *5th Axis dovetail* (.080 deep, 75% of stock width, .250 min flats): dovetail stock is modeled

@@ -633,7 +633,13 @@ class StackController(object):
             errs.insert(0, 'No jaws fit {}: its jaw type is "{}". Jaws in the library: {}. Make the '
                            'text match in Register (on the vise or the jaws), then reopen Stack.'.format(
                                h['name'], h.get('jaw_interface') or 'blank', ', '.join(others) or 'none'))
-        box.text = '\n'.join('✖ ' + e for e in errs) if errs else '✔ Ready to save.'
+        lines = ['✖ ' + e for e in errs]
+        if not errs:
+            st = self._stack_dict()
+            r, note = self.lib.clamp_range(st), self.lib.range_note(st)
+            lines = ['✔ Ready to save.'] + (['These jaws clamp {}.'.format(nm.range_text(r))] if r else []) \
+                + (['⚠ ' + note] if note else [])
+        box.text = '\n'.join(lines)
         return errs
 
     def valid(self):

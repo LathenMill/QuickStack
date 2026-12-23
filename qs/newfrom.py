@@ -35,6 +35,12 @@ def key_for(setup_name):
     return {_flat(n): k for n, k in SETUP_KEYS}.get(_flat(setup_name))
 
 
+def soft_jaw_settings(seed):
+    """The parent's Soft Jaws settings for the new job, without the gap its jaws were cut at: this
+    part's jaws aren't cut yet, and the gap would count as one this job was cut at."""
+    return {k: v for k, v in ((seed or {}).get('softjaw') or {}).items() if k != 'opening_cm'}
+
+
 def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None, ops=None):
     """The seed dict for the new job.
 
