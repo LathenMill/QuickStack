@@ -28,6 +28,7 @@ class App(object):
     def __init__(self, offline):
         self.isOffLine = offline
         self.boxes = []
+        self.measureManager = None                     # these jobs have no part to measure
         self.userInterface = types.SimpleNamespace(
             activeCommand='SelectCommand', messageBox=lambda text, *rest: self.boxes.append(text))
 
@@ -308,7 +309,8 @@ class OldStackStays(StandIn):
     def soft_jaws(self):
         sj = importlib.import_module('qs.fusion_softjaw')
         c = object.__new__(sj._Controller)
-        c.design, c.lib, c.stack, c.held = mock.MagicMock(), library(), VISE_STACK, None
+        c.design, c.lib, c.stack = mock.MagicMock(), library(), VISE_STACK
+        c.held = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
         c.inputs = mock.MagicMock()
         c.inputs.itemById.return_value.value = 1.0
         with mock.patch.object(sj, '_measured_held', return_value=None), mock.patch.object(sj.trail, 'start'), \
