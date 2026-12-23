@@ -36,6 +36,14 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(N.key_for('OP2 Softjaws'), 'softjaw')
         self.assertIsNone(N.key_for('OP 7'))
 
+    def test_parent_ops_are_never_generated(self):
+        s = N.build_seed(PARENT, 'P', True, {}, ops={'op1': 5, 'op2': 0})
+        self.assertTrue(N.has_parent_ops(s, 'op1'))
+        self.assertFalse(N.has_parent_ops(s, 'op2'))         # nothing came over: a template's ops
+        self.assertFalse(N.has_parent_ops(s, 'softjaw'))
+        self.assertFalse(N.has_parent_ops(None, 'op1'))      # not a New From Job job
+        self.assertTrue(N.has_parent_ops({'id': 'old'}, 'op1'))   # older seed, count not saved
+
     def test_orientation_only_when_kept(self):
         self.assertIn('orientation', N.build_seed(PARENT, 'P', True, {}))
         self.assertNotIn('orientation', N.build_seed(PARENT, 'P', False, {}))
