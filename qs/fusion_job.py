@@ -967,17 +967,17 @@ class OrientController(object):
                     width = qo.held_pose(lo, hi, pose, self._op_turn(k))[4]
             except ValueError:
                 continue                               # no face picked yet: _op_problems says so
-            clamp = self.lib.clamp_range(st)
+            clamp, unsure = self.lib.clamp_range(st), self.lib.range_note(st) is not None
             inp = self.inputs.itemById(k + '_gap')
             if k + '_gap' not in self._manual or inp.value <= 0:
-                gap = sjaw.auto_gap(width, clamp, step)
+                gap = sjaw.auto_gap(width, clamp, step, unsure)
                 self._filled[k + '_gap'] = gap
                 if abs(inp.value - gap) > 1e-9:
                     inp.value = gap
             else:
                 gap = inp.value
             self.gaps[k] = gap
-            err, warn = sjaw.check_gap(gap, width, clamp, self._fmt)
+            err, warn = sjaw.check_gap(gap, width, clamp, self._fmt, unsure=unsure)
             if err:
                 errors.append('{}: {}'.format(qo.name(n), err))
             if warn:
@@ -1508,7 +1508,9 @@ class OrientController(object):
                 problem = 'has dovetail jaws; pick a flat or soft-jaw stack.'
             else:
                 try:
-                    om.check_flat_clamp(width, self.lib.clamp_range(st))
+                    # Soft jaws on a range that may not be theirs: _check_gaps has warned about the gap.
+                    if not (jaw is not None and jaw['kind'] == nm.SOFT_JAW and self.lib.range_note(st)):
+                        om.check_flat_clamp(width, self.lib.clamp_range(st))
                 except ValueError as ex:
                     problem = str(ex)
             if problem:

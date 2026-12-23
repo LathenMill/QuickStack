@@ -240,6 +240,26 @@ class JawGapTests(unittest.TestCase):
             self.assertNotIn('QuickStack', err)
             self.assertTrue(err.endswith(('in that range.', 'smaller gap.')), err)
 
+    def test_a_range_that_may_be_wrong_only_warns(self):
+        """KSC3 soft jaws cut at 5 mm, not measured yet: they still have the hard jaw's 8.3 to 78."""
+        hard = (0.83, 7.8)
+        self.assertIsNotNone(S.check_gap(0.5, 2.413, hard)[0])
+        err, warn = S.check_gap(0.5, 2.413, hard, unsure=True)
+        self.assertIsNone(err)
+        self.assertIn('5.0 mm is outside the vise\'s clamping range (8.3 mm to 78.0 mm)', warn)
+        self.assertEqual(S.check_gap(1.143, 2.413, hard, unsure=True), (None, None))
+        self.assertIn('as wide as', S.check_gap(2.5, 2.413, hard, unsure=True)[0])    # wrong on any vise
+        err, warn = S.check_gap(0.5, 0.8, hard, unsure=True)
+        self.assertIsNone(err)
+        self.assertIn('outside', warn)
+        self.assertIn('under each side', warn)
+
+    def test_auto_gap_on_a_part_the_doubtful_range_rules_out(self):
+        gap = S.auto_gap(0.8, (0.83, 7.8), unsure=True)
+        self.assertLess(gap, 0.8)
+        self.assertIsNone(S.check_gap(gap, 0.8, (0.83, 7.8), unsure=True)[0])
+        self.assertAlmostEqual(S.auto_gap(2.413, (0.83, 7.8), unsure=True), S.auto_gap(2.413, (0.83, 7.8)))
+
     def test_start_gap(self):
         self.assertEqual(S.start_gap({'op2_gap': 1.5, 'op2_gap_set': True}, 'op2', True), 1.5)
         self.assertIsNone(S.start_gap({'op2_gap': 1.5, 'op2_gap_set': False}, 'op2', True))

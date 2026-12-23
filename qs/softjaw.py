@@ -18,12 +18,13 @@ SHARP_DEG = 5.0       # corners turning less than this are treated as smooth (ta
 MIN_BITE = 0.254      # cm (.100"): least jaw under each side of the part before Orient warns
 
 
-def auto_gap(width, clamp=None, step=0.127):
+def auto_gap(width, clamp=None, step=0.127, unsure=False):
     """Jaw gap (cm) to cut soft jaws at, for a part `width` across the jaws: about half the part,
     rounded down to `step`, so each jaw reaches a quarter of the way under it. Kept inside the
-    vise's clamping range, 1 mm off its ends when there is room (so the jaws can still tighten)."""
+    vise's clamping range, 1 mm off its ends when there is room (so the jaws can still tighten).
+    unsure: the range may not be right for these jaws (check_gap), so it can't rule the part out."""
     g = math.floor(width / 2.0 / step + 1e-9) * step or width / 2.0
-    if clamp:
+    if clamp and not (unsure and clamp[0] >= width - 1e-9):
         lo, hi = clamp
         room = 0.1 if hi - lo > 0.2 else 0.0
         if g < lo + room:
@@ -34,11 +35,19 @@ def auto_gap(width, clamp=None, step=0.127):
     return g
 
 
-def check_gap(gap, width=None, clamp=None, fmt=None, auto=True):
+def check_gap(gap, width=None, clamp=None, fmt=None, auto=True, unsure=False):
     """(error, warning) for a jaw gap, each None when fine. width: the part across the jaws.
-    auto: typing 0 lets QuickStack pick the gap (Orient Part, not Soft Jaws)."""
+    auto: typing 0 lets QuickStack pick the gap (Orient Part, not Soft Jaws).
+    unsure: the range may not be right for these jaws (library.range_note), so a gap outside it is a
+    warning: jaws already cut at that gap must still build."""
     fmt = fmt or (lambda cm: '{:.1f} mm'.format(cm * 10))
     or_auto = ', or 0 to let QuickStack pick it.' if auto else '.'
+    outside = None
+    if unsure and clamp:
+        if not (clamp[0] - 1e-6 <= gap <= clamp[1] + 1e-6):
+            outside = ('Jaw gap {} is outside the vise\'s clamping range ({} to {}), but that range may be wrong for '
+                       'these jaws. Check that they really open to it.'.format(fmt(gap), fmt(clamp[0]), fmt(clamp[1])))
+        clamp = None
     if width is not None and clamp and clamp[0] >= width - 1e-9:
         return ('the part is {} across the jaws, but this stack\'s jaws only close to {}, so there is no jaw to '
                 'cut into. Pick another stack, or turn the part.'.format(fmt(width), fmt(clamp[0])), None)
@@ -49,9 +58,10 @@ def check_gap(gap, width=None, clamp=None, fmt=None, auto=True):
         return ('Jaw gap {} is as wide as the part ({} across the jaws), so there is no jaw to cut into. Type a '
                 'smaller gap{}'.format(fmt(gap), fmt(width), or_auto), None)
     if width is not None and (width - gap) / 2.0 < MIN_BITE - 1e-6:
-        return None, 'Jaw gap {} leaves only {} of jaw under each side of the part.'.format(
+        thin = 'Jaw gap {} leaves only {} of jaw under each side of the part.'.format(
             fmt(gap), fmt((width - gap) / 2.0))
-    return None, None
+        return None, '{} {}'.format(outside, thin) if outside else thin
+    return None, outside
 
 
 def start_gap(rec, key, built):

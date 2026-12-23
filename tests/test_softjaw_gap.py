@@ -26,11 +26,11 @@ class SoftJawsGap(FusionStandIn):
         self.moved = self.put(mock.patch.object(self.load('fusion_stack'), 'jaws_are_copies',
                                                 side_effect=RuntimeError('went on to move the jaws')))
 
-    def run_with(self, gap, clamp=(0.83, 7.8)):
+    def run_with(self, gap, clamp=(0.83, 7.8), note=None):
         c = object.__new__(self.sj._Controller)
         c.design, c.lib, c.stack, c.held, c.inputs = mock.MagicMock(), mock.MagicMock(), {}, FLIPPED, mock.MagicMock()
         c.design.unitsManager.formatInternalValue.side_effect = lambda cm, *a: '{:.1f} mm'.format(cm * 10)
-        c.lib.clamp_range.return_value = clamp
+        c.lib.clamp_range.return_value, c.lib.range_note.return_value = clamp, note
         c.inputs.itemById.return_value.value = gap
         with mock.patch.object(self.sj, '_measured_held', return_value=FLIPPED), \
                 mock.patch.object(self.sj.trail, 'start'):
@@ -54,6 +54,12 @@ class SoftJawsGap(FusionStandIn):
         with self.assertRaisesRegex(RuntimeError, 'went on'):
             self.run_with(2.0)
         self.assertEqual(self.boxes, [])
+
+    def test_a_range_that_may_be_wrong_does_not_stop_it(self):
+        with self.assertRaisesRegex(RuntimeError, 'went on'):
+            self.run_with(0.5, note='The clamping range may be wrong for Soft.')
+        self.run_with(4.5, note='The clamping range may be wrong for Soft.')
+        self.assertIn('as wide as the part', self.boxes[0])
 
 
 if __name__ == '__main__':

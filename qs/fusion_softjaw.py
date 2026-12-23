@@ -696,8 +696,10 @@ class _Controller(object):
         um = self.design.unitsManager
         err, gap_warning = 'Enter a jaw gap bigger than 0.', None
         if opening > 0:
+            range_note = self.lib.range_note(self.stack)
             err, gap_warning = SJ.check_gap(opening, _width_across(self.design, self.held),
                                             self.lib.clamp_range(self.stack), auto=False,
+                                            unsure=range_note is not None,
                                             fmt=lambda cm: um.formatInternalValue(cm, um.defaultLengthUnits, True))
         if err:
             _ui().messageBox('Nothing was cut. ' + err[0].upper() + err[1:], 'QuickStack Soft Jaws')
@@ -766,6 +768,8 @@ class _Controller(object):
         notes = [n for n in notes if not n.startswith(_REPLACED)]
         if gap_warning:
             notes.append(gap_warning)
+            if range_note:
+                notes.append(range_note)
 
         job = _job(self.design)
         job['softjaw'] = {'depth_cm': depth, 'rest': rest, 'tool_cm': tool, 'opening_cm': opening,
