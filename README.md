@@ -23,6 +23,10 @@ New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup,
 | Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode), dovetail prep template |
 | Help | Opens this guide (help/index.html) in a docked panel |
 
+## Starting a job from another add-in
+Another add-in (an order list, say) can start New Job with a file, a name, a stack and the stock size already
+chosen: `stacks()` and `new_job()` in `qs/fusion_api.py`. Orient Part opens as usual and you Build there.
+
 ## Joint origins (each with Z pointing up as the part sits in use)
 | Kind | Joint origins |
 |---|---|
