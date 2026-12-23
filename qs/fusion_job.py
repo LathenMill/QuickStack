@@ -1410,6 +1410,7 @@ class OrientController(object):
             if jaw is not None and jaw['kind'] == nm.SOFT_JAW:
                 # Soft jaws sit at their cut opening; the pocket (Soft Jaws button) holds the part.
                 width = jaw.get('cut_opening_cm') or width
+            disturbed = False                          # a move failed partway: pieces may be out of place
             same = group is not None and old_ids.get(key) == st.get('id') and old_held.get(key)
             if same and not fusion_stack.pieces_match(design, self.lib, st, key):
                 same = False                           # the stack was edited to use other files
@@ -1425,6 +1426,7 @@ class OrientController(object):
                         notes.append('{} stack "{}" re-set to the new width.'.format(label, st['name']))
                         continue
                 except Exception as ex:
+                    disturbed = True
                     trail.step('{} re-set failed ({}), rebuilding'.format(key, ex))
                 same = False
             if same and X.close(old_held[key], held, 1e-3):
@@ -1443,6 +1445,7 @@ class OrientController(object):
                             label, st['name'], 'block' if key == 'prep' else 'part (soft jaws included)'))
                         continue
                 except Exception as ex:
+                    disturbed = True
                     trail.step('{} move failed ({}), rebuilding'.format(key, ex))
             # Check the new stack BEFORE taking the old one out.
             problem = None
@@ -1462,12 +1465,17 @@ class OrientController(object):
                 left = ''
                 if group is not None:
                     left = ' The old one was left in place.'
+                    if disturbed:
+                        # Its saved position isn't kept: the next Orient then places it again, and
+                        # Soft Jaws asks for Orient first.
+                        left = (' QuickStack tried to move the old one first and it may be out of place: press Undo '
+                                '(Ctrl/Cmd+Z), or fix this and run Orient Part again.')
                     # Keep its saved position so Soft Jaws and the next Orient still know it.
-                    if key in old_held:
+                    if key in old_held and not disturbed:
                         self.held_frames[key] = old_held[key]
                     if key in old_ids:
                         self.extra_placed[key] = self.lib.stacks.get(old_ids[key]) or {'id': old_ids[key]}
-                    if key in old_w:
+                    if key in old_w and not disturbed:
                         self.widths[key] = old_w[key]
                 notes.append('{} stack "{}" {}{}'.format(label, st['name'], problem, left))
                 continue
