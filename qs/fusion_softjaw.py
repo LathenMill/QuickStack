@@ -839,8 +839,10 @@ class _Created(adsk.core.CommandCreatedEventHandler):
 
             class Execute(adsk.core.CommandEventHandler):
                 def notify(self, a):
+                    from . import fusion_setup
                     try:
-                        ctl.execute()
+                        with fusion_setup.executing():
+                            ctl.execute()
                     except Exception:
                         _ui().messageBox('Soft Jaws failed:\n' + traceback.format_exc(), 'QuickStack')
 

@@ -39,6 +39,80 @@ class AfterDialog(FusionStandIn):
         self.assertIn('OP 1: Fixtures not attached.\nOP 2: Fixtures not attached.\nno design', self.boxes[0])
 
 
+class Waiting(FusionStandIn):
+    """Queued work waits for the dialog to close, however long that takes, and is never left behind."""
+    def setUp(self):
+        super().setUp()
+        self.fs = self.load('fusion_setup')
+        self.ran = []
+        self.timer = self.put(mock.patch.object(self.fs.threading, 'Timer'))
+        self.app.activeDocument = types.SimpleNamespace(creationId='a', name='Bracket')
+        self.again = types.SimpleNamespace(additionalInfo=self.fs.AGAIN)
+
+    def queue(self):
+        self.fs.queue_last(lambda: self.ran.append('toolpaths'))
+
+    def test_a_dialog_open_for_long_gets_no_message_and_the_work_still_runs(self):
+        self.app.userInterface.activeCommand = 'QuickStack_Orient'
+        self.queue()
+        self.fs._Attach().notify(types.SimpleNamespace(additionalInfo=''))
+        for _ in range(100):
+            self.fs._tick()
+            self.fs._Attach().notify(self.again)
+        self.assertEqual((self.ran, self.boxes), ([], []))
+        self.app.userInterface.activeCommand = 'SelectCommand'
+        self.fs._Attach().notify(self.again)
+        self.assertEqual((self.ran, self.boxes), (['toolpaths'], []))
+
+    def test_asks_again_until_the_work_is_done(self):
+        self.queue()
+        self.app.fireCustomEvent.reset_mock()
+        self.fs._tick()
+        self.app.fireCustomEvent.assert_called_once_with(self.fs.ATTACH_EVENT, self.fs.AGAIN)
+        self.assertIsNotNone(self.fs._timer[0])
+        self.fs._Attach().notify(self.again)
+        self.app.fireCustomEvent.reset_mock()
+        self.fs._tick()
+        self.app.fireCustomEvent.assert_not_called()
+        self.assertIsNone(self.fs._timer[0])
+
+    def test_asked_again_it_does_not_disturb_an_open_dialog(self):
+        self.app.userInterface.activeCommand = 'Extrude'
+        self.queue()
+        with mock.patch.object(self.fs, '_wait_idle') as wait:
+            self.fs._Attach().notify(self.again)
+        wait.assert_not_called()
+
+    def test_not_while_execute_is_showing_its_message(self):
+        with self.fs.executing():
+            self.queue()
+            self.fs._Attach().notify(None)
+            self.assertEqual(self.ran, [])
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.ran, ['toolpaths'])
+
+    def test_not_started_twice_while_its_own_message_is_showing(self):
+        self.fs.queue_call(lambda: (self.queue(), self.fs._Attach().notify(self.again),
+                                    self.ran.append('setups')))
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.ran, ['setups', 'toolpaths'])
+
+    def test_waits_when_fusion_cannot_say_which_document_is_showing(self):
+        self.queue()
+        with mock.patch.object(self.fs, '_doc_token', return_value=None):
+            self.fs._Attach().notify(None)
+        self.assertEqual((self.ran, self.boxes), ([], []))
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.ran, ['toolpaths'])
+
+    def test_another_document_showing_names_the_job(self):
+        self.queue()
+        self.app.activeDocument = types.SimpleNamespace(creationId='b', name='Plate')
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.ran, [])
+        self.assertIn('"Bracket"', self.boxes[0])
+
+
 class PrepToolpaths(FusionStandIn):
     def fill(self, others):
         fp, ft = self.load('fusion_prep'), self.load('fusion_templates')
