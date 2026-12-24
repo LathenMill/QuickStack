@@ -13,7 +13,7 @@ import os
 import adsk.core
 import adsk.cam
 
-from . import trail
+from . import defaults, trail
 
 ATTR = 'QuickStack'
 NONE = '(none)'
@@ -74,7 +74,7 @@ def list_templates():
     return uniq
 
 
-PARENT = 'parent'      # saved choice: use the parent job's operations (New From Job)
+PARENT = defaults.TPL_PARENT      # saved choice: use the parent job's operations (New From Job)
 
 
 def job_choices(design):
@@ -139,7 +139,6 @@ def generate_on():
     """Settings > Defaults > Toolpaths: generate toolpaths that have none yet after Build."""
     try:
         from .fusion_register import load_config
-        from . import defaults
         return defaults.generate(load_config())
     except Exception:
         return False

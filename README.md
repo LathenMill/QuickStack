@@ -21,7 +21,7 @@ Choose which buttons show there in Settings > Defaults > Milling > Setup buttons
 | Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
 | Soft Jaws | Cut OP 2's soft jaw blanks (OP 2 sitting OP 1 top down): zero-clearance pocket from the part, relief corners for the chosen end mill |
 | Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them. A stack's picture (taken by Show in 3D, or Picture from this view) shows here and under its list in Orient Part; pictures live in `pictures/` beside library.json |
-| Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode), which buttons show in Milling > Setup, dovetail prep template |
+| Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode, OP 1 / OP 2 stacks and templates, jaw cut template), which buttons show in Milling > Setup, dovetail prep template |
 | Help | Opens the guide (help/index.html) in a docked panel: tabs for Each job, Set up, Problems and Joint origins, and a search box |
 
 ## Starting a job from another add-in

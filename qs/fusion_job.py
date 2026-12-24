@@ -15,6 +15,7 @@ import adsk.fusion
 from . import orient as om
 from . import names as nm
 from .library import Library, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
+from . import defaults as qd
 from . import ops as qo
 from . import softjaw as sjaw
 from . import fusion_pictures, pictures
@@ -92,7 +93,6 @@ class _NewJobCreated(adsk.core.CommandCreatedEventHandler):
             dd = adsk.core.DropDownStyles.TextListDropDownStyle
             src = i.addDropDownCommandInput('source', 'Part from', dd)
             from .fusion_register import load_config
-            from . import defaults as qd
             start = SRC_BY_KEY[qd.get(load_config())['part_from']]
             for lab in (SRC_FILE, SRC_OPEN, SRC_HERE, SRC_PANEL):
                 src.listItems.add(lab, lab == start)
@@ -519,7 +519,6 @@ class OrientController(object):
         mode = i.addDropDownCommandInput('mode', 'Face is', dd)
         mode.tooltip = 'Whether the picked face sits down on the jaws or faces up to the spindle.'
         from .fusion_register import load_config
-        from . import defaults as qd
         self.qs_cfg = load_config()
         face_up = qd.get(self.qs_cfg)['face_is'] == qd.FACE_UP      # Settings > Defaults
         mode.listItems.add(MODE_DOWN, not face_up)
@@ -567,9 +566,12 @@ class OrientController(object):
                     '{}={}'.format(k, self.last_rec.get(k)) for k in
                     ('machine_name', 'stack_name', 'stack_prep', 'stack_op2', 'op_count', 'op1_grip', 'dv_pct',
                      'ops')))
+        if last_machine not in names:                          # a new job: the default OP 1 stack's machine
+            last_machine = qd.start_machine({m['id']: n for n, m in self.machines.items()}, self.lib.stacks,
+                                            self.qs_cfg) or names[0]
         md = i.addDropDownCommandInput('machine', 'Machine', dd)
         for n in names:
-            md.listItems.add(n, n == (last_machine if last_machine in names else names[0]))
+            md.listItems.add(n, n == last_machine)
         # How many setups: OP 1 only to start with; each op past OP 1 gets its own fields below.
         oc = i.addDropDownCommandInput('op_count', 'Setups', dd)
         start_ops = qo.start_count(self.last_rec, self.built)
@@ -585,9 +587,10 @@ class OrientController(object):
         if last:
             try:
                 self.last_stack = json.loads(last.value).get('stack_name')
-                self.last_stack_id = json.loads(last.value).get('stack')
             except ValueError:
                 pass
+        # The job's own stack, None if it was built without one, else Settings > Defaults.
+        self.last_stack_id = qd.stack_start('op1', self.last_rec, self.built, self.qs_cfg)
         # In setup order: Prep, OP 1, OP 2.
         self.saved_extra = {}
         if last:
@@ -597,11 +600,13 @@ class OrientController(object):
                                         **{k: j.get('stack_' + k) for k in qo.all_later_keys()})
             except ValueError:
                 pass
+        self.saved_extra['op2'] = qd.stack_start('op2', self.last_rec, self.built, self.qs_cfg)
         from . import fusion_templates as ft
         from .fusion_register import load_config
         self.tpls = dict(ft.list_templates())                 # label -> url
-        want = dict(load_config().get('templates', {}))
-        want.update({k: v for k, v in ft.job_choices(self.design).items() if v})
+        choices = ft.job_choices(self.design)
+        want = {k: qd.template_start(k, choices, self.last_rec, self.built, self.qs_cfg)
+                for k in ['op1', 'softjaw'] + qo.all_later_keys()}
         prep_file = load_config().get('prep_template')
 
         self._tpl_want = want
@@ -1100,7 +1105,11 @@ class OrientController(object):
         # By id first: a stack renamed in Library must still be the one this job uses.
         by_id = next((n for n, st in self.stacks.items() if st.get('id') == getattr(self, 'last_stack_id', None)),
                      None)
-        pick = by_id or (self.last_stack if self.last_stack in self.stacks else labels[0])
+        if by_id is None and getattr(self, 'last_stack_id', '') is None:
+            by_id = '(no stack)'                       # built without one: don't add one quietly
+        # Another machine than the job's: its default stack from Settings, else the first.
+        default = next((n for n, st in self.stacks.items() if st['id'] == qd.get(self.qs_cfg)['op1_stack']), None)
+        pick = by_id or (self.last_stack if self.last_stack in self.stacks else default or labels[0])
         for lab in labels:
             dd.listItems.add(lab, lab == pick)
 
@@ -1967,7 +1976,7 @@ class OrientController(object):
             choices = self._tpl_choices()
             ft.save_job_choices(design, choices)
             cfg = load_config()
-            cfg['templates'] = choices
+            cfg['templates'] = qd.last_templates(choices, cfg)
             save_config(cfg)
         except Exception as ex:
             trail.step('templates: choices not saved ({})'.format(ex))
@@ -2074,7 +2083,7 @@ class OrientController(object):
                                                 later=later, op_count=op_count)
                 if dv is not None and 'Prep' in res:
                     try:
-                        from . import fusion_prep, defaults as qd
+                        from . import fusion_prep
                         from .fusion_register import load_config
                         cfg = load_config()
                         cam = fusion_setup._cam(_app())

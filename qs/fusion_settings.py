@@ -112,6 +112,7 @@ class _Controller(object):
              'Orient Part: work offset for OP 2. OP 1 is always G54.')
         drop(g, 'stock_mode', 'Stock mode', list(MODE_LABELS), d['stock_mode'],
              'Orient Part: how the stock is sized.')
+        self._build_stack_defaults(section('stacks', 'Stacks and templates'), drop, d)
         g = section('toolpaths', 'Toolpaths')
         drop(g, 'generate', 'Generate', list(qd.GENERATE_LABELS), d['generate'],
              'After Orient Part or Soft Jaws: generate the toolpaths that have never been generated, '
@@ -126,6 +127,44 @@ class _Controller(object):
         for key, text in qd.MILLING_JOB + qd.MILLING_SET_UP:
             box = g.addBoolValueInput('def_mill_' + key, text, True, '', key in d['milling_buttons'])
             box.tooltip = 'Show {} in Manufacture > Milling > Setup.'.format(text)
+
+    def _build_stack_defaults(self, g, drop, d):
+        """The stack and template a new job starts with in OP 1 and OP 2, and the soft jaw cut template."""
+        from . import fusion_templates as ft
+        from .library import Library
+        g.addTextBoxCommandInput('def_stacks_note', '', 'What a new job starts with. The OP 1 stack sets the '
+                                                        'machine too. OP 2 shows once Setups is 2 or more.', 2, True)
+        try:
+            # Read as it is on this computer: Settings never waits for the library in Fusion.
+            lib = Library(library_path())
+            stacks = [(st['id'], '{} › {}'.format(m['name'], st['name']))
+                      for m in lib.machine_list() for st in lib.stacks_for(m['id'])]
+        except Exception:
+            stacks = []
+        templates = sorted(((url, lab) for lab, url in ft.list_templates()), key=lambda t: t[1].lower())
+
+        def pick(key, label, first, items, missing, tip):
+            now = d[key]
+            if now not in [k for k, _ in first + items]:   # keep it: the list may only be out of reach
+                first = first + [(now, missing)]
+            drop(g, key, label, first + items, now, tip)
+
+        def stack(key, label, unset, tip):
+            pick(key, label, [('', unset)], stacks, 'Keep the saved stack (not found in the library)', tip)
+
+        def template(key, label, tip):
+            pick(key, label, [(qd.TPL_LAST, 'Last one I used'), (qd.TPL_NONE, ft.NONE)], templates,
+                 'Keep the saved template (not found on this computer)', tip)
+
+        stack('op1_stack', 'OP 1 stack', 'First in the list',
+              'Orient Part: the OP 1 stack a new job starts with, on its machine.')
+        template('op1_template', 'OP 1 template', 'Orient Part: the toolpath template for a new OP 1 setup.')
+        stack('op2_stack', 'OP 2 stack', '(none)',
+              'Orient Part: the OP 2 stack a job starts with when you set Setups to 2 or more.')
+        template('op2_template', 'OP 2 template', 'Orient Part: the toolpath template for machining the part in '
+                                                  'a new OP 2 setup.')
+        template('softjaw_template', 'Jaw cut', 'Orient Part: the toolpath template for cutting the soft jaws, used '
+                                                'in the OP2 Softjaws setup.')
 
     def _read_defaults(self):
         out = {}
