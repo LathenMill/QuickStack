@@ -23,8 +23,6 @@ TAB_ID = 'QuickStackTab'
 PANEL_ID = 'QuickStackPanel'            # 0.28 and older: one panel (removed on start)
 JOB_PANEL = ('QuickStackJobPanel', 'Each job')
 SETUP_PANEL = ('QuickStackSetupPanel', 'Set up')
-# Set up tools shown as icons; the rest sit in the Set up panel's dropdown.
-SETUP_PROMOTED = ('QuickStack_Rig', 'QuickStack_Library')
 RESOURCES = os.path.join(_HERE, 'resources')
 
 
@@ -83,7 +81,7 @@ def _build():
             pass
     _, job = _panel(True, which=JOB_PANEL)
     _, setup = _panel(True, which=SETUP_PANEL)
-    # Each job, in the order you use them.
+    # Each start() shows its button as an icon. Each job, in the order you use them.
     fusion_job.start(job, RESOURCES)
     fusion_softjaw.start(job, RESOURCES)
     fusion_help.start(job, RESOURCES)
@@ -93,12 +91,6 @@ def _build():
     fusion_machines.start(setup, RESOURCES)
     fusion_manage.start(setup, RESOURCES)
     fusion_settings.start(setup, RESOURCES)
-    for k in range(setup.controls.count):
-        ctrl = setup.controls.item(k)
-        try:
-            ctrl.isPromoted = ctrl.id in SETUP_PROMOTED
-        except Exception:
-            pass
     # Mirror the buttons into the other workspaces (controls only: one set of handlers).
     for ws_id in EXTRA_WORKSPACES:
         for which, panel in ((JOB_PANEL, job), (SETUP_PANEL, setup)):
@@ -113,7 +105,7 @@ def _build():
                     except Exception:
                         continue
                     if extra.controls.itemById(cd.id) is None:
-                        extra.controls.addCommand(cd).isPromoted = ctrl.isPromoted
+                        extra.controls.addCommand(cd).isPromoted = True
             except Exception as ex:
                 _log('mirror to {} failed: {}'.format(ws_id, ex))
     try:
