@@ -208,10 +208,11 @@
           <li><b>WCS</b>: where the setup puts X0 Y0 Z0.
             <ul>
               <li><i>Pallet Top Center</i>: the point where the bottom plate of that op's stack sits on the machine. With no stack, Model Bottom Center is used.</li>
-              <li><i>Model Bottom Center</i>: the center of the part's side that faces the spindle in that op. After the usual flip that's OP 1's bottom.</li>
+              <li><i>Model Top Center</i>: the center of the part's side that faces the spindle in that op. After the usual flip that's OP 1's bottom.</li>
+              <li><i>Model Bottom Center</i>: the center of the part's side that sits down on the jaws. After the usual flip that's OP 1's top.</li>
             </ul>
           </li>
-          <li><b>Offset</b>: G55 to G59. OP 2 starts at G55, OP 3 at G56, and so on. OP 1 is always G54, and its WCS comes from the <a href="#machine-wcs">machine</a>.</li>
+          <li><b>Offset</b>: G55 to G59. OP 2 starts at G55, OP 3 at G56, and so on. OP 1 is always G54, and its WCS comes from <a href="#machine-wcs">Settings or the machine</a>.</li>
         </ul>
         <p class="tip">Fusion lets a face or edge be picked in only one box. If OP 1 already uses the face you want, choose <i>OP 1 top down</i> or <i>OP 1 bottom down</i> instead.</p>
         <p>On a stack tilted for an angled face, the WCS axes come from flat faces of that stack, as you'd pick them by hand. With no stack they come from a flat face or straight edge of the part.</p>
@@ -382,7 +383,7 @@
     <div class="table-wrap"><table>
       <tr><th>Setup</th><th>Model / stock</th><th>WCS</th></tr>
       <tr><td>Prep (dovetail only)</td><td>Dovetailed stock / raw block</td><td>Flipped left over right, bottom center</td></tr>
-      <tr><td>OP 1</td><td>Part / the stock</td><td>G54, at the <a href="#machine-wcs">machine's OP 1 WCS</a></td></tr>
+      <tr><td>OP 1</td><td>Part / the stock</td><td>G54, at the <a href="#machine-wcs">OP 1 WCS</a></td></tr>
       <tr><td>OP 2 … OP 6</td><td>Part / from the setup before it</td><td>G55, G56 …, at the <a href="#orient-op2">WCS picked in Orient Part</a></td></tr>
       <tr><td>OP2 Softjaws</td><td>The two cut jaws / a box around them</td><td>Top center of that box</td></tr>
     </table></div>
@@ -565,9 +566,10 @@
     <details class="sub" id="machine-wcs" data-find="origin zero x0 y0 z0 g54 pallet stock top">
       <summary>OP 1 WCS</summary>
       <div>
-        <p>Where new OP 1 setups on this machine put X0 Y0 Z0. Later ops' WCS is picked for each job in <a href="#orient-op2">Orient Part</a>.</p>
+        <p>Where new OP 1 setups on this machine put X0 Y0 Z0. To use one choice on every machine, set <b>OP 1 WCS</b> in <a href="#settings-defaults">Settings &gt; Defaults</a>: it's used instead of the machine's, unless it says <i>Set in Machine</i>. Orient Part's Result shows which one a new job gets. Later ops' WCS is picked for each job in <a href="#orient-op2">Orient Part</a>.</p>
         <ul>
-          <li><b>Stock Top Center</b> (to start with) or <b>Stock Bottom Center</b>.</li>
+          <li><b>Stock Top Center</b> (to start with) or <b>Stock Bottom Center</b>: the center of the stock.</li>
+          <li><b>Model Top Center</b>: the top center of the part.</li>
           <li><b>Pallet Top Center</b>: the point where the stack's bottom plate sits on the machine (its <code>FM_PlateMount</code>). A vise bolted straight to the table uses its <code>FM_Bottom</code>.</li>
         </ul>
         <p>X, Y and Z point the way the stack's plate does, so the stack sits the right way round on the machine. OP 2's stack is turned over, so its X is reversed. With no stack, OP 1 uses the job's own axes, and OP 2 those flipped left over right.</p>
@@ -674,7 +676,7 @@
         <p>A section for each command, with what its dialog starts with. You can still change any of it in the dialog, and a job you've already built keeps its own choices.</p>
         <ul>
           <li><b>New Job</b> and <b>New From Job</b>: <b>Part from</b>.</li>
-          <li><b>Orient Part</b>: <b>Face is</b>, <b>OP 2 WCS</b> (later ops start there too), <b>OP 2 offset</b> and <b>Stock mode</b>.</li>
+          <li><b>Orient Part</b>: <b>Face is</b>, <b>OP 1 WCS</b> (<i>Set in Machine</i> uses each machine's <a href="#machine-wcs">own</a>), <b>OP 2 WCS</b> (later ops start there too), <b>OP 2 offset</b> and <b>Stock mode</b>.</li>
           <li><b>Stacks and templates</b>: the stack and template a new job starts with in OP 1 and OP 2, and the <b>Jaw cut</b> template for cutting the soft jaws. The OP 1 stack sets the machine too. OP 2's show once you set <b>Setups</b> to 2 or more, also on a job built with OP 1 only. <i>Last one I used</i> is the template from your last Build. New From Job uses the parent's stacks and its operations.</li>
           <li><b>Toolpaths: Generate</b>: see <a href="#toolpaths">Toolpaths</a>.</li>
           <li><b>Milling &gt; Setup buttons</b>: tick the QuickStack buttons you want in Manufacture, on the <b>Milling</b> tab, next to New Setup. They change when you click OK. Every button stays on the QUICKSTACK tab, ticked or not. This is for this computer only.</li>

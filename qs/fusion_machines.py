@@ -200,7 +200,15 @@ class MachineController(object):
         _label_above(i, 'wcs_op1', 'OP 1 WCS (where new OP 1 setups put X0 Y0 Z0)')
         dd = _wide(i.addDropDownCommandInput('wcs_op1', '', adsk.core.DropDownStyles.TextListDropDownStyle))
         _fill(dd, [WCS_LABELS[k] for k in OP1_WCS])
-        dd.tooltip = ('Stock Top Center / Stock Bottom Center: the stock box. Pallet Top Center: the '
+        from . import defaults as qd
+        from .fusion_register import load_config
+        over = qd.get(load_config())['op1_wcs']
+        if over:
+            i.addTextBoxCommandInput('wcs_note', '', 'Not used now: Settings > Defaults > OP 1 WCS is {} for every '
+                                                     'machine.'.format(WCS_LABELS[over]), 2, True).isFullWidth = True
+        dd.tooltip = ('Used while Settings > Defaults > OP 1 WCS says Set in Machine.\n'
+                      'Stock Top Center / Stock Bottom Center: the stock box. Model Top Center: the top center '
+                      'of the part. Pallet Top Center: the '
                       'FM_PlateMount of the plate the stack sits on (adapter or zero-point plate), with '
                       'its X, Y and Z. OP 2\'s WCS is picked for each job in Orient Part.')
         _label_above(i, 'notes', 'Notes')

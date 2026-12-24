@@ -83,7 +83,7 @@ class Help(unittest.TestCase):
                 code |= {n.value for n in ast.walk(ast.parse(fh.read()))
                          if isinstance(n, ast.Constant) and isinstance(n.value, str)}
         for label in ('Jaw gap', 'Jaw cut', 'Sits on', 'Last X along', 'Range above is for', 'Each jaw gets (mm)',
-                      'Stock Top Center', 'Pallet Top Center', 'Model Bottom Center', 'Stock Bottom Center',
+                      'Stock Top Center', 'Pallet Top Center', 'Model Top Center', 'Model Bottom Center', 'Set in Machine', 'Stock Bottom Center',
                       'Yes, after Build', "No, I'll click Generate", 'Save fixtures for offline',
                       'Part depth in the jaws', 'Jaw gap when cutting', 'Sections through the depth',
                       'Check fit after saving', 'Show in 3D after saving', 'Picture from this view',

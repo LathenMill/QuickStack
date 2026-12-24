@@ -6,7 +6,7 @@ whether toolpaths that have never been generated are generated after Build (ever
 'milling_buttons' isn't one either: it's which QuickStack buttons show in Milling > Setup.
 """
 
-from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
+from .library import OP1_WCS, OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, machine_wcs, op2_wcs, op2_offset
 from . import ops as qo
 from .ops import default_offset
 from .orient import MODE_LABELS, MODE_REL_BOX
@@ -38,7 +38,10 @@ TPL_NONE = ''
 TPL_PARENT = 'parent'                                         # New From Job: the parent job's operations
 TPL_KEYS = {'op1': 'op1_template', 'op2': 'op2_template', 'softjaw': 'softjaw_template'}
 
-BUILT_IN = {'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN, 'op2_wcs': OP2_WCS_DEFAULT,
+OP1_WCS_MACHINE = ''               # OP 1 WCS: whatever the machine is set to (Machine)
+
+BUILT_IN = {'op1_wcs': OP1_WCS_MACHINE, 'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN,
+            'op2_wcs': OP2_WCS_DEFAULT,
             'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_NO,
             'milling_buttons': MILLING_BUILT_IN, 'op1_stack': '', 'op2_stack': '',
             'op1_template': TPL_LAST, 'op2_template': TPL_LAST, 'softjaw_template': TPL_LAST}
@@ -65,6 +68,7 @@ def get(cfg):
         'newfrom_part_from': _pick(d.get('newfrom_part_from'), NEWFROM_PART_FROM,
                                    BUILT_IN['newfrom_part_from']),
         'face_is': _pick(d.get('face_is'), FACE_IS, BUILT_IN['face_is']),
+        'op1_wcs': _pick(d.get('op1_wcs'), OP1_WCS, BUILT_IN['op1_wcs']),
         'op2_wcs': op2_wcs(d.get('op2_wcs')),
         'op2_offset': op2_offset(d.get('op2_offset')),
         'stock_mode': _pick(d.get('stock_mode'), STOCK_MODES, BUILT_IN['stock_mode']),
@@ -76,6 +80,11 @@ def get(cfg):
 def generate(cfg):
     """True when toolpaths that have never been generated are generated after the dialog closes."""
     return get(cfg)['generate'] == GEN_YES
+
+
+def op1_wcs(machine, cfg):
+    """Where a new OP 1 setup puts its WCS: the Settings choice, else the machine's own."""
+    return get(cfg)['op1_wcs'] or machine_wcs(machine)
 
 
 def start_value(key, rec, built, cfg):

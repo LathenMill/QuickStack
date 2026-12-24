@@ -61,17 +61,20 @@ def merge_tables(base, ours, theirs):
     return merged, clashes
 
 
-# Where new setups put their WCS. OP 1's choice is the machine's; OP 2's is picked per job in Orient.
+# Where new setups put their WCS. OP 1's is Settings > Defaults, or the machine's own choice; OP 2's is
+# picked per job in Orient. 'Top' is the side toward the spindle in that op, 'bottom' the side on the jaws.
+WCS_MODEL_TOP = 'model_top'        # the part's box, top center
 WCS_STOCK_TOP = 'stock_top'        # stock box, top center
 WCS_PALLET = 'pallet'              # where the stack sits on the machine: the plate's FM_PlateMount
 WCS_STOCK_BOTTOM = 'stock_bottom'  # stock box, bottom center
-WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2: the part's bottom (the face up after the flip), center
-WCS_LABELS = {WCS_STOCK_TOP: 'Stock Top Center',
+WCS_MODEL_BOTTOM = 'model_bottom'  # OP 2: the part's side down on the jaws, center
+WCS_LABELS = {WCS_MODEL_TOP: 'Model Top Center',
+              WCS_STOCK_TOP: 'Stock Top Center',
               WCS_PALLET: 'Pallet Top Center',
               WCS_STOCK_BOTTOM: 'Stock Bottom Center',
               WCS_MODEL_BOTTOM: 'Model Bottom Center'}
-OP1_WCS = (WCS_STOCK_TOP, WCS_PALLET, WCS_STOCK_BOTTOM)
-OP2_WCS = (WCS_PALLET, WCS_MODEL_BOTTOM)
+OP1_WCS = (WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_TOP, WCS_PALLET)
+OP2_WCS = (WCS_PALLET, WCS_MODEL_TOP, WCS_MODEL_BOTTOM)
 OP2_WCS_DEFAULT = WCS_PALLET
 WCS_SETUPS = ('op1',)
 
