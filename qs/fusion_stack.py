@@ -75,6 +75,15 @@ def _group(design, create=True, key='op1'):
     return occ
 
 
+def has_retired(design, key):
+    """True while an old stack of this setup, taken out of use by retire_stack, is still in the job."""
+    for occ in design.rootComponent.occurrences:
+        a = occ.attributes.itemByName(ATTR, GROUP_ATTR)
+        if a and a.value.startswith(key + '_old'):
+            return True
+    return False
+
+
 def workholding_occurrences(design, key='op1'):
     """What a setup should treat as fixtures: its Workholding group (or, for OP 1 in jobs made
     before the group existed, the stack pieces at the top level)."""

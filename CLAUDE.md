@@ -61,6 +61,11 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   `fusion_setup._setup_input`, and set the real stock after the setup exists.
 - After a Fusion API call fails, the next API call (even `ui.messageBox`) raises the same error.
   Call `fusion_setup.clear_api_error()` before carrying on.
+- Work queued for after a dialog closes (`fusion_setup.queue_call` / `queue_fixtures` / `queue_last`):
+  Fusion can still report the command as open when the event arrives. Don't give up after a few
+  tries: `_tick` fires the event again every second until the queues are empty. Work left in a queue
+  turned up in a later run as "You switched to another document". A command that queues work runs
+  its execute inside `fusion_setup.executing()`.
 - A CAM choice parameter's `value.value` can be stale after it's set: `wcs_origin_mode` set to
   'point' still reads the orientation's 'coordinateSystem', even through a fresh lookup, while
   `expression` reads `'point'`. Read choices with `fusion_setup._current` (a plain quoted

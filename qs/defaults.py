@@ -1,7 +1,8 @@
 """Settings > Defaults: the choices New Job and Orient Part start with. No Fusion dependency.
 
 Saved in the settings file as cfg['defaults']. A job's own saved choice always wins over these:
-they only set what a new job starts with.
+they only set what a new job starts with. 'generate' is the exception: not a dialog choice, it says
+whether toolpaths that have never been generated are generated after Build (every job).
 """
 
 from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
@@ -14,9 +15,13 @@ NEWFROM_PART_FROM = (PART_FILE, PART_OPEN, PART_PANEL)     # New From Job always
 FACE_DOWN, FACE_UP = 'down', 'up'
 FACE_IS = (FACE_DOWN, FACE_UP)
 STOCK_MODES = tuple(k for k, _ in MODE_LABELS)
+# Toolpaths that have never been generated (new or existing setup): generated after the dialog closes, or left for the user.
+GEN_NO, GEN_YES = 'no', 'yes'
+GENERATE = (GEN_NO, GEN_YES)
+GENERATE_LABELS = ((GEN_NO, "No, I'll click Generate"), (GEN_YES, 'Yes, after Build'))
 
 BUILT_IN = {'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN, 'op2_wcs': OP2_WCS_DEFAULT,
-            'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX}
+            'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_NO}
 
 
 def _pick(value, allowed, fallback):
@@ -35,7 +40,13 @@ def get(cfg):
         'op2_wcs': op2_wcs(d.get('op2_wcs')),
         'op2_offset': op2_offset(d.get('op2_offset')),
         'stock_mode': _pick(d.get('stock_mode'), STOCK_MODES, BUILT_IN['stock_mode']),
+        'generate': _pick(d.get('generate'), GENERATE, BUILT_IN['generate']),
     }
+
+
+def generate(cfg):
+    """True when toolpaths that have never been generated are generated after the dialog closes."""
+    return get(cfg)['generate'] == GEN_YES
 
 
 def start_value(key, rec, built, cfg):

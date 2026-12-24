@@ -1909,7 +1909,7 @@ class OrientController(object):
                                                 later=later, op_count=op_count)
                 if dv is not None and 'Prep' in res:
                     try:
-                        from . import fusion_prep
+                        from . import fusion_prep, defaults as qd
                         from .fusion_register import load_config
                         cfg = load_config()
                         cam = fusion_setup._cam(_app())
@@ -1918,13 +1918,15 @@ class OrientController(object):
                             trail.step('OK: filling prep template')
                             res['Prep'] = res['Prep'] + fusion_prep.fill_prep(
                                 cam, prep, _top_occ(design, STOCK_NAME), dv,
-                                cfg.get('prep_template'), cfg.get('prep_generate', True),
+                                cfg.get('prep_template'), qd.generate(cfg),
                                 stock_kept=resized,
                                 template_url=None)
                     except Exception as ex:
                         res['Prep'] = res['Prep'] + ['Prep toolpaths not filled: {}'.format(ex)]
                 setup_note = '\nSetups: ' + ', '.join(res)
-                todo = [n for v in res.values() for n in v if n.startswith(('Run Soft Jaws', 'Prep toolpaths updated'))]
+                todo = [n for v in res.values() for n in v if n.startswith(('Run Soft Jaws', 'Prep toolpaths updated',
+                                                                         'Template toolpaths added',
+                                                                         'Toolpaths in '))]
                 res = {k: [n for n in v if n not in todo] for k, v in res.items()}
                 if todo:
                     setup_note += '\n\nNext:\n' + '\n'.join(todo)
@@ -2577,8 +2579,10 @@ class _OrientCreated(adsk.core.CommandCreatedEventHandler):
 
             class Execute(adsk.core.CommandEventHandler):
                 def notify(self, a):
+                    from . import fusion_setup
                     try:
-                        ctl.execute()
+                        with fusion_setup.executing():
+                            ctl.execute()
                     except Exception:
                         _ui().messageBox('Orient failed:\n' + traceback.format_exc(), 'QuickStack')
 
