@@ -9,6 +9,9 @@ Setup parameter names and choice values are looked up by keyword from the choice
 reports, and anything that can't be set is returned as a note instead of failing the job.
 """
 
+import contextlib
+import threading
+
 import adsk.core
 import adsk.fusion
 import adsk.cam
@@ -1226,7 +1229,14 @@ _attach_handlers = []
 _IN_COMMAND = [True]
 _calls = []
 _last = []          # run after _calls and the fixtures (toolpath generation)
-_RETRIES = [0]
+# Fusion can still call the command open for a while after it closed (or its message is still
+# showing). Trying a few times and giving up left the work here until some later run, maybe in
+# another job. So the event is fired again every AGAIN_SECONDS until nothing is queued.
+AGAIN, AGAIN_SECONDS = 'again', 1.0
+_timer = [None]
+_in_execute = [False]   # Orient Part / Soft Jaws is building (its message may be showing)
+_running = [False]      # the queued work is being done (one of its messages may be showing)
+_job_names = {}         # document token -> its name, for the message about a job you left
 
 
 def has_setups(app):
@@ -1237,24 +1247,60 @@ def has_setups(app):
         return False
 
 
+def _queued():
+    return bool(_pending or _calls or _last)
+
+
+def _fire(info=''):
+    try:
+        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, info)
+    except Exception:
+        pass
+
+
+def _wake():
+    """Start the queued work once the command has closed, and keep asking until it's done."""
+    _fire()
+    _ask_again()
+
+
+def _ask_again():
+    if _timer[0] is None and _queued():
+        _timer[0] = threading.Timer(AGAIN_SECONDS, _tick)
+        _timer[0].daemon = True
+        _timer[0].start()
+
+
+def _tick():
+    # On the timer's own thread: firing the event is the only Fusion call allowed here.
+    _timer[0] = None
+    if _queued():
+        _fire(AGAIN)
+        _ask_again()
+
+
+@contextlib.contextmanager
+def executing():
+    """Around a command's execute: queued work must not start while its message is showing."""
+    _in_execute[0] = True
+    try:
+        yield
+    finally:
+        _in_execute[0] = False
+
+
 def queue_call(fn):
     """Run fn() after the current command has closed (outside it, changes to existing setups
     behave like a normal edit)."""
     _calls.append((fn, _doc_token()))
-    try:
-        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
-    except Exception:
-        pass
+    _wake()
 
 
 def queue_last(fn):
     """Run fn() after the current command has closed, once the other queued calls and fixture
     attachments are done (so toolpaths are generated with the setups complete)."""
     _last.append((fn, _doc_token()))
-    try:
-        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
-    except Exception:
-        pass
+    _wake()
 
 
 def queue_fixtures(setup_name, key):
@@ -1273,17 +1319,16 @@ def queue_fixtures(setup_name, key):
     if item not in _pending:
         _pending.append(item)
     trail.step('setups: {} fixtures will be attached after the command closes'.format(setup_name))
-    try:
-        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
-    except Exception:
-        pass
+    _wake()
 
 
 def _doc_token():
     """Which document queued work belongs to (it must not run against another one)."""
     try:
         doc = adsk.core.Application.get().activeDocument
-        return doc.creationId if hasattr(doc, 'creationId') else doc.name
+        token = doc.creationId if hasattr(doc, 'creationId') else doc.name
+        _job_names[token] = doc.name
+        return token
     except Exception:
         return None
 
@@ -1302,40 +1347,43 @@ def _wait_idle(tries=300):
         adsk.doEvents()
 
 
+def _busy(app):
+    """Is a command open?"""
+    try:
+        return app.userInterface.activeCommand != 'SelectCommand'
+    except Exception:
+        return False
+
+
 class _Attach(adsk.core.CustomEventHandler):
     def notify(self, args):
-        if not _pending and not _calls and not _last:
-            return
-        _wait_idle()
-        app = adsk.core.Application.get()
+        if not _queued() or _in_execute[0] or _running[0]:
+            return                  # still queued work is asked for again (_tick)
+        _running[0] = True
         try:
-            busy = app.userInterface.activeCommand != 'SelectCommand'
-        except Exception:
-            busy = False
-        if busy:
-            # Still inside a command: try again rather than change setups in it (a few times only).
-            _RETRIES[0] += 1
-            if _RETRIES[0] <= 20:
-                try:
-                    app.fireCustomEvent(ATTACH_EVENT, '')
-                except Exception:
-                    pass
-                return
-            app.userInterface.messageBox('QuickStack is waiting to update the setups, but a dialog is '
-                                         'still open. Close it; the update runs the next time you run '
-                                         'Orient Part or Soft Jaws.', 'QuickStack')
-            _RETRIES[0] = 0
-            return
-        _RETRIES[0] = 0
+            self._run(args is not None and args.additionalInfo == AGAIN)
+        finally:
+            _running[0] = False
+
+    def _run(self, again):
+        app = adsk.core.Application.get()
+        # Asked again, a dialog may be open that the user is working in: leave it alone.
+        if not (again and _busy(app)):
+            _wait_idle()
+        if _busy(app):
+            return                  # never change setups inside a command: _tick asks again
         here = _doc_token()
-        skipped = [c for c in _calls + _last if c[1] != here] + [p for p in _pending if p[2] != here]
+        if here is None:
+            return                  # Fusion can't say which document is showing: ask again
+        skipped = [c[1] for c in _calls + _last if c[1] != here] + [p[2] for p in _pending if p[2] != here]
         _calls[:] = [c for c in _calls if c[1] == here]
         _last[:] = [c for c in _last if c[1] == here]
         _pending[:] = [p for p in _pending if p[2] == here]
         if skipped:
-            app.userInterface.messageBox('You switched to another document before QuickStack finished '
-                                         'updating the job\'s setups. Open the job and run Orient Part '
-                                         '(or Soft Jaws) again.', 'QuickStack')
+            names = sorted({'"{}"'.format(_job_names[t]) if _job_names.get(t) else 'another job' for t in skipped})
+            app.userInterface.messageBox('QuickStack did not finish the setups in {}: another document was '
+                                         'showing by then. Open that job and run Orient Part (or Soft Jaws) '
+                                         'again.'.format(' and '.join(names)), 'QuickStack')
         while _calls:
             fn, _ = _calls.pop(0)
             _IN_COMMAND[0] = False
@@ -1350,7 +1398,7 @@ class _Attach(adsk.core.CustomEventHandler):
         if _pending:
             self._attach(app)
         if _pending or _calls:
-            return                  # a call queued more work: its event runs the last calls after it
+            return                  # a call queued more work: the next event does it, then the last calls
         while _last:
             fn, _ = _last.pop(0)
             try:
@@ -1412,6 +1460,11 @@ def stop():
         adsk.core.Application.get().unregisterCustomEvent(ATTACH_EVENT)
     except Exception:
         pass
+    for queue in (_pending, _calls, _last):
+        queue.clear()                             # so the timer stops asking
+    if _timer[0] is not None:
+        _timer[0].cancel()
+        _timer[0] = None
     _attach_handlers.clear()
 
 
