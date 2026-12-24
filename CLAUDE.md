@@ -66,6 +66,11 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   tries: `_tick` fires the event again every second until the queues are empty. Work left in a queue
   turned up in a later run as "You switched to another document". A command that queues work runs
   its execute inside `fusion_setup.executing()`.
+- Manufacture works on its own copy of the job. Pieces an add-in moves while Manufacture is the active
+  workspace don't reach that copy: setups read the new position, but operations use the old one
+  (toolpaths at the old height still marked valid, 3D ones fail with "Model is empty"). Switching to
+  Design and back updates it (checked in Fusion). `fusion_setup._refresh_cam` does that before any
+  queued setup work or toolpath generation.
 - A CAM choice parameter's `value.value` can be stale after it's set: `wcs_origin_mode` set to
   'point' still reads the orientation's 'coordinateSystem', even through a fresh lookup, while
   `expression` reads `'point'`. Read choices with `fusion_setup._current` (a plain quoted
