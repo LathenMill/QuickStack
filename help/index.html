@@ -4,284 +4,926 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QuickStack help</title>
+<!-- How this page is laid out (keep it this way so things stay easy to find):
+     - Tabs = <section class="tab">. Each job and Set up match the two groups on the toolbar.
+     - One <details class="sec"> per button, headed with the button's name. Long ones are split into
+       <details class="sub"> parts. A topic more than one button shares (toolpaths, changing a job) has
+       one section of its own; link to it instead of saying it twice.
+     - Every section and part has an id. Link with <a href="#id">: the tab and section open by themselves.
+     - data-find = extra words people may search for that aren't in the text.
+     tests/test_help.py checks the ids, links, icons and that every button has a section. -->
 <style>
   :root {
     --bg: #F5F7FA; --panel: #FFFFFF; --ink: #1B2533; --muted: #5B6678; --line: #D9DFE7;
-    --navy: #1F3A5F; --gold: #B8901F; --gold-bg: #FBF3DC; --code: #EEF2F7;
+    --navy: #1F3A5F; --gold: #B8901F; --gold-bg: #FBF3DC; --code: #EEF2F7; --hit: #FFE58A;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #1E2430; --panel: #262D3A; --ink: #E6EAF0; --muted: #9AA5B5; --line: #3A4352;
-      --navy: #8FB4E3; --gold: #E2B84A; --gold-bg: #3A3322; --code: #303848;
+      --navy: #8FB4E3; --gold: #E2B84A; --gold-bg: #3A3322; --code: #303848; --hit: #6B5716;
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
     --bg: #1E2430; --panel: #262D3A; --ink: #E6EAF0; --muted: #9AA5B5; --line: #3A4352;
-    --navy: #8FB4E3; --gold: #E2B84A; --gold-bg: #3A3322; --code: #303848;
+    --navy: #8FB4E3; --gold: #E2B84A; --gold-bg: #3A3322; --code: #303848; --hit: #6B5716;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: 14px/1.5 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
-  main { max-width: 680px; margin: 0 auto; padding: 18px 16px 40px; }
-  header { border-left: 4px solid var(--gold); padding: 2px 0 2px 12px; margin-bottom: 18px; }
-  h1 { font-size: 22px; line-height: 1.2; margin: 0; color: var(--navy); letter-spacing: -0.01em; }
-  header p { margin: 4px 0 0; color: var(--muted); }
-  h2 { font-size: 15px; margin: 26px 0 8px; color: var(--navy); }
+  a { color: var(--navy); text-underline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
+
+  .top { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .top > div { max-width: 712px; margin: 0 auto; padding: 0 16px; }
+  .bar { display: flex; align-items: center; gap: 10px; padding-top: 10px !important; }
+  h1 { font-size: 16px; line-height: 1.2; margin: 0; color: var(--navy); white-space: nowrap; }
+  #find { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--bg);
+          border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  #back { font: inherit; font-size: 13px; color: var(--navy); background: none; border: 1px solid var(--line);
+          border-radius: 6px; padding: 5px 9px; cursor: pointer; white-space: nowrap; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px 18px; padding-top: 6px !important; }
+  .tabs button { font: inherit; font-weight: 600; color: var(--muted); background: none; border: 0;
+                 border-bottom: 3px solid transparent; padding: 6px 0 7px; cursor: pointer; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-selected="true"] { color: var(--navy); border-bottom-color: var(--gold); }
+
+  main { max-width: 712px; margin: 0 auto; padding: 14px 16px 40px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; color: var(--navy); }
+  .tab > h2:first-child { margin-top: 4px; }
   p, li { max-width: 68ch; }
-  ol.flow { list-style: none; padding: 0; margin: 0; counter-reset: step; }
-  ol.flow > li { counter-increment: step; }
-  details { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; }
-  details[open] { border-color: var(--navy); }
-  summary { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer;
-            list-style: none; font-weight: 600; }
+  p { margin: 8px 0; }
+  details.sec { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; }
+  details.sec[open] { border-color: var(--navy); }
+  summary { cursor: pointer; list-style: none; font-weight: 600; }
   summary::-webkit-details-marker { display: none; }
-  summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
-  summary img { width: 24px; height: 24px; flex: none; }
-  ol.flow summary::before { content: counter(step); flex: none; width: 20px; height: 20px; border-radius: 50%;
-            background: var(--navy); color: var(--panel); font-size: 12px; display: grid; place-items: center; }
-  summary .why { margin-left: auto; font-weight: 400; color: var(--muted); font-size: 12.5px; text-align: right; }
-  .body { padding: 0 14px 12px 14px; }
+  .sec > summary { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+  .sec > summary img { width: 24px; height: 24px; flex: none; }
+  .sec > summary .why { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+  .sec > summary::after, .sub > summary::before { content: ""; flex: none; width: 7px; height: 7px;
+            border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+  .sec > summary::after { margin-left: auto; margin-right: 3px; }
+  details[open] > summary::after, details[open] > summary::before { transform: rotate(45deg); }
+  .body { padding: 0 14px 12px; }
+  details.sub { border-top: 1px solid var(--line); }
+  .sub > summary { display: flex; align-items: center; gap: 10px; padding: 7px 2px; color: var(--navy); }
+  .sub > div { padding: 0 2px 8px 19px; }
+  .sub > div > :first-child { margin-top: 0; }
   .body ul, .body ol { padding-left: 20px; margin: 6px 0; }
-  .body li { margin: 3px 0; }
+  .body li { margin: 4px 0; }
+  .start { padding-left: 20px; margin: 6px 0 14px; }
   code { background: var(--code); padding: 1px 5px; border-radius: 3px; font-size: 12.5px;
-         font-family: Consolas, "SF Mono", Menlo, monospace; }
-  .tip { background: var(--gold-bg); border-left: 3px solid var(--gold); padding: 8px 10px; margin: 8px 0;
-         border-radius: 0 4px 4px 0; }
+         font-family: Consolas, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
+  .tip { background: var(--gold-bg); border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 6px 0; }
-  th, td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 600; }
-  td:first-child { white-space: nowrap; }
+  td:first-child { min-width: 92px; }
+  #problems td:first-child { width: 38%; font-weight: 600; }
+
+  #results button { display: block; width: 100%; text-align: left; font: inherit; color: var(--ink);
+                    background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+                    padding: 8px 12px; margin: 0 0 6px; cursor: pointer; }
+  #results button:hover { border-color: var(--navy); }
+  #results b { display: block; color: var(--navy); font-size: 13px; }
+  mark { background: var(--hit); color: inherit; border-radius: 2px; }
+  .found { background: var(--hit); border-radius: 4px; }
   footer { margin-top: 26px; color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
-<main>
-<header>
-  <h1>QuickStack help</h1>
-  <p>From a customer STEP to a part held in real workholding, with Prep, Op&nbsp;1 and Op&nbsp;2 set up.</p>
+<header class="top">
+  <div class="bar">
+    <h1>QuickStack help</h1>
+    <input id="find" type="search" placeholder="Search, e.g. jaw gap" aria-label="Search the help" autocomplete="off" hidden>
+    <button id="back" type="button" hidden>← Back</button>
+  </div>
+  <div class="tabs" role="tablist" hidden></div>
 </header>
+<main>
+<div id="results" aria-live="polite" hidden></div>
 
-<h2>Set up once: fixtures, machines, stacks</h2>
-<p>The toolbar has two groups: <b>Each job</b> (New Job, Orient Part, Adjust Stock, Soft Jaws, Help) and <b>Set up</b> (Rig and Library as icons; Register, Machine, Stack and Settings in its dropdown). In Manufacture, <b>New Job</b>, <b>Orient Part</b> and <b>Adjust Stock</b> are also on the <b>Milling</b> tab in the <b>Setup</b> group, right after New Setup. A <b>fixture</b> is one registered item (plate, riser, vise, jaw, sliding carrier); a <b>stack</b> is a saved combination of fixtures for one machine.</p>
-<ol class="flow">
-  <li><details>
-    <summary><img src="../resources/rig/32x32.png" alt="">Rig a fixture <span class="why">Rig</span></summary>
-    <div class="body">
-      <p>Open the vendor model of a plate, adapter plate, riser, vise or jaw. Delete anything that isn't that one piece and ground what's left. Then click <b>Rig</b>.</p>
-      <ol>
-        <li><b>Type</b>: what the file is.</li>
-        <li><b>Up</b>: a face that points up as it sits on the machine. <b>X along</b>: a straight edge that will run along machine X as it sits on the machine (at stack rotation 0). On a vise that's usually the way the jaws move; if the vise sits turned so the jaws move along machine Y, click an edge across the vise. When re-rigging, pick it the same way as last time, or stacks that use it turn 90°.</li>
-        <li>Fill each box: click the box, then the geometry. A face uses its center, a circular edge its center, a straight edge its midpoint.</li>
-      </ol>
-      <ul>
-        <li><b>Plate</b>: bottom face (or the locating spigot's edge, if the face isn't symmetric), top face, then all the receiver holes at their top edges. Every 4 holes on a 96 (or 52) square become one receiver, named Left / Center / Right by position.
-          <ul>
-            <li><b>A vise bolts to the middle of the plate</b> (no zero-point receivers): leave <b>Receivers</b> empty. You get one receiver, <i>Center</i>, at the middle of the top face.</li>
-            <li>Fusion lets a face be clicked in only one box, so the top face can't also be <b>Up</b>. On a plate, leave <b>Up</b> empty: it's taken from the top face.</li>
-          </ul>
-        </li>
-        <li><b>Adapter plate</b> (bolts to the machine pallet; a vise, fixture or zero-point plate bolts to it): bottom face (or the locating spigot's edge) and top face. There's no stud pattern to pick. Leave <b>Up</b> and <b>Mounting spots</b> empty for one spot, <i>Center</i>, in the middle of the top face. For more spots, click a point or circular edge at the middle of each; they're named Left / Center / Right along X.</li>
-        <li><b>Riser</b>: bottom face (or each stud where it meets the face), then the top receiver's 4 holes at their top edges.</li>
-        <li><b>Vise</b>: first set <b>Jaws mount on</b>, then click the bottom face and top center. Rig the base only: hide or delete any jaws or carriers in the model.
-          <ul>
-            <li><i>This vise</i> (jaw mounts in this file): <b>Jaw 1 mount</b> / <b>Jaw 2 mount</b>, where each jaw bolts on (a face, or both jaw screw holes; on a self-centering vise with no jaw mounts, the two ends of the lead screw). On a Kurt-style vise make jaw 1 the <b>fixed</b> jaw.</li>
-            <li><i>Jaw 2 on a separate carrier</i> (Kurt-style, the moving jaw bolts to a sliding carrier that is its own file): <b>Jaw 1 mount</b> (the fixed jaw) and the <b>Slide surface</b> the carrier slides on.</li>
-            <li><i>Both jaws on separate carriers</i> (self-centering, both carriers are their own file, e.g. Schunk KSC): no jaw mounts to click and nothing to insert. The jaw mounts are made on the center line through <b>Vise center</b>, at the height of <b>Jaws sit on</b> (the vise face level with the carriers' tops). If <b>X along</b> runs across the vise (the vise sits turned on the machine), also click any straight edge the way the jaws move as <b>Jaw travel</b>. In Register, pick the carrier as <i>Sliding carrier</i> and tick <i>Both jaws move</i>: Register warns if either is missing.</li>
-          </ul>
-          <b>Jaws sit on (face)</b>: the flat face the jaws rest on. The jaw mounts are put at that height, so clicking screw holes at their bottoms or a key slot's floor doesn't sink the jaws. Up can be left empty: it's taken from this face. Tick <i>Jaws can be reversed</i> if they can. The bottom center is also where it sits when bolted onto an adapter plate; a vise with no zero-point studs uses <b>Stud pattern</b> <i>None (bolts down)</i>. Re-rigging with a different <b>Jaws mount on</b> removes the jaw mounts (and slide surface) the new choice doesn't use.</li>
-        <li><b>Sliding carrier</b> (the part a Kurt's moving jaw rides on): its own file. Rig it: the jaw screw holes (<b>Mounting point</b>), <b>Jaw sits on (face)</b> (its top face, where the jaw's bottom rests, not the floor of a key slot), the jaw face, and its <b>Bottom face (slides on vise)</b>. Up can be left empty: it's taken from the top face. Register the carrier first, then rig the vise with <b>Jaws mount on</b> set to <i>Jaw 2 on a separate carrier</i> (or <i>Both jaws on separate carriers</i>) and pick the carrier as the vise's <i>Sliding carrier</i> in Register.</li>
-        <li><b>Carrier with two jaw positions</b> (e.g. a self-centering vise whose carriers take the jaw in two places): rig the carrier with the first set of jaw screw holes as <b>Mounting point</b> and the second set as <b>Mounting point, position B</b>. Rig the vise with <b>Jaws mount on</b> <i>Both jaws on separate carriers</i> (tick <i>Jaws can be reversed</i> for R). Register the vise with this carrier as its <i>Sliding carrier</i>: stacks can then pick jaw position A or B, with <i>Reversed jaws</i> on either. The jaws land the same either way; the carrier is placed so the jaw sits on the holes of the chosen position.</li>
-        <li><b>Jaw</b>: its <b>Mounting point</b> (the same spot you picked as the jaw mount on the vise), its <b>Bottom face</b> (the flat face that rests on the vise or carrier, not the bottom of a key) and its <b>Clamping edge</b>. Up can be left empty: it's taken from the bottom face. For a dovetail jaw, pick the 45° face and the jaw top face.</li>
-      </ul>
-      <p><b>Why the "sits on" faces:</b> a jaw's key and the slot it fits are rarely the same depth, and screw holes are often clicked at different heights on the two parts. Rig puts the jaw mounts on the vise or carrier and the jaw's Mounting point at the height of the faces that actually touch, so the jaw sits flat instead of sinking in or floating. If you click the mounts themselves as faces (the touching faces), the "sits on" box isn't needed.</p>
-      <p>The <b>What to click</b> box in Rig explains every pick. When you click OK, Rig offers to open Register.</p>
-      <p><b>Re-rigging</b> a file that's already in the library: run Rig again. A plate's receivers that aren't picked this time are removed (Rig's message lists them). Save, then say Yes to Register: it shows <i>Ready to update</i> and keeps the library entry, so machines that use it don't need changing. A stack set on a receiver that was removed needs a new <b>Position</b> in Stack.</p>
-      <p class="tip">Check the triads, then save. Studs and receivers must sit flush on their faces: never pick stud tips or down inside a counterbore.</p>
-    </div>
-  </details></li>
-  <li><details>
-    <summary><img src="../resources/register/32x32.png" alt="">Add it to the library <span class="why">Register</span></summary>
-    <div class="body">
-      <ul>
-        <li>Open the rigged file and click <b>Register</b>. The check at the bottom must show ✔.</li>
-        <li><b>Jaw type</b>: the same text on a vise and the jaws that fit it, for example <code>Makro-Grip 77</code> (only letters and numbers count). It pairs them, it doesn't describe them: a vise typed <i>Self Centering</i> and jaws typed <i>Serrated</i> won't match. Register's Check box warns when nothing in the library has the same jaw type, and lists what's there.</li>
-        <li><b>Clamping range</b> (vises): the vendor's numbers in mm per jaw position, for example <code>A 8.3-78, R 60.3-128</code>. A is jaws forward, R is reversed. With more than one position, add R to a position for its reversed range: <code>A 0-60, AR 50-110, B 40-100, BR 90-150</code>.</li>
-        <li><b>How it grips</b> (jaws): <i>Flat / step</i>, or <i>5th Axis vise dovetail</i>. For dovetail jaws, also measure (Inspect &gt; Measure on the jaw) the <b>pocket floor below the jaw top</b> and how far the <b>lip tip</b> sits back from the sharp corner (the chamfer size): used when the jaws hold flat stock on the dovetail edge.</li>
-        <li><b>Both jaws move (self-centering)</b> (vises): off for a Kurt-style vise, where the part sits against the fixed jaw 1.</li>
-        <li><b>Jaw gap when cutting</b> (soft jaw blanks): how far apart the jaws sit when the pocket is cut.</li>
-      </ul>
-      <p>Changed the file later? Save it and click Register again; stacks keep working.</p>
-    </div>
-  </details></li>
-  <li><details>
-    <summary><img src="../resources/machine/32x32.png" alt="">Set up a machine <span class="why">Machine</span></summary>
-    <div class="body">
-      <p>Name it, tick the plates that live on it (zero-point and adapter plates), pick its <b>Fusion machine</b> from your machine library (assigned to every setup so simulation, 3+2 tool angles and the post use the real machine), and set how stock is sized for new jobs: material per side, on top (default .020"), under the part, and the size to round up to.</p>
-      <p><b>OP 1 WCS</b> sets where new OP 1 setups on this machine put X0 Y0 Z0 (OP 2's and later ops' are picked for each job in Orient Part):</p>
-      <ul>
-        <li><b>Stock Top Center</b> (the default): the top center of the stock.</li>
-        <li><b>Pallet Top Center</b>: the <code>FM_PlateMount</code> of the plate the stack sits on (the adapter plate if there is one, else the zero-point plate), using its X, Y and Z. A vise bolted straight to the table uses its <code>FM_Bottom</code>.</li>
-        <li><b>Stock Bottom Center</b>: the bottom center of the stock.</li>
-      </ul>
-      <p>Whatever the WCS, its X, Y and Z are those of the plate under the setup's stack, so the stack sits the right way round on the machine (OP 2's stack is turned over, so its X is reversed). Without a stack, OP 1 uses the job's axes and OP 2 the job's flipped left over right.</p>
-      <p>Whatever the WCS, a new setup's <b>Part Attach Point</b> (Machine tab) is put on the pallet top point under its stack, so Fusion's machine simulation sits the plate down on the table, centered.</p>
-      <p>Both apply when a setup is first made. A setup that already exists keeps its WCS and attach point, except that ones QuickStack put on the pallet follow the stack when you change it in Orient Part, and an OP 2 (or later) setup gets its WCS again when you change that op's WCS choice in Orient Part. Anything you pick by hand is left alone.</p>
-    </div>
-  </details></li>
-  <li><details>
-    <summary><img src="../resources/stack/32x32.png" alt="">Save stacks for that machine <span class="why">Stack</span></summary>
-    <div class="body">
-      <p>A stack is a complete setup you pick per job: plate and position, rotation, optional riser, vise, jaws, jaw position (A, or B on a two-position carrier), <b>Reversed jaws</b> (offered when the jaw has a reversed clamping edge) and where the part sits. Reversed jaws is the same as the old jaw position R, so R isn't listed; stacks saved with R open as A with Reversed jaws ticked.</p>
-      <ul>
-        <li><b>Adapter plate</b> (shown when the machine has one): pick it, its <i>Mounting spot</i> and <i>Rotation on adapter</i>. Then either leave <b>Zero-point plate</b> at (none) to bolt the vise or fixture straight onto the adapter, or pick a zero-point plate that sits on the adapter, with the vise on its receiver as usual.</li>
-        <li><b>Second vise on this plate</b> holds one long stock across two vises.</li>
-        <li><b>Riser</b> lifts the vise; choose which riser receiver it sits on. <i>Rotation on plate</i> turns the riser, <i>Vise rotation on riser</i> turns the vise on top of it.</li>
-        <li>The check must say <i>Ready to save</i>. Make the Left / Right / reversed versions with <b>Library → Duplicate</b>.</li>
-        <li>Tick <b>Show in 3D after saving</b> to check the stack goes together the way you want: OK saves it, then opens it in a new design, the same as <b>Library → Show in 3D</b>, with the jaws at the middle of the clamping range. If something's wrong, open Stack again and change it. The box stays ticked until you untick it (until Fusion restarts).</li>
-        <li>Tick <b>Check fit after saving</b> to have QuickStack look for parts that run into each other. OK saves the stack, then builds it in a new design at the smallest and the largest opening of its clamping range and lists every overlap between its parts (a few seconds):
-          <ul>
-            <li><b>✖</b> (red in the view): parts running into each other, e.g. a jaw sitting 0.4&nbsp;mm into its carrier, jaws or carriers colliding at the smallest opening, a vise not sitting on its plate. Usually a mount picked in the wrong place or at the wrong height in Rig, a clamping range past what the vise really does, or a position or rotation that doesn't fit. Fix it and check again.</li>
-            <li><b>?</b> (yellow): overlaps shaped like a bolt, screw or pin in its hole or nut. Vendor models usually draw tapped holes at tap-drill size, so the thread overlaps them: that's normal. Look at it in the view if it isn't a bolt, screw or pin.</li>
-          </ul>
-          The view is left at the opening with a problem (else the smallest), with the parts see-through and the overlaps coloured. Check fit also shows the stack, so it takes the place of Show in 3D when both are ticked. A vise with no clamping range is checked at 2&nbsp;in only.</li>
-      </ul>
-    </div>
-  </details></li>
+<!-- ============================================================ Each job -->
+<section class="tab" id="jobs" data-tab="Each job">
+<h2>Each job</h2>
+<ol class="start">
+  <li><a href="#newjob">New Job</a>: choose the customer's STEP.</li>
+  <li><a href="#orient">Orient Part</a> opens by itself: turn the part, pick the machine and its stacks, check the stock, click <b>Build</b>.</li>
+  <li><a href="#softjaws">Soft Jaws</a>, if OP 2 uses them.</li>
+  <li>Program it in Manufacture.</li>
 </ol>
+<p>First time? Fixtures, machines and stacks have to be <a href="#setup">set up</a> once.</p>
 
-<h2>Every job</h2>
-<ol class="flow">
-  <li><details open>
-    <summary><img src="../resources/newjob/32x32.png" alt="">Start from the STEP <span class="why">New Job</span></summary>
-    <div class="body">
-      <p>Choose where the part comes from: <b>a file on your computer</b> (STEP, IGES, SAT, SMT or .f3d), <b>the design you have open</b>, or <b>a design in the folder open in the Data Panel</b>. It's copied into a new job, so the customer's model is never changed, and Orient opens.</p>
-      <p><b>The open design (work in it, no copy)</b> makes the design you have open into the job instead: handy for a part you modelled yourself and want to program in the same file. Its visible bodies and components move into a <b>Part</b> component, and Orient Part turns and moves that. Stock, workholding and setups are added to this file and it's saved where it is. Hidden bodies, sketches and construction geometry stay where they were and aren't part of the job.</p>
-    </div>
-  </details></li>
-  <li><details>
-    <summary><img src="../resources/newfrom/32x32.png" alt="">Start from a job that's already programmed <span class="why">New From Job</span></summary>
-    <div class="body">
-      <p>For a part that's like one you've already programmed (extra or missing features, even mirrored). Open the programmed job, then click <b>New From Job</b>. The Parent list shows open jobs that have been through Orient Part, and the jobs in your local jobs folder (Keep jobs local). Or pick <b>Pick a job file on this computer</b> under Parent to use a job saved as an .f3d (handy with Keep jobs local): it opens as an unsaved copy, the file isn't changed, and you can close the copy without saving once the new job is built.</p>
-      <p><b>Part from</b> has New Job's three copy choices: <b>A file on my computer</b> (click <b>Choose part file…</b>; STEP, IGES, SAT, SMT or F3D), <b>The open design</b> (any open design that isn't a job: use this for SolidWorks, Parasolid and other formats you opened with File &gt; Open; keep ITAR parts out of the cloud), or <b>A design in the Data Panel folder</b>.</p>
-      <ol>
-        <li><b>Parent:</b> the programmed job (the active one by default). <b>Name:</b> the new job's name (blank uses the new part's file name). <b>Orient:</b> <i>Keep the parent's</i> when the new part is modelled the same way round; <i>Re-pick</i> for mirrored or turned parts.</li>
-        <li><b>Build</b> asks for the new part file, then opens <b>Orient Part</b> with the parent's machine, stacks, grip and stock settings already chosen. Check the stock for the new part's size and click <b>Build</b>.</li>
-        <li>Each new setup gets the parent's own operations (its tools and feeds, not the shop templates), not generated. Prep's dovetail toolpaths are resized for the new dovetail as usual.</li>
-        <li>The result lists every operation that came over without its picks (contours, faces, edges, holes): re-pick those, delete the operations this part doesn't need, then right-click each setup &gt; <b>Generate</b>.</li>
-      </ol>
-      <p>The parent job is only read: it's never changed, saved or closed. Soft jaws aren't reused: run <b>Soft Jaws</b> on the new part (it gets the parent's OP2 Softjaws operations and settings).</p>
-    </div>
-  </details></li>
-  <li><details open>
-    <summary><img src="../resources/orient/32x32.png" alt="">Orient, pick the stack, Build <span class="why">Orient Part</span></summary>
-    <div class="body">
-      <p>One dialog, top to bottom, with every section open. <b>Result</b> (stock and part size, jaw opening) is at the bottom; anything that needs attention shows in a line just above it. Click a section's title to fold it away. Picking a <b>Face</b> moves straight on to <b>X along</b>.</p>
-      <ol>
-        <li><b>OP 1 Orientation.</b> <b>Face</b>: a flat face, and whether it sits on the jaws or faces the spindle. <b>X along</b>: an edge for machine X. Fix it with <b>Turn left</b>, <b>Turn right</b> and <b>Flip</b>. The gold box is the stock.</li>
-        <li><b>Machine, stacks and templates.</b> Pick the <b>Machine</b> and how many <b>Setups</b> the job has: a new job starts with <b>1</b> (OP 1 only); raise it to add OP 2, OP 3 … up to OP 6. Then each setup in order, with its <b>Template</b> right under its stack. A stack that has a picture shows it under its list, so you can see you've got the right one (see <b>Library → Picture from this view</b>): <b>Prep stack</b> (dovetail jobs; holds the raw block), <b>OP 1 stack</b>, and for each op after OP 1:
-          <ul>
-            <li><b>OP 2</b> (<b>OP 3</b> …): the stack that holds the part in that op, then its <b>Template</b> (and for OP 2, the <b>Soft jaw</b> template).</li>
-            <li><b>Sits on</b>: which side of the part sits down on the jaws, named as the part sits in OP 1 (front = toward you). <i>OP 1 top down (flip)</i> is the usual flip; the others put the part on its bottom, its front or back side, or its left or right end. <b>Face I pick</b> shows a <b>Face</b> box: click the flat face of the part that sits on the jaws (any flat face, angled ones too; the part is measured along that face, so the jaws close on its real size across them). The face is saved with the job and still holds when you re-orient OP 1 (the box shows empty next time: the saved face is used until you pick another). A face already picked as OP 1's <b>Face</b> can't be picked again: use OP 1 top down or bottom down for that one. Build won't run until every op set to Face I pick has a face. <b>X along</b> (optional, every op): a straight edge of the part that should run along the jaws (machine X), like OP 1's X along; picking a Face moves straight on to it. Any straight edge works, angled ones too: it's laid flat on the jaws and the part is measured that way round. An edge already picked for OP 1 can't be picked again. It's saved with the job. Next time the box shows empty with <b>Last X along</b> ticked under it: the saved edge is still used. Untick Last X along to go back to the usual way round, or pick a new edge. <b>Turn</b> (0°, 90°, 180°, 270°) then spins the part on the jaws: 90° and 270° make them grip its other two sides, 180° turns it end for end (use it when X along points the wrong way). The jaws close on the part's size across them.</li>
-            <li><b>WCS</b>: <b>Pallet Top Center</b> (the <code>FM_PlateMount</code> of the plate that op's stack sits on, with its X, Y and Z; without a stack, Model Bottom Center is used) or <b>Model Bottom Center</b> (the center of the part's side that faces the spindle in that op; after the usual flip, OP 1's bottom).</li>
-            <li><b>Offset</b>: the op's work offset, G55 to G59 (OP 2 starts at <b>G55</b>, OP 3 at G56, and so on; G54 is OP 1's).</li>
-          </ul>
-          All of it is saved with the job. The WCS and offset are set when the setup is made, and again whenever you change them here: change an op's WCS, or how the part sits (Sits on, its Face, X along or Turn), and click Build, and its existing setup gets the WCS set again (a WCS you set by hand in the setup is kept until you do). On a stack tilted onto an angled face, the WCS axes are taken from flat faces of that stack, as you'd pick them by hand; with no stack, from a flat face or straight edge of the part (the X along edge). OP 1's WCS comes from the machine and OP 1 is always G54. <b>Lowering Setups never deletes a setup</b>: a setup past the count is left as it is (its stack is hidden as old), and the message says so; delete it yourself if you don't need it. Jobs made before this setting existed open with 2. Each setup gets its own Workholding group, fixtures and machine. With dovetail jaws, <b>OP 1 grip</b> picks <i>Cut a dovetail</i> (Prep cuts it, the jaws hold the dovetail) or <i>Flat stock on the dovetail edge</i> (plain stock sits on the step at the bottom of the jaws' dovetail and the lip edge grips its sides: no dovetail, no Prep). How deep the pocket is and where the lip tip sits are set per jaw in Register (<i>Flat stock: pocket floor below jaw top</i> and <i>lip tip back from the corner</i>). The choice is saved with the job. Each <b>Template</b> comes from your Manufacture template library; the <b>Soft jaw</b> one shows when the OP 2 stack has soft jaws and is used for the OP2 Softjaws setup that Soft Jaws makes. Prep always uses the dovetail prep template from Settings. A template is applied only when QuickStack first creates that setup; existing setups are never changed. OP 1, OP 2 and later, and OP2 Softjaws template toolpaths are added but not generated: right-click the setup &gt; Generate. Prep's are generated if <i>Generate template toolpaths</i> is ticked in Settings.</li>
-        <li><b>Stock.</b> <b>Stock mode</b>, like Fusion's: <i>Relative size box</i> (allowances from the machine), <i>Fixed size box</i> (exact X × Y × Z), <i>Relative / Fixed size cylinder</i> (bar lying along X or standing), or <i>From solid</i> (a casting or near-net body, inserted as its own component). Fixed size starts at the part's size rounded up to <b>Round to</b> (Z also holds the Top stock, and the dovetail depth on dovetail jaws), and follows the part as you orient it. Type your own size to keep it; type 0 to go back to the part's size. Dovetail stacks need a box. The Result shows stock, dovetail and jaw opening. A ✖ line means this stack can't hold it, and lists stacks that can: Build won't run until it's fixed (change the stock or pick another stack).</li>
-        <li><b>Build.</b> Builds the stock, places the stacks, creates the setups and saves to your jobs folder.</li>
-      </ol>
-      <p>Run Orient again any time to change the orientation or stack. It opens with the part the way it sits now, so you only pick a face if you want to turn it over. Setups and toolpaths are updated, not duplicated: existing setups get the new fixtures (and machine, if it changed), and a new WCS or offset only if you changed that choice or how the part sits; their stock settings are left as you have them. Stacks you keep are moved, never rebuilt: OP 1's jaws follow the new stock, Prep follows the block and each later op's stack follows the part (OP 2's cut soft jaws included), so the setups keep pointing at the same bodies. Setups are updated just after the dialog closes.</p>
-      <p><b>Changing a stack</b> on a job that has setups: the old one isn't deleted (the setups still use it). It's hidden as <i>Workholding … (old)</i>; once each setup shows the new stack as its fixtures, delete the old group. <b>Changing the stock shape</b> (box, dovetail, bar) on a job with setups isn't allowed, because it would replace the stock body the setups use; start a new job for that. A stock <i>From solid</i> is kept as it is.</p>
-    </div>
-  </details></li>
-  <li><details>
-    <summary><img src="../resources/adjuststock/32x32.png" alt="">Change the stock or stack later <span class="why">Adjust Stock</span></summary>
-    <div class="body">
-      <p>Same dialog as Orient Part without the orientation section: the part stays exactly as it is. Change the stock mode, allowances or size, or swap the stacks, then <b>Build</b>.</p>
-      <p>When the stock keeps its shape (box stays box, bar stays a bar along the same axis), the existing stock body is resized in place, so toolpath selections on the stock are kept. Changing the shape, or using <i>From solid</i>, rebuilds it. Regenerate the toolpaths afterwards.</p>
-    </div>
-  </details></li>
-</ol>
-
-<h2>Soft jaws for OP 2</h2>
-<details>
-  <summary><img src="../resources/softjaws/32x32.png" alt="">Cut the OP 2 soft jaws <span class="why">Soft Jaws</span></summary>
+<details class="sec" id="newjob" data-find="import igs sat x_t">
+  <summary><img src="../resources/newjob/32x32.png" alt=""><span>New Job <span class="why">Start from a STEP, or the design you have open</span></span></summary>
   <div class="body">
-    <p>Needs Setups set to 2 or more, an OP 2 stack whose jaws are registered as <i>Soft jaw blank</i> with OP 2 sitting <i>OP 1 top down (flip)</i>, and one Orient run with it. Then click <b>Soft Jaws</b>. (Soft jaws on a side op, or on OP 3 and later, are cut by hand for now.)</p>
+    <p><b>Part from</b>:</p>
     <ul>
-      <li><b>Part depth in the jaws</b>, and whether the part <b>rests on the pocket floor</b> or <b>on parallels</b> (pocket cut through).</li>
-      <li><b>Corner relief end mill</b> (default .0625") and <b>Jaw gap when cutting</b> (from the blank).</li>
+      <li><b>A file on my computer</b>: STEP, IGES, SAT, SMT or F3D.</li>
+      <li><b>The open design (a copy)</b>.</li>
+      <li><b>The open design (work in it, no copy)</b>: see below.</li>
+      <li><b>A design in the Data Panel folder (a copy)</b>: the folder open in the Data Panel.</li>
     </ul>
-    <p>The jaws are placed at the cutting gap and made local to the job, then the pocket is cut: the part's exact outline (zero clearance) down to its main resting face, with a dog-bone relief at every sharp corner (and any part corner tighter than the end mill) clearing the part's corner tip by .010" so the corner never touches the jaw, and a small fillet (.010" by default) where each relief meets the walls. Holes in the part are ignored (no bosses left in the jaw). A boss sticking down from the part's bottom gets a second, deeper pocket with .010" under it. <b>Part depth in the jaws</b> is measured to the resting face. Run it again to change anything.</p>
-    <p>After the cut (the first time), an <b>OP2 Softjaws</b> setup is added at the end of the setup list for machining the jaws (not between OP 1 and OP 2: OP 2's stock comes from the setup just above it, which has to be OP 1): model = the two cut jaws, stock = a box around them, WCS = model box top center, fixtures = the rest of the OP 2 stack, OP 2's machine, and the Soft jaw template picked in Orient. If it already exists it's left as it is: re-pick its model and regenerate after re-cutting.</p>
+    <p>A copy goes into a new job, so the customer's model is never changed. Then <a href="#orient">Orient Part</a> opens.</p>
+    <details class="sub" id="newjob-here">
+      <summary>Work in the open design, no copy</summary>
+      <div>
+        <p>Makes the design you have open into the job. Handy for a part you modelled yourself and want to program in the same file.</p>
+        <ul>
+          <li>Its visible bodies and components move into a <b>Part</b> component and stay together: Orient Part turns and moves them as one.</li>
+          <li>Stock, workholding and setups are added to this file, and it's saved where it is.</li>
+          <li>Hidden bodies, sketches and construction geometry stay where they were and aren't part of the job.</li>
+          <li>A body drawn in the main design moves off its sketch: that's normal. To keep them together, make a component first and draw the sketch and body in it.</li>
+          <li>If it says a component may not move with the part, right-click that component in the browser and choose <b>Ground to Parent</b> before you Build.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="newjob-addins">
+      <summary>Started by another add-in</summary>
+      <div><p>Another add-in (an order list, say) can start New Job with the part, name, stack and stock size already filled in. Orient Part opens as usual: pick the face, check it and click <b>Build</b>.</p></div>
+    </details>
   </div>
 </details>
 
-<h2>What you get</h2>
-<div class="table-wrap"><table>
-  <tr><th>Setup</th><th>Model / stock</th><th>WCS</th></tr>
-  <tr><td>Prep</td><td>Dovetailed stock / raw block. Your prep template is applied and filled in.</td><td>Flipped left over right, bottom center</td></tr>
-  <tr><td>OP 1</td><td>Part / the stock body. Fixtures: the Workholding group.</td><td>The machine's OP 1 WCS: Stock Top Center, Pallet Top Center or Stock Bottom Center. Work offset G54.</td></tr>
-  <tr><td>OP 2 … OP 6</td><td>Part / from preceding setup (each comes right after the op before it). Only as many as <b>Setups</b> in Orient.</td><td>That op's WCS (Orient Part): Pallet Top Center, or Model Bottom Center with Z toward the spindle for the side the part sits on. Work offset from Orient (OP 2 G55, OP 3 G56 …).</td></tr>
-</table></div>
-<p>Prep only exists on dovetail stacks. In the browser, <b>Workholding</b>, <b>Stock</b> and <b>Part</b> each have one lightbulb.</p>
-
-<h2>Library and settings</h2>
-<details>
-  <summary><img src="../resources/library/32x32.png" alt="">See, rename, duplicate, delete <span class="why">Library</span></summary>
+<details class="sec" id="newfrom" data-find="copy job similar part family template mirror revision">
+  <summary><img src="../resources/newfrom/32x32.png" alt=""><span>New From Job <span class="why">Start from a similar job that's already programmed</span></span></summary>
   <div class="body">
-    <p>Tabs for <b>Stacks</b>, <b>Machines</b> and <b>Fixtures</b>. Pick an item and click a button: <b>Show in 3D</b>, <b>Picture from this view</b>, <b>Rename</b> (to the name typed above), <b>Duplicate</b> or <b>Delete</b>. Buttons act straight away (deletes ask first); <b>Close</b> closes.</p>
-    <p><b>Show in 3D</b>: opens the stack in a new, unsaved design, placed exactly as a job would get it but with no part or stock. Set the <b>Jaw opening (3D view)</b> (it starts at the middle of the clamping range). A joint origin named <i>Stock bottom center</i> marks where the stock would sit. Close the design without saving when you're done.</p>
-    <p><b>Stack pictures.</b> Each stack can have a picture. It shows under the stack's list here and in Orient Part and Adjust Stock, so you can pick stacks by eye.</p>
+    <p>For a part like one you've already programmed: extra or missing features, even mirrored. The parent job is only read, never changed.</p>
+    <ol>
+      <li>Open the programmed job and click <b>New From Job</b>.</li>
+      <li><b>Parent</b>: the job to copy. The list shows open jobs that have been through Orient Part, and the ones in your local jobs folder. For any other saved job, pick <b>Pick a job file on this computer (.f3d)</b>: it opens as an unsaved copy, which you can close without saving once the new job is built.</li>
+      <li><b>Part from</b>: where the new part comes from. For SolidWorks, Parasolid and other formats, open the file with File &gt; Open first (this goes through the cloud: not for ITAR parts), then choose <b>The open design</b>.</li>
+      <li><b>Name</b>: the new job's name (blank uses the part's file name).</li>
+      <li><b>Orient</b>: <i>Keep the parent's</i> when the new part is modelled the same way round, <i>Re-pick</i> for mirrored or turned parts.</li>
+      <li>Click <b>Build</b>. Orient Part opens with the parent's machine, stacks, grip and stock settings. Check the stock for the new part's size and click <b>Build</b> again.</li>
+      <li>The result lists every operation that came over without its picks (contours, faces, edges, holes). Re-pick those, delete the operations this part doesn't need, then right-click each setup &gt; <b>Generate</b>.</li>
+    </ol>
+    <p>Each new setup gets the parent's own operations, tools and feeds, not the shop templates. Prep's dovetail toolpaths are resized for the new dovetail.</p>
+    <p>Soft jaws aren't reused: run <a href="#softjaws">Soft Jaws</a> on the new part. It gets the parent's OP2 Softjaws operations and settings.</p>
+  </div>
+</details>
+
+<details class="sec" id="orient" data-find="build rotate">
+  <summary><img src="../resources/orient/32x32.png" alt=""><span>Orient Part <span class="why">Turn the part, pick the stacks, size the stock, Build</span></span></summary>
+  <div class="body">
+    <p>One dialog, filled in from top to bottom. Anything that needs attention shows just above <b>Result</b>: a ✖ stops Build, a ⚠ is a warning.</p>
+    <details class="sub" id="orient-op1" data-find="rotate upside down direction">
+      <summary>OP 1 Orientation</summary>
+      <div>
+        <ul>
+          <li><b>Face</b>: click a flat face of the part. <b>Face is</b> says whether it sits down on the jaws or points up at the spindle.</li>
+          <li><b>X along</b>: click an edge to run along machine X.</li>
+          <li><b>Turn ↺</b>, <b>Turn ↻</b> and <b>Flip</b> fix it if it's the wrong way round.</li>
+        </ul>
+        <p>The gold box is the stock.</p>
+      </div>
+    </details>
+    <details class="sub" id="orient-stacks" data-find="how many setups op3 op4 add operation picture">
+      <summary>Machine, stacks and templates</summary>
+      <div>
+        <ul>
+          <li><b>Machine</b>, then <b>Setups</b>: how many ops the job has. A new job starts with 1 (OP 1 only). Raise it to add OP 2, up to OP 6. Older jobs open with 2.</li>
+          <li><b>Prep</b> (dovetail jobs only): the stack that holds the raw block. <b>OP 1</b>, <b>OP 2</b> …: the stack that holds the part in that op. Its <a href="#pictures">picture</a>, if it has one, shows under the list.</li>
+          <li><b>Template</b>, under each stack: a toolpath template from your Manufacture template library. It's added when QuickStack first makes that setup; a setup that already exists is never changed. Prep uses the template from <a href="#settings-advanced">Settings</a>.</li>
+        </ul>
+        <p>Lowering <b>Setups</b> never deletes a setup. The extra one is left as it is and its stack is hidden as old: delete the setup yourself if you don't need it.</p>
+      </div>
+    </details>
+    <details class="sub" id="orient-op2" data-find="second operation side flip rotate 4th 5th axis angle origin zero g54 g55 g56 work offset">
+      <summary>OP 2 and later: how the part sits, WCS, offset</summary>
+      <div>
+        <ul>
+          <li><b>Sits on</b>: which side of the part sits down on the jaws, named as the part sits in OP 1 (front = toward you). <i>OP 1 top down (flip)</i> is the usual flip.
+            <ul>
+              <li><i>Face I pick</i>: click any flat face in the <b>Face</b> box, angled ones too. It's saved with the job and still holds when you re-orient OP 1. The box shows empty next time; the saved face is used until you pick another.</li>
+            </ul>
+          </li>
+          <li><b>X along</b> (optional): a straight edge that should run along the jaws, angled ones too. Next time the box shows empty with <b>Last X along</b> ticked under it: the saved edge is still used. Untick it to go back to the usual way round.</li>
+          <li><b>Turn</b>: spins the part on the jaws. 90° and 270° make them grip its other two sides, 180° turns it end for end.</li>
+          <li><b>WCS</b>: where the setup puts X0 Y0 Z0.
+            <ul>
+              <li><i>Pallet Top Center</i>: the point where the bottom plate of that op's stack sits on the machine. With no stack, Model Bottom Center is used.</li>
+              <li><i>Model Bottom Center</i>: the center of the part's side that faces the spindle in that op. After the usual flip that's OP 1's bottom.</li>
+            </ul>
+          </li>
+          <li><b>Offset</b>: G55 to G59. OP 2 starts at G55, OP 3 at G56, and so on. OP 1 is always G54, and its WCS comes from the <a href="#machine-wcs">machine</a>.</li>
+        </ul>
+        <p class="tip">Fusion lets a face or edge be picked in only one box. If OP 1 already uses the face you want, choose <i>OP 1 top down</i> or <i>OP 1 bottom down</i> instead.</p>
+        <p>On a stack tilted for an angled face, the WCS axes come from flat faces of that stack, as you'd pick them by hand. With no stack they come from a flat face or straight edge of the part.</p>
+      </div>
+    </details>
+    <details class="sub" id="orient-gap" data-find="soft jaw opening blank">
+      <summary>Soft jaws: Jaw gap and Jaw cut</summary>
+      <div>
+        <p>These show when the op's stack has soft jaws.</p>
+        <ul>
+          <li><b>Jaw gap</b>: how far apart the jaws sit when the pocket is cut. It starts at about half the part's size across the jaws, inside what the vise opens to, and follows the part. Type your own to keep it; type 0 to go back.</li>
+          <li>The gap must be smaller than the part, or there's no jaw left to cut into. A ✖ line says what's wrong, and Build won't run until it's fixed.</li>
+          <li>Changed it after the pocket was cut? Run <a href="#softjaws">Soft Jaws</a> again.</li>
+          <li><b>Jaw cut</b> (OP 2): the template for cutting the jaws themselves, used in the OP2 Softjaws setup. OP 2's <b>Template</b> is for machining the part.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="orient-dovetail" data-find="5th axis prep no prep lip edge step">
+      <summary>Dovetail jaws: Grip and DT %</summary>
+      <div>
+        <ul>
+          <li><b>Grip: Cut a dovetail (Prep op)</b>: Prep cuts the dovetail and the OP 1 jaws hold it. <b>DT %</b> is the dovetail's width as a share of the stock: 75% or more is best.</li>
+          <li><b>Grip: Flat stock on the dovetail edge</b>: plain stock sits on the step at the bottom of the jaws' dovetail, and the lip edge grips its sides. No dovetail, no Prep. The jaw's sizes for this are set in <a href="#register-jaw">Register</a>.</li>
+        </ul>
+        <p>Cutting a dovetail needs a box of stock, not a bar.</p>
+      </div>
+    </details>
+    <details class="sub" id="orient-stock" data-find="size allowance round bar casting material raw">
+      <summary>Stock</summary>
+      <div>
+        <p><b>Mode</b> works like Fusion's:</p>
+        <ul>
+          <li><b>Relative size box</b>: the part plus <b>Per side</b>, <b>Top</b> and <b>Bottom</b>. These start at the machine's numbers.</li>
+          <li><b>Fixed size box</b>: exact X, Y and Z. It starts at the part's size rounded up to <b>Round to</b> (with the top stock and any dovetail in Z) and follows the part. Type your own size to keep it; type 0 to go back.</li>
+          <li><b>Relative / Fixed size cylinder</b>: bar, lying along X or standing.</li>
+          <li><b>From solid</b>: a casting or near-net body. Put it in its own component, not inside Part.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="orient-build" data-find="too big too small jaws close opening">
+      <summary>Result and Build</summary>
+      <div>
+        <p><b>Result</b> shows the stock, part and dovetail sizes and what the jaws close on. A ✖ line means this stack can't hold the stock, and lists stacks that can. Change the stock or pick another stack.</p>
+        <p><b>Build</b> makes the stock, places the stacks, creates the setups and saves the job. Setups are finished just after the dialog closes: wait for the result message.</p>
+      </div>
+    </details>
+    <p>Run Orient Part again any time: see <a href="#changing">Changing a job that has setups</a>. See also <a href="#toolpaths">Toolpaths</a> and <a href="#setups">The setups you get</a>.</p>
+  </div>
+</details>
+
+<details class="sec" id="adjust" data-find="size resize allowance">
+  <summary><img src="../resources/adjuststock/32x32.png" alt=""><span>Adjust Stock <span class="why">Change the stock or stacks, leave the part as it is</span></span></summary>
+  <div class="body">
+    <p>The same dialog as Orient Part, without OP 1 Orientation. Change the stock or swap the stacks, then click <b>Build</b>.</p>
     <ul>
-      <li>The first time you <b>Show in 3D</b> a stack (or tick Show in 3D or Check fit after saving in Stack), QuickStack takes its picture from the front-right corner. That picture is grey: the 3D view is a plain copy of the workholding, without colours.</li>
-      <li>For a better one, turn and zoom any 3D view that shows the stack (a real job shows its colours), open <b>Library</b>, pick the stack and click <b>Picture from this view</b>. It replaces the old one.</li>
-      <li>Change a stack in <b>Stack</b> and its picture stops showing, because it no longer matches. <b>Show in 3D</b> takes a new one. Rename keeps the picture; Duplicate copies it.</li>
-      <li>Pictures are kept in a <i>pictures</i> folder next to the library file, so computers that share the library share them. With the library in Fusion (Settings), pictures stay on the computer that took them.</li>
+      <li>A box that stays a box, or a bar that stays a bar the same way round, is resized in place. Your toolpath picks on the stock are kept.</li>
+      <li>Another shape, or <i>From solid</i>, makes a new stock body. On a job that has setups that isn't allowed: see <a href="#changing">Changing a job that has setups</a>.</li>
+      <li>Regenerate the toolpaths afterwards.</li>
     </ul>
   </div>
 </details>
-<details>
-  <summary><img src="../resources/settings/32x32.png" alt="">Where jobs and the library are saved, and defaults <span class="why">Settings</span></summary>
+
+<details class="sec" id="softjaws" data-find="pocket dogbone dog-bone op2 parallels">
+  <summary><img src="../resources/softjaws/32x32.png" alt=""><span>Soft Jaws <span class="why">Cut the OP 2 soft jaws to the part</span></span></summary>
   <div class="body">
-    <p>Every section starts closed: click the one you want to change.</p>
+    <details class="sub" id="softjaws-before">
+      <summary>Before you start</summary>
+      <div>
+        <ol>
+          <li>The jaws are in the library as <i>Soft jaw blank</i>, and in an OP 2 stack.</li>
+          <li>In Orient Part: <b>Setups</b> is 2 or more, OP 2 uses that stack, and <b>Sits on</b> is <i>OP 1 top down (flip)</i>. Click <b>Build</b>.</li>
+          <li>Click <b>Soft Jaws</b>.</li>
+        </ol>
+        <p>Soft jaws for a part on its side, or for OP 3 and later, are cut by hand for now.</p>
+      </div>
+    </details>
+    <details class="sub" id="softjaws-dialog" data-find="clearance fillet relief corner end mill depth">
+      <summary>What each box does</summary>
+      <div>
+        <ul>
+          <li><b>Part depth in the jaws</b>: from the jaw top down to the face the part rests on.</li>
+          <li><b>Part rests</b>: <i>On the pocket floor</i>, or <i>On parallels</i> (the pocket is cut right through and the jaws grip only the sides).</li>
+          <li><b>Corner relief end mill</b>: the cutter for the relief at each sharp corner (.0625" to start with).</li>
+          <li><b>Relief clearance past part corners</b> (.010") keeps the part's corner off the jaw. <b>Fillet where reliefs meet walls</b> (.010") rounds the edge of each relief.</li>
+          <li><b>Jaw gap when cutting</b>: starts at Orient Part's <a href="#orient-gap">Jaw gap</a>, and a change here is saved there too. It must be smaller than the part and inside what the vise opens to, or nothing is cut and nothing moves.</li>
+          <li><b>Sections through the depth</b>: at how many heights the part's outline is taken. Use more for a part whose sides aren't straight up and down.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="softjaws-cut">
+      <summary>What gets cut</summary>
+      <div>
+        <ul>
+          <li>The part's exact outline (zero clearance), down to its main resting face.</li>
+          <li>A relief at every sharp corner, and any part corner tighter than the end mill.</li>
+          <li>Holes in the part are ignored, so no bosses are left in the jaw.</li>
+          <li>A boss under the part gets a second, deeper pocket with .010" under it.</li>
+        </ul>
+        <p>Run Soft Jaws again to change anything.</p>
+      </div>
+    </details>
+    <details class="sub" id="softjaws-setup" data-find="machine the jaws op2 softjaws">
+      <summary>The OP2 Softjaws setup</summary>
+      <div>
+        <p>The first cut adds an <b>OP2 Softjaws</b> setup for machining the jaws. It goes at the end of the list, because OP 2 takes its stock from the setup just above it, and that has to be OP 1.</p>
+        <ul>
+          <li>Model: the two cut jaws. Stock: a box around them. WCS: top center of that box.</li>
+          <li>Fixtures: the rest of the OP 2 stack, on OP 2's machine. Toolpaths: the <b>Jaw cut</b> template from Orient Part.</li>
+        </ul>
+        <p>Cutting the jaws again leaves this setup as it is: re-pick its model and regenerate.</p>
+        <p>If an old OP 2 stack is still in the job (<i>Workholding Op2 (old N)</i>, hidden), nothing in this setup is generated for you. Check that its model is the new jaws first.</p>
+      </div>
+    </details>
+  </div>
+</details>
+
+<h2>Good to know</h2>
+<details class="sec" id="changing" data-find="re-orient again swap stack old hidden rerun update edit">
+  <summary><span>Changing a job that has setups <span class="why">Run Orient Part, Adjust Stock or Soft Jaws again</span></span></summary>
+  <div class="body">
+    <p>Run them any time. Setups and toolpaths are updated, not duplicated. Orient Part opens with the part the way it sits now, so you only pick a face to turn it over.</p>
+    <details class="sub" id="changing-kept">
+      <summary>What changes in the setups, and what doesn't</summary>
+      <div>
+        <ul>
+          <li>Setups get the new fixtures, and the machine if it changed. Their stock settings are left as you have them.</li>
+          <li>The WCS and offset are set again only if you change them in Orient Part, or change how the part sits in that op. Until then, a WCS you set by hand is kept.</li>
+          <li>Stacks you keep are moved, not rebuilt, cut soft jaws included. Your picks on them still hold.</li>
+          <li>Fusion switches to another workspace and back for a moment. That's QuickStack making Manufacture see where the part is now.</li>
+          <li>Toolpaths made before the part moved show as out of date: right-click the setup &gt; <b>Generate</b>.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="changing-stack">
+      <summary>Swapping a stack</summary>
+      <div>
+        <p>The old stack isn't deleted, because setups may still use it. It's hidden as <i>Workholding … (old N)</i>. Once each setup shows the new stack on its Fixture tab, delete the old group.</p>
+        <p>If one of the new stack's fixtures can't be found (its file is gone, or Fusion is offline and it isn't saved on this computer), QuickStack names it and leaves the old stack in place.</p>
+      </div>
+    </details>
+    <details class="sub" id="changing-shape">
+      <summary>Changing the stock's shape</summary>
+      <div><p>Changing between box, dovetail and bar isn't allowed on a job with setups: it would replace the stock body they use. Start a new job for that. Stock <i>From solid</i> has to stay the same solid, the same way round.</p></div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="toolpaths" data-find="generate regenerate calculate out of date template automatic operations">
+  <summary><span>Toolpaths <span class="why">When they're generated for you, and when they aren't</span></span></summary>
+  <div class="body">
+    <p>Templates add toolpaths to new setups. Whether they're also generated is up to <b>Settings &gt; Defaults &gt; Toolpaths: Generate</b>:</p>
     <ul>
-      <li><b>Where jobs are saved</b>: tick <i>On this computer</i> and choose a folder to keep jobs off the cloud (fixtures are copied into the job and it's exported as <code>.f3d</code> after every step; reopen with File → Open → Open from my computer). Otherwise jobs are saved to the <b>Cloud folder</b>: open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>.</li>
-      <li><b>Where the library is kept</b>: tick <i>In Fusion</i> and pick a hub folder (open it in the Data Panel, then <i>Use the folder open in the Data Panel</i>). It's uploaded there as <code>QuickStack library.json</code>, and every computer pointing at that folder shares it; offline, the last downloaded copy is used read-only. Or keep it <b>on disk</b> in a folder every programming PC syncs.</li>
-      <li><b>Defaults</b>: what the dialogs start with, so you don't have to change them every job. For <b>New Job</b>: <b>Part from</b>. For <b>New From Job</b>: its own <b>Part from</b> (a file, the open design or a Data Panel design; it always copies the part). For <b>Orient Part</b>: <b>Face is</b> (sits down on the jaws or points up at the spindle), <b>OP 2 WCS</b> (also where later ops' WCS starts), <b>OP 2 offset</b> (G55 to G59) and <b>Stock mode</b>. You can still change any of them in the dialog. A job you've already built keeps its own choices when you run Orient again, and New From Job uses the parent job's.</li>
-      <li><b>Advanced</b>: the <b>Dovetail prep template</b> (<code>.f3dhsm-template</code>; ops are recognised by strategy and tool), <b>Generate template toolpaths</b>, and <b>Save fixtures for offline</b> (with Fusion online, saves a copy of every library fixture on this computer so stacks can be built offline).</li>
+      <li><b>No, I'll click Generate</b> (to start with): right-click the setup &gt; <b>Generate</b> when you're ready.</li>
+      <li><b>Yes, after Build</b>: after every Build in Orient Part, Adjust Stock or Soft Jaws, toolpaths that have never been generated are generated as soon as you close the result message. That covers new setups and ones that were already there.</li>
     </ul>
+    <p>These are always left for you:</p>
+    <ul>
+      <li>Toolpaths you've generated before, even when they're out of date.</li>
+      <li>Operations copied by <a href="#newfrom">New From Job</a>: check their picks first.</li>
+      <li>OP2 Softjaws while an <a href="#softjaws-setup">old OP 2 stack</a> is still in the job.</li>
+    </ul>
+  </div>
+</details>
+
+<details class="sec" id="setups" data-find="origin zero g54 g55 wcs work offset model fixtures">
+  <summary><span>The setups you get <span class="why">Model, stock and WCS of each one</span></span></summary>
+  <div class="body">
+    <div class="table-wrap"><table>
+      <tr><th>Setup</th><th>Model / stock</th><th>WCS</th></tr>
+      <tr><td>Prep (dovetail only)</td><td>Dovetailed stock / raw block</td><td>Flipped left over right, bottom center</td></tr>
+      <tr><td>OP 1</td><td>Part / the stock</td><td>G54, at the <a href="#machine-wcs">machine's OP 1 WCS</a></td></tr>
+      <tr><td>OP 2 … OP 6</td><td>Part / from the setup before it</td><td>G55, G56 …, at the <a href="#orient-op2">WCS picked in Orient Part</a></td></tr>
+      <tr><td>OP2 Softjaws</td><td>The two cut jaws / a box around them</td><td>Top center of that box</td></tr>
+    </table></div>
+    <p>Each setup gets its own Workholding group as fixtures, and its machine. In the browser, <b>Workholding</b>, <b>Stock</b> and <b>Part</b> each have one lightbulb.</p>
+  </div>
+</details>
+</section>
+
+<!-- ============================================================ Set up -->
+<section class="tab" id="setup" data-tab="Set up">
+<h2>Set up once</h2>
+<p>A <b>fixture</b> is one item: a plate, riser, vise, jaw or carrier. A <b>stack</b> is a set of fixtures that go together on one machine. Do these in order:</p>
+<ol class="start">
+  <li><a href="#rig">Rig</a> each fixture, then <a href="#register">Register</a> it.</li>
+  <li>Set up the <a href="#machine">Machine</a>.</li>
+  <li>Save its <a href="#stack">stacks</a>.</li>
+</ol>
+<p>Rig and Library are icons in the toolbar's <b>Set up</b> group; the rest are in its dropdown.</p>
+
+<details class="sec" id="rig" data-find="joint origin triad fm_ vendor model">
+  <summary><img src="../resources/rig/32x32.png" alt=""><span>Rig <span class="why">Click where a fixture sits, bolts on and grips</span></span></summary>
+  <div class="body">
+    <ol>
+      <li>Open the vendor's model. Delete anything that isn't that one piece, and ground what's left.</li>
+      <li>Click <b>Rig</b> and set <b>Type</b>.</li>
+      <li>Fill each box: click the box, then the geometry. A face or circular edge gives its center, a straight edge its midpoint. <b>What to click</b> in the dialog explains every pick.</li>
+      <li>Click OK, check the triads and save. Rig then offers to open Register.</li>
+    </ol>
+    <p class="tip">Studs and receivers must sit flush on their faces: never pick stud tips, or down inside a counterbore.</p>
+    <details class="sub" id="rig-up" data-find="orientation direction">
+      <summary>Up and X along (every type)</summary>
+      <div>
+        <ul>
+          <li><b>Up</b>: a face that points up as it sits on the machine. On a plate, vise, jaw or carrier you can leave it empty: it's taken from the top, bottom or "sits on" face.</li>
+          <li><b>X along</b>: a straight edge that runs along machine X as it sits on the machine. On a vise that's usually the way the jaws move. If the vise sits turned so the jaws move along machine Y, click an edge across the vise.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="rig-plate" data-find="receiver 96 52 pull stud">
+      <summary>Zero-point plate</summary>
+      <div>
+        <ul>
+          <li><b>Mounting face</b>: the bottom face, or the locating spigot's edge if the face isn't symmetric. Then the <b>Top face</b>.</li>
+          <li><b>Receivers</b>: every receiver hole, at its top edge. Every 4 holes on a 96 (or 52) mm square become one receiver, named Left / Center / Right by position.</li>
+          <li>A vise bolts to the middle and there are no receivers? Leave <b>Receivers</b> empty: you get one, <i>Center</i>, in the middle of the top face.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="rig-adapter" data-find="pallet mounting spots">
+      <summary>Adapter plate</summary>
+      <div>
+        <p>Bolts to the machine pallet; a vise, fixture or zero-point plate bolts to it.</p>
+        <ul>
+          <li><b>Mounting face</b> (the bottom face or locating spigot's edge) and <b>Top face</b>.</li>
+          <li><b>Mounting spots</b>: leave it empty for one spot, <i>Center</i>, in the middle of the top face. For more, click a point or circular edge at the middle of each. They're named Left / Center / Right along X.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="rig-riser">
+      <summary>Riser</summary>
+      <div><p>The bottom face (or each stud where it meets the face), then the top receiver's 4 holes at their top edges.</p></div>
+    </details>
+    <details class="sub" id="rig-vise" data-find="kurt self-centering schunk ksc jaw mount lead screw jaw travel slide surface">
+      <summary>Vise</summary>
+      <div>
+        <p>Rig the base only: hide or delete any jaws or carriers. Set <b>Jaws mount on</b> first:</p>
+        <ul>
+          <li><i>This vise</i>: click <b>Jaw 1 mount</b> and <b>Jaw 2 mount</b>, where each jaw bolts on (a face, or both screw holes). On a Kurt-style vise, jaw 1 is the <b>fixed</b> jaw. On a self-centering vise with no jaw mounts, click the two ends of the lead screw.</li>
+          <li><i>Jaw 2 on a separate carrier</i> (Kurt-style): click <b>Jaw 1 mount</b> (the fixed jaw) and the <b>Slide surface</b> the carrier slides on.</li>
+          <li><i>Both jaws on separate carriers</i> (self-centering, e.g. Schunk KSC): no jaw mounts to click. If <b>X along</b> runs across the vise, also click any straight edge the way the jaws move as <b>Jaw travel</b>.</li>
+        </ul>
+        <p>Then the rest:</p>
+        <ul>
+          <li><b>Stud pattern</b>: 96 or 52, or <i>None (bolts down)</i> for a vise with no zero-point studs.</li>
+          <li><b>Bottom center</b>: the bottom face, or each stud. <b>Vise center</b>: the top of the body, halfway between the jaws.</li>
+          <li><b>Jaws sit on (face)</b>: the flat face the jaws rest on, not the floor of a key slot. With both jaws on carriers, the vise face level with the carriers' tops.</li>
+          <li>Tick <b>Jaws can be reversed</b> if they can.</li>
+        </ul>
+        <p>For a vise with carriers, rig and register the <a href="#rig-carrier">carrier</a> first. In Register, pick it as the vise's <i>Sliding carrier</i>, and tick <i>Both jaws move</i> if both do.</p>
+      </div>
+    </details>
+    <details class="sub" id="rig-carrier" data-find="two jaw positions position b carriage kurt moving jaw">
+      <summary>Sliding carrier</summary>
+      <div>
+        <p>The part a moving jaw rides on, in its own file.</p>
+        <ul>
+          <li><b>Mounting point</b>: the jaw's screw holes.</li>
+          <li><b>Mounting point, position B</b>: only if the jaw can bolt on in two places. Click the second set of holes. Stacks can then pick jaw position A or B.</li>
+          <li><b>Jaw sits on (face)</b>: the carrier's top face, not the floor of a key slot.</li>
+          <li><b>Jaw face</b>: the face the jaw bolts against. <b>Bottom face (slides on vise)</b>.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="rig-jaw" data-find="soft jaw hard jaw dovetail reversed clamping edge">
+      <summary>Jaw (hard or soft)</summary>
+      <div>
+        <ul>
+          <li><b>Mounting point</b>: the same spot you picked as the jaw mount on the vise or carrier.</li>
+          <li><b>Bottom face</b>: the flat face that rests on the vise or carrier, not the bottom of a key.</li>
+          <li><b>Clamping edge</b>: where the part sits. For a dovetail jaw, pick the 45° face and the jaw's top face.</li>
+          <li><b>Clamping edge (jaw reversed)</b>: only for jaws that can be turned around.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="rig-fixture">
+      <summary>Fixture (one fixed spot)</summary>
+      <div>
+        <ul>
+          <li><b>Mounting face</b>: where the bottom center of the stock (or part) sits on the fixture.</li>
+          <li><b>Studs</b>: only if it goes on a plate. Click the bottom face or each stud; <b>Stud pattern</b> <i>None</i> if it only bolts down.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="rig-sits" data-find="key slot depth sink float height">
+      <summary>Why it asks what the jaw sits on</summary>
+      <div><p>A jaw's key and its slot are rarely the same depth, and screw holes get clicked at different heights. Rig uses the faces that really touch, so the jaw sits flat instead of sinking in or floating. If you click the mounts themselves as faces, that box isn't needed.</p></div>
+    </details>
+    <details class="sub" id="rig-again" data-find="update change re-rig">
+      <summary>Rigging a file again</summary>
+      <div>
+        <ol>
+          <li>Run Rig again. Pick <b>X along</b> the same way as last time, or stacks that use it turn 90°.</li>
+          <li>Save, then say Yes to Register. It shows <i>Ready to update</i> and keeps the library entry, so machines and stacks still find it.</li>
+        </ol>
+        <p>Plate receivers you don't pick this time are removed, and Rig lists them. A stack that sat on one needs a new <b>Position</b> in Stack. Changing <b>Jaws mount on</b> removes the mounts the new choice doesn't use.</p>
+      </div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="register" data-find="add to library">
+  <summary><img src="../resources/register/32x32.png" alt=""><span>Register <span class="why">Add a rigged fixture to the library</span></span></summary>
+  <div class="body">
+    <p>Open the rigged file and click <b>Register</b>. <b>Check</b> at the bottom must show ✔. Changed the file later? Save it and register it again: stacks keep working.</p>
+    <details class="sub" id="register-type" data-find="jaws none match interface">
+      <summary>Jaw type: which jaws fit which vise</summary>
+      <div><p>Type the same text on a vise and the jaws that fit it, for example <code>Makro-Grip 77</code>. Only letters and numbers count. It pairs them, it doesn't describe them: a vise typed <i>Self Centering</i> and jaws typed <i>Serrated</i> won't match. Check warns when nothing in the library matches.</p></div>
+    </details>
+    <details class="sub" id="register-range" data-find="open close opening travel stroke mm">
+      <summary>Clamping range (vises)</summary>
+      <div>
+        <ul>
+          <li><b>Clamping range (mm)</b>: the vendor's numbers for each jaw position, for example <code>A 8.3-78, R 60.3-128</code>. A is jaws forward, R is reversed. With two positions, add R for the reversed range: <code>A 0-60, AR 50-110, B 40-100, BR 90-150</code>.</li>
+          <li><b>Range above is for</b>: the jaw those numbers belong to, usually the vendor's hard jaw.</li>
+          <li><b>Each jaw gets (mm)</b>: the range QuickStack works out for every other jaw. A stepped jaw may only close to 8&nbsp;mm where plain soft jaws close until they touch. If the list looks wrong for a jaw you know, the wrong jaw is picked above.</li>
+        </ul>
+        <p>Stack shows a stack's range as <i>These jaws clamp</i>, Library as <i>Clamps</i>.</p>
+      </div>
+    </details>
+    <details class="sub" id="register-jaw" data-find="not measured yet grips dovetail flat lip tip pocket floor">
+      <summary>Jaws: measuring, and How it grips</summary>
+      <div>
+        <ul>
+          <li><b>Jaws are measured when you register them</b>, so their clamping range can be worked out. The bodies have to be showing. If a dialog says a jaw is <i>not measured yet</i>, or you changed its shape, open it and register it again.</li>
+          <li><b>How it grips</b>: <i>Flat / step</i> or <i>5th Axis vise dovetail</i>.</li>
+          <li><b>Flat stock: pocket floor below jaw top</b> and <b>lip tip back from the corner</b> (dovetail jaws): used when the jaws hold <a href="#orient-dovetail">flat stock on the dovetail edge</a>. Measure them on the jaw with Inspect &gt; Measure. The lip tip is the chamfer's size.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="register-moves" data-find="self-centering kurt fixed jaw">
+      <summary>Vises: Both jaws move, Sliding carrier</summary>
+      <div>
+        <ul>
+          <li><b>Both jaws move (self-centering)</b>: leave it off for a Kurt-style vise, where the part sits against the fixed jaw 1.</li>
+          <li><b>Sliding carrier</b>: the registered carrier this vise uses, if its jaws ride on one.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="machine" data-find="mill haas allowance post">
+  <summary><img src="../resources/machine/32x32.png" alt=""><span>Machine <span class="why">Its plates, stock sizes, Fusion machine and OP 1 WCS</span></span></summary>
+  <div class="body">
+    <ul>
+      <li><b>Name</b>, and the <b>plates</b> that live on it (zero-point and adapter plates).</li>
+      <li><b>Stock sizing for new jobs</b>: how much to add per side, on top (.020" to start with) and under the part, and what to round up to.</li>
+      <li><b>Fusion machine</b>: from your machine library. Every setup gets it, so simulation, 3+2 tool angles and the post use the real machine.</li>
+    </ul>
+    <details class="sub" id="machine-wcs" data-find="origin zero x0 y0 z0 g54 pallet stock top">
+      <summary>OP 1 WCS</summary>
+      <div>
+        <p>Where new OP 1 setups on this machine put X0 Y0 Z0. Later ops' WCS is picked for each job in <a href="#orient-op2">Orient Part</a>.</p>
+        <ul>
+          <li><b>Stock Top Center</b> (to start with) or <b>Stock Bottom Center</b>.</li>
+          <li><b>Pallet Top Center</b>: the point where the stack's bottom plate sits on the machine (its <code>FM_PlateMount</code>). A vise bolted straight to the table uses its <code>FM_Bottom</code>.</li>
+        </ul>
+        <p>X, Y and Z point the way the stack's plate does, so the stack sits the right way round on the machine. OP 2's stack is turned over, so its X is reversed. With no stack, OP 1 uses the job's own axes, and OP 2 those flipped left over right.</p>
+        <p>It's set when the setup is first made. A setup that already exists keeps the WCS it has, but one on the pallet follows the stack when you change it.</p>
+      </div>
+    </details>
+    <details class="sub" id="machine-attach" data-find="simulation table part attach point">
+      <summary>Part Attach Point (machine simulation)</summary>
+      <div><p>New setups get their <b>Part Attach Point</b> (Machine tab) at the pallet top point under their stack, so simulation sits the plate on the table, centered. One you pick by hand is left alone.</p></div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="stack" data-find="combination workholding">
+  <summary><img src="../resources/stack/32x32.png" alt=""><span>Stack <span class="why">Save a set of fixtures you can pick for a job</span></span></summary>
+  <div class="body">
+    <p>Pick the machine, name the stack, then pick its fixtures from the bottom up. <b>Check</b> must say <i>Ready to save</i>. For Left / Right or reversed versions, use <a href="#library">Library</a> → <b>Duplicate</b> and change the copy.</p>
+    <details class="sub" id="stack-plates" data-find="adapter riser rotation position second vise long part">
+      <summary>Plates, riser, second vise</summary>
+      <div>
+        <ul>
+          <li><b>Adapter plate</b> (shows when the machine has one): pick it, its <b>Mounting spot</b> and <b>Rotation on adapter</b>. Leave the zero-point plate at (none) to bolt the vise straight onto the adapter.</li>
+          <li><b>Zero-point plate</b>: the <b>Position</b> on it and <b>Rotation on plate</b>.</li>
+          <li><b>Riser</b>: lifts the vise. <b>Rotation on plate</b> then turns the riser, and <b>Vise rotation on riser</b> turns the vise on top of it.</li>
+          <li><b>Second vise on this plate</b>: holds one long stock across two vises.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="stack-jaws" data-find="reversed position r a b step seat">
+      <summary>Vise and jaws</summary>
+      <div>
+        <ul>
+          <li><b>Jaws</b>: only jaws whose <a href="#register-type">jaw type</a> matches the vise are listed.</li>
+          <li><b>Jaw position</b>: A, or B on a carrier with two positions. <b>Reversed jaws</b> turns them around (offered when the jaw can). An older stack saved with position R opens as A with Reversed jaws ticked.</li>
+          <li><b>Stock sits on</b>: which step of the jaw, or the top of the jaw base.</li>
+          <li><b>Adjustment</b>: a small offset or rotation, if you need one.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="stack-check" data-find="collision interference overlap red yellow">
+      <summary>Show in 3D and Check fit</summary>
+      <div>
+        <p>Both happen after you click OK, in a new design you can close without saving.</p>
+        <ul>
+          <li><b>Show in 3D after saving</b>: opens the stack with the jaws at the middle of their range, so you can see it goes together the way you want.</li>
+          <li><b>Check fit after saving</b>: builds the stack at its smallest and largest opening and lists every overlap between its parts. It takes a few seconds. A vise with no clamping range is checked at 2&nbsp;in only.
+            <ul>
+              <li><b>✖ red</b>: parts run into each other. Usually a mount picked at the wrong place or height in Rig, a clamping range past what the vise really does, or a wrong position or rotation. Fix it and check again.</li>
+              <li><b>? yellow</b>: shaped like a bolt, screw or pin in its hole. Vendors draw tapped holes at drill size, so this is usually normal. Look at it if it isn't a bolt, screw or pin.</li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</details>
+
+<h2>Any time</h2>
+<details class="sec" id="library" data-find="remove edit copy">
+  <summary><img src="../resources/library/32x32.png" alt=""><span>Library <span class="why">See, rename, duplicate or delete stacks, machines, fixtures</span></span></summary>
+  <div class="body">
+    <p>Pick an item on the <b>Stacks</b>, <b>Machines</b> or <b>Fixtures</b> tab and click a button. Buttons act straight away; deletes ask first. <b>Rename</b> uses the name typed above it.</p>
+    <p><b>Show in 3D</b> opens the stack in a new, unsaved design, placed as a job would get it but with no part or stock. Set <b>Jaw opening (3D view)</b> first. The joint origin <i>Stock bottom center</i> marks where the stock would sit.</p>
+    <details class="sub" id="pictures" data-find="photo image thumbnail">
+      <summary>Stack pictures</summary>
+      <div>
+        <p>A stack's picture shows under the stack lists here, in Orient Part and in Adjust Stock.</p>
+        <ul>
+          <li>The first time a stack is shown in 3D, QuickStack takes its picture. It's grey, because the 3D view is a plain copy.</li>
+          <li>For a better one, turn and zoom any 3D view that shows the stack (a real job has its colours), open Library, pick the stack and click <b>Picture from this view</b>.</li>
+          <li>Changing a stack in Stack drops its picture, because it no longer matches. Show in 3D takes a new one.</li>
+          <li>Pictures are kept in a <i>pictures</i> folder next to the library file, so computers that share the library share them. With the library in Fusion, they stay on the computer that took them.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="settings" data-find="options preferences">
+  <summary><img src="../resources/settings/32x32.png" alt=""><span>Settings <span class="why">Where jobs and the library are saved, and defaults</span></span></summary>
+  <div class="body">
     <p>Settings are saved only when you click OK.</p>
+    <details class="sub" id="settings-jobs" data-find="local itar cloud folder f3d save hub">
+      <summary>Where jobs are saved</summary>
+      <div>
+        <ul>
+          <li><b>On this computer (never the cloud)</b>: tick it and choose a folder. Fixtures are copied into the job, and it's exported there as <code>.f3d</code> after every step. Reopen it with File → Open → Open from my computer.</li>
+          <li><b>Cloud folder</b>: open the folder in the Data Panel, then click <i>Use the folder open in the Data Panel</i>.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="settings-library" data-find="share computers onedrive network hub sync">
+      <summary>Where the library is kept</summary>
+      <div>
+        <ul>
+          <li><b>In Fusion</b>: tick it, open a hub folder in the Data Panel and click <i>Use the folder open in the Data Panel</i>. Every computer that points at that folder shares the library. Offline, the last downloaded copy is used and can't be changed.</li>
+          <li><b>On disk</b>: a folder every programming PC syncs.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="settings-defaults" data-find="start with part from face is g55 stock mode generate">
+      <summary>Defaults</summary>
+      <div>
+        <p>What the dialogs start with. You can still change any of it in the dialog, and a job you've already built keeps its own choices.</p>
+        <ul>
+          <li><b>New Job</b> and <b>New From Job</b>: <b>Part from</b>.</li>
+          <li><b>Orient Part</b>: <b>Face is</b>, <b>OP 2 WCS</b> (later ops start there too), <b>OP 2 offset</b> and <b>Stock mode</b>.</li>
+          <li><b>Toolpaths: Generate</b>: see <a href="#toolpaths">Toolpaths</a>.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="sub" id="settings-advanced" data-find="f3dhsm-template offline no internet">
+      <summary>Advanced: dovetail prep template, working offline</summary>
+      <div>
+        <ul>
+          <li><b>Dovetail prep template</b>: your <code>.f3dhsm-template</code> file for Prep. Its operations are recognised by their strategy and tool.</li>
+          <li><b>Save fixtures for offline</b>: with Fusion online, tick it and click OK. Every library fixture is saved on this computer, so stacks can be built with no connection. Do it again after adding or changing a fixture.</li>
+        </ul>
+      </div>
+    </details>
   </div>
 </details>
+</section>
 
+<!-- ============================================================ Problems -->
+<section class="tab" id="problems" data-tab="Problems">
 <h2>When something's off</h2>
 <div class="table-wrap"><table>
   <tr><th>You see</th><th>Do this</th></tr>
-  <tr><td>Jaws list says (none)</td><td>The vise and jaws have different <b>Jaw type</b> text. The Stack check lists both; fix it in Register.</td></tr>
+  <tr><td>Jaws list says (none)</td><td>The vise and jaws have different <a href="#register-type">Jaw type</a> text. Stack's Check lists both; fix it in Register.</td></tr>
   <tr><td>✖ … stack's jaws close no smaller than …</td><td>Pick one of the stacks it lists, or change the stock.</td></tr>
-  <tr><td>Setups were not created</td><td>Fusion refused to make the setup; your stock and stack are already saved. In Manufacture click <b>Setup &gt; New Setup</b>. If that works, delete it and run <b>Orient Part</b> again (click OK): it adds the missing setups. If Fusion can't make one by hand either, save, close and reopen the job, then try again.</td></tr>
-  <tr><td>Setups need a look</td><td>The line says which setting didn't take; a <code>*_parameters.txt</code> is written next to the library.</td></tr>
-  <tr><td>No QUICKSTACK tab after starting Fusion</td><td>The add-in must be in Fusion's AddIns folder.<br>Windows: <code>%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns</code><br>Mac: <code>~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns</code><br>Start log: <code>QuickStack_startup.log</code> in the temp folder (Windows <code>%TEMP%</code>, Mac <code>$TMPDIR</code>).</td></tr>
+  <tr><td>✖ about the jaw gap</td><td>The gap has to be smaller than the part and inside what the vise opens to. Change <a href="#orient-gap">Jaw gap</a>, or type 0 to go back to QuickStack's own.</td></tr>
+  <tr><td>The soft jaws were NOT cut</td><td>The lines under it say why, usually the part depth or the jaw gap. Fix it and run <a href="#softjaws">Soft Jaws</a> again.</td></tr>
+  <tr><td>⚠ The clamping range may be wrong, or a jaw is not measured yet</td><td>Open that jaw, make sure its bodies are showing, and click <a href="#register-jaw">Register</a> again. You can still Build.</td></tr>
+  <tr><td>A message says to press Undo</td><td>Do it (Ctrl/Cmd+Z) before anything else: something had already moved when it stopped. Then fix what the message names and run it again.</td></tr>
+  <tr><td>A fixture isn't saved on this computer for offline use</td><td>Go online once, then Settings &gt; Advanced &gt; <a href="#settings-advanced">Save fixtures for offline</a>.</td></tr>
+  <tr><td>Fusion can't find the file for a fixture</td><td>It was moved, deleted or isn't shared with you. Open the fixture and Register it again.</td></tr>
+  <tr><td>Fusion won't let QuickStack create a new design</td><td>This happens offline. Do File &gt; New Design yourself, then run New Job again: it uses that empty design.</td></tr>
+  <tr><td>Setups were not created</td><td>Your stock and stack are saved. In Manufacture click <b>Setup &gt; New Setup</b>. If that works, delete it and run <b>Orient Part</b> again (click Build): it adds the missing setups. If Fusion can't make one by hand either, save, close and reopen the job, then try again.</td></tr>
+  <tr><td>QuickStack did not finish the setups in a job</td><td>Another document was showing by then. Open that job and run Orient Part (or Soft Jaws) again.</td></tr>
+  <tr><td>Fixtures not attached to every setup</td><td>Pick them on that setup's Fixture tab. The other setups are fine.</td></tr>
+  <tr><td>Setups need a look</td><td>The line says which setting didn't take. Set it by hand in that setup.</td></tr>
+  <tr><td>Toolpaths out of date, or not generated</td><td>Right-click the setup &gt; <b>Generate</b>. See <a href="#toolpaths">Toolpaths</a>.</td></tr>
+  <tr><td>A hidden "Workholding … (old N)" in the browser</td><td>The stack you swapped out. See <a href="#changing-stack">Swapping a stack</a>.</td></tr>
   <tr><td>Joint origins showing</td><td>Display Settings → Object Visibility → Joint Origins.</td></tr>
+  <tr><td>No QUICKSTACK tab after starting Fusion</td><td>The add-in must be in Fusion's AddIns folder.<br>Windows: <code>%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns</code><br>Mac: <code>~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns</code></td></tr>
 </table></div>
+<h2>Logs</h2>
+<p>If you need to send someone the details, these are in the temp folder (Windows <code>%TEMP%</code>, Mac <code>$TMPDIR</code>):</p>
+<ul>
+  <li><code>QuickStack_startup.log</code>: starting the add-in.</li>
+  <li><code>QuickStack_orient.log</code>: New Job, Orient Part and Soft Jaws, step by step.</li>
+  <li><code>…_parameters.txt</code>, next to the library file: written when a setup needs a look.</li>
+</ul>
+<h2>Where the buttons are</h2>
+<p>The <b>QUICKSTACK</b> tab in Design and in Manufacture. In Manufacture, <b>New Job</b>, <b>Orient Part</b> and <b>Adjust Stock</b> are also on the <b>Milling</b> tab, in the <b>Setup</b> group after New Setup.</p>
+</section>
 
+<!-- ============================================================ Joint origins -->
+<section class="tab" id="names" data-tab="Joint origins">
 <h2>Joint origin names</h2>
+<p><a href="#rig">Rig</a> makes these for you. You only need the names to check a file by hand. Z points up as the item sits in use.</p>
 <div class="table-wrap"><table>
-  <tr><th>Type</th><th>Origins (Z up as it sits in use)</th></tr>
-  <tr><td>Plate</td><td><code>FM_PlateMount</code>, <code>FM_WCS</code>, <code>FM_ZP_Center_96</code> …</td></tr>
+  <tr><th>Type</th><th>Origins</th></tr>
+  <tr><td>Zero-point plate</td><td><code>FM_PlateMount</code>, <code>FM_WCS</code>, receivers <code>FM_ZP_Center_96</code> …</td></tr>
   <tr><td>Adapter plate</td><td><code>FM_PlateMount</code>, <code>FM_WCS</code>, mounting spots <code>FM_AP_Center</code> …</td></tr>
   <tr><td>Riser</td><td><code>FM_ZP_96</code> underneath, <code>FM_ZP_Center_96</code> on top</td></tr>
-  <tr><td>Vise</td><td><code>FM_ZP_96</code> (or <code>FM_Bottom</code> if it only bolts down), <code>FM_Center</code>, <code>FM_JawSeat_A1/A2</code>, <code>R1/R2</code>; or <code>A1</code> + <code>FM_Slide</code> (ways) with a separate carriage</td></tr>
-  <tr><td>Jaw</td><td><code>FM_Bolt</code>, <code>FM_Grip</code>, <code>FM_GripRev</code></td></tr>
-  <tr><td>Carriage</td><td><code>FM_Bolt</code> at the jaw screw holes, X out of the jaw face; <code>FM_Slide</code> on its bottom</td></tr>
-  <tr><td>Fixture</td><td><code>FM_Mount</code>; <code>FM_ZP_96</code> or <code>FM_Bottom</code> to sit on a plate or adapter plate</td></tr>
+  <tr><td>Vise</td><td><code>FM_ZP_96</code> (or <code>FM_Bottom</code> if it only bolts down), <code>FM_Center</code>, <code>FM_JawSeat_A1</code> / <code>A2</code>, reversed <code>FM_JawSeat_R1</code> / <code>R2</code>. With jaw 2 on a separate carrier: <code>FM_JawSeat_A1</code> and <code>FM_Slide</code></td></tr>
+  <tr><td>Jaw</td><td><code>FM_Bolt</code>, <code>FM_Grip</code>, reversed <code>FM_GripRev</code></td></tr>
+  <tr><td>Sliding carrier</td><td><code>FM_Bolt</code> at the jaw's screw holes (X points out of the jaw face), <code>FM_Bolt_B</code> for a second jaw position, <code>FM_Slide</code> on its bottom</td></tr>
+  <tr><td>Fixture</td><td><code>FM_Mount</code>; <code>FM_ZP_96</code> or <code>FM_Bottom</code> to sit on a plate</td></tr>
 </table></div>
+</section>
 
 <footer>This guide ships with QuickStack, in the add-in's <code>help</code> folder.</footer>
 </main>
+<script>
+(function () {
+  'use strict';
+  // Without this script the page still works: every tab shows, one after the other.
+  var $ = function (id) { return document.getElementById(id); };
+  var all = function (sel, el) { return Array.prototype.slice.call((el || document).querySelectorAll(sel)); };
+  var tabs = all('.tab'), bar = document.querySelector('.tabs'), find = $('find'), back = $('back');
+  var results = $('results'), trail = [], current = null;
+
+  tabs.forEach(function (t) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'tab-' + t.id;
+    b.textContent = t.dataset.tab;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-controls', t.id);
+    b.onclick = function () { clearTrail(); find.value = ''; show(t); window.scrollTo(0, 0); };
+    t.setAttribute('role', 'tabpanel');
+    t.setAttribute('aria-labelledby', b.id);
+    bar.appendChild(b);
+  });
+  bar.onkeydown = function (e) {
+    var step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    var n = (tabs.indexOf(current) + step + tabs.length) % tabs.length;
+    bar.children[n].click();
+    bar.children[n].focus();
+  };
+
+  function show(tab) {
+    current = tab;
+    results.hidden = true;
+    tabs.forEach(function (t, k) {
+      t.hidden = t !== tab;
+      bar.children[k].setAttribute('aria-selected', String(t === tab));
+      bar.children[k].tabIndex = t === tab ? 0 : -1;
+    });
+  }
+
+  // ---- links and Back (the panel in Fusion has no back button of its own)
+  function clearTrail() { trail = []; back.hidden = true; }
+  function goTo(el, flash) {
+    trail.push({ tab: current, y: window.scrollY, find: results.hidden ? '' : find.value });
+    back.hidden = false;
+    find.value = '';
+    show(el.closest('.tab'));
+    for (var d = el; d; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
+    var top = el.classList.contains('tab') ? 0
+      : el.getBoundingClientRect().top + window.scrollY - document.querySelector('.top').offsetHeight - 8;
+    window.scrollTo(0, top);
+    if (flash) {
+      var mark = el.tagName === 'DETAILS' ? el.firstElementChild : el;
+      mark.classList.add('found');
+      setTimeout(function () { mark.classList.remove('found'); }, 2500);
+    }
+  }
+  back.onclick = function () {
+    var p = trail.pop();
+    if (!p) return;
+    back.hidden = !trail.length;
+    show(p.tab);
+    find.value = p.find;
+    if (p.find) search();
+    window.scrollTo(0, p.y);
+  };
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('a[href^="#"]');
+    var el = a && $(a.getAttribute('href').slice(1));
+    if (!el) return;
+    e.preventDefault();
+    goTo(el, el.tagName === 'DETAILS');
+  });
+
+  // ---- search: every heading, paragraph, list item and table row
+  function heading(d) {
+    var s = d.firstElementChild.cloneNode(true);
+    all('.why', s).forEach(function (w) { w.remove(); });
+    return clean(s.textContent);
+  }
+  function clean(s) { return s.replace(/\s+/g, ' ').trim(); }
+  function plain(s) { return s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bop (\d)/g, 'op$1'); }
+  var index = [];
+  tabs.forEach(function (tab) {
+    all('details, p, li, tr', tab).forEach(function (el) {
+      if (el.querySelector('th')) return;
+      var path = [], words = '', d = el.tagName === 'DETAILS' ? el : el.parentElement;
+      for (; d && d !== tab; d = d.parentElement) if (d.tagName === 'DETAILS') {
+        path.unshift(heading(d));
+        words += ' ' + (d.dataset.find || '');
+      }
+      var text;
+      if (el.tagName === 'DETAILS') {
+        var why = el.querySelector(':scope > summary .why');
+        text = why ? clean(why.textContent) : '';
+      } else {
+        var c = el.cloneNode(true);
+        all('ul, ol', c).forEach(function (x) { x.remove(); });
+        text = clean(all('td', c).length ? all('td', c).map(function (x) { return x.textContent; }).join(': ')
+                                         : c.textContent);
+      }
+      var title = path.length ? path.join(' › ') : tab.dataset.tab;
+      index.push({ el: el, head: el.tagName === 'DETAILS', title: title, text: text,
+                   own: plain((el.tagName === 'DETAILS' ? path[path.length - 1] + ' ' : '') + text),
+                   more: plain(title + ' ' + words),
+                   self: plain(path[path.length - 1] + ' ' + (el.dataset.find || '')) });
+    });
+  });
+
+  function lit(el, text, terms) {          // text with the words found marked
+    var re = new RegExp('(' + terms.map(function (t) {
+      return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/^op(\d)/, 'op\\s*$1').replace(/'/g, "['\u2019]");
+    }).join('|') + ')', 'ig');
+    text.split(re).forEach(function (part, k) {
+      if (!part) return;
+      var n = k % 2 ? document.createElement('mark') : document.createTextNode(part);
+      if (k % 2) n.textContent = part;
+      el.appendChild(n);
+    });
+  }
+  function snippet(text, terms) {
+    if (text.length <= 190) return text;
+    var low = text.toLowerCase(), at = -1;
+    terms.forEach(function (t) { var i = low.indexOf(t); if (i >= 0 && (at < 0 || i < at)) at = i; });
+    var from = at < 80 ? 0 : text.indexOf(' ', at - 60) + 1;
+    return (from ? '… ' : '') + text.slice(from, from + 180).replace(/\s+\S*$/, '') + ' …';
+  }
+  function search() {
+    var terms = plain(clean(find.value)).split(' ').filter(Boolean);
+    if (!terms.length || terms.join('').length < 2) { show(current); return; }
+    var hits = [];
+    index.forEach(function (u, k) {
+      var own = 0, any = 0, self = 0;
+      terms.forEach(function (t) {
+        var o = u.own.indexOf(t) >= 0;
+        own += o;
+        any += o || u.more.indexOf(t) >= 0;
+        self += u.self.indexOf(t) >= 0;
+      });
+      if (any < terms.length || !(u.head ? own || self : own)) return;
+      var named = terms.every(function (t) { return plain(u.title).indexOf(t) >= 0; });
+      hits.push({ u: u, k: k, score: (u.head ? (named ? 20 : 5) : 0) + own * 4, full: own === terms.length });
+    });
+    // A heading on its own says nothing extra when a line from the same part is listed too: that
+    // line takes the heading's place.
+    var line = {};
+    hits.forEach(function (h) { if (!h.u.head && h.full && !line[h.u.title]) line[h.u.title] = h; });
+    hits = hits.filter(function (h) {
+      var l = h.u.head && line[h.u.title];
+      if (l) l.score = Math.max(l.score, h.score);
+      return !l;
+    });
+    hits.sort(function (a, b) { return b.score - a.score || a.k - b.k; });
+    tabs.forEach(function (t, k) { t.hidden = true; bar.children[k].setAttribute('aria-selected', 'false'); });
+    results.hidden = false;
+    results.textContent = '';
+    var note = document.createElement('p');
+    note.textContent = !hits.length ? 'Nothing found. Try fewer or other words.'
+      : hits.length > 30 ? 'The best 30 of ' + hits.length + ' places. Add a word to narrow it down.'
+      : hits.length + (hits.length === 1 ? ' place' : ' places');
+    results.appendChild(note);
+    hits.slice(0, 30).forEach(function (h) {
+      var b = document.createElement('button'), t = document.createElement('b');
+      b.type = 'button';
+      lit(t, h.u.title, terms);
+      b.appendChild(t);
+      lit(b, snippet(h.u.text, terms), terms);
+      b.onclick = function () { goTo(h.u.el, true); };
+      results.appendChild(b);
+    });
+  }
+  find.oninput = function () { search(); window.scrollTo(0, 0); };
+  find.onkeydown = function (e) {
+    if (e.key === 'Escape') { find.value = ''; show(current); }
+    if (e.key === 'Enter' && !results.hidden && results.querySelector('button')) results.querySelector('button').click();
+  };
+
+  bar.hidden = find.hidden = false;
+  show(tabs[0]);
+  var start = location.hash && $(location.hash.slice(1));
+  if (start && start.closest('.tab')) { goTo(start); clearTrail(); }
+})();
+</script>
 </body>
 </html>

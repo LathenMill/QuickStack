@@ -196,3 +196,75 @@ class CurvedAndConcaveTests(unittest.TestCase):
     def test_concave_l_reliefs_only_on_convex_corners(self):
         L = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
         self.assertEqual(len(S.reliefs(S.chain(lines(L)), self.R)), 5)
+
+
+class JawGapTests(unittest.TestCase):
+    KSC3_A, KSC3_B = (0.8, 4.76), (4.74, 8.7)        # KSC3 125 jaw positions A and B
+
+    def test_auto_is_about_half_the_part(self):
+        self.assertAlmostEqual(S.auto_gap(2.413, self.KSC3_A), 1.143)       # .95 in part -> .45 in
+        self.assertAlmostEqual(S.auto_gap(5.0, self.KSC3_A, step=0.1), 2.5)
+
+    def test_auto_follows_the_jaw_position(self):
+        self.assertAlmostEqual(S.auto_gap(7.62, self.KSC3_A), 3.81)         # 3 in part
+        self.assertAlmostEqual(S.auto_gap(7.62, self.KSC3_B), 4.84)         # B can't close to 1.5 in
+        self.assertAlmostEqual(S.auto_gap(12.0, self.KSC3_A), 4.66)         # A can't open to half
+
+    def test_auto_narrow_part_and_no_range(self):
+        self.assertAlmostEqual(S.auto_gap(1.3, self.KSC3_A), 0.8)           # keeps all the jaw it can
+        self.assertAlmostEqual(S.auto_gap(2.413), 1.143)
+        self.assertGreater(S.auto_gap(0.2), 0.0)
+
+    def test_auto_always_passes_the_check_when_a_gap_exists(self):
+        for clamp in (self.KSC3_A, self.KSC3_B, None):
+            for k in range(1, 200):
+                w = k * 0.0833
+                if clamp and w <= clamp[0] + 1e-6:
+                    continue
+                self.assertIsNone(S.check_gap(S.auto_gap(w, clamp), w, clamp)[0], (w, clamp))
+
+    def test_check(self):
+        self.assertEqual(S.check_gap(1.143, 2.413, self.KSC3_A), (None, None))
+        self.assertIn('8.0 mm to 47.6 mm', S.check_gap(0.1, 2.413, self.KSC3_A)[0])
+        self.assertIn('as wide as the part', S.check_gap(2.54, 2.413, self.KSC3_A)[0])
+        self.assertIn('only close to 47.4 mm', S.check_gap(4.8, 2.413, self.KSC3_B)[0])
+        err, warn = S.check_gap(2.2, 2.413, self.KSC3_A)
+        self.assertIsNone(err)
+        self.assertIn('under each side', warn)
+        self.assertIsNotNone(S.check_gap(0.1, None, self.KSC3_A)[0])        # Soft Jaws: range only
+
+    def test_check_only_offers_0_where_0_works(self):
+        for gap, width in ((0.1, 2.413), (2.54, 2.413)):
+            self.assertIn('0 to let QuickStack pick it', S.check_gap(gap, width, self.KSC3_A)[0])
+            err = S.check_gap(gap, width, self.KSC3_A, auto=False)[0]
+            self.assertNotIn('QuickStack', err)
+            self.assertTrue(err.endswith(('in that range.', 'smaller gap.')), err)
+
+    def test_a_range_that_may_be_wrong_only_warns(self):
+        """KSC3 soft jaws cut at 5 mm, not measured yet: they still have the hard jaw's 8.3 to 78."""
+        hard = (0.83, 7.8)
+        self.assertIsNotNone(S.check_gap(0.5, 2.413, hard)[0])
+        err, warn = S.check_gap(0.5, 2.413, hard, unsure=True)
+        self.assertIsNone(err)
+        self.assertIn('5.0 mm is outside the vise\'s clamping range (8.3 mm to 78.0 mm)', warn)
+        self.assertEqual(S.check_gap(1.143, 2.413, hard, unsure=True), (None, None))
+        self.assertIn('as wide as', S.check_gap(2.5, 2.413, hard, unsure=True)[0])    # wrong on any vise
+        err, warn = S.check_gap(0.5, 0.8, hard, unsure=True)
+        self.assertIsNone(err)
+        self.assertIn('outside', warn)
+        self.assertIn('under each side', warn)
+
+    def test_auto_gap_on_a_part_the_doubtful_range_rules_out(self):
+        gap = S.auto_gap(0.8, (0.83, 7.8), unsure=True)
+        self.assertLess(gap, 0.8)
+        self.assertIsNone(S.check_gap(gap, 0.8, (0.83, 7.8), unsure=True)[0])
+        self.assertAlmostEqual(S.auto_gap(2.413, (0.83, 7.8), unsure=True), S.auto_gap(2.413, (0.83, 7.8)))
+
+    def test_start_gap(self):
+        self.assertEqual(S.start_gap({'op2_gap': 1.5, 'op2_gap_set': True}, 'op2', True), 1.5)
+        self.assertIsNone(S.start_gap({'op2_gap': 1.5, 'op2_gap_set': False}, 'op2', True))
+        old = {'softjaw': {'opening_cm': 2.0}}                              # cut before Orient had the gap
+        self.assertEqual(S.start_gap(old, 'op2', True), 2.0)
+        self.assertIsNone(S.start_gap(old, 'op3', True))
+        self.assertIsNone(S.start_gap(old, 'op2', False))                   # New From Job
+        self.assertIsNone(S.start_gap(None, 'op2', True))

@@ -1,7 +1,11 @@
 """Toolpath templates from Fusion's Manufacture template library, picked per setup in New Job.
 
 Choices are stored on the job (design attribute 'templates': {setup key: template URL}) and
-applied when Orient / Soft Jaws first create that setup. Existing setups are never touched."""
+applied when Orient / Soft Jaws first create that setup. Existing setups are never touched.
+
+With Settings > Defaults > Toolpaths on "Yes", those new toolpaths are generated once the dialog
+has closed and the setups are complete (fixtures attached), never inside the command: generating
+from inside Orient / Soft Jaws has crashed Fusion."""
 
 import json
 import os
@@ -124,6 +128,113 @@ def apply(cam, setup, url, generate, notes, label=None):
         except Exception as ex:
             notes.append('{}: toolpaths not generated: {}'.format(label, ex))
     return ops
+
+
+# ---------------------------------------------------------------- generating after the dialog
+
+_to_generate = []      # setup names, in order
+
+
+def generate_on():
+    """Settings > Defaults > Toolpaths: generate toolpaths that have none yet after Build."""
+    try:
+        from .fusion_register import load_config
+        from . import defaults
+        return defaults.generate(load_config())
+    except Exception:
+        return False
+
+
+def added_note(setup_name, generate):
+    if generate:
+        return 'Template toolpaths added to {}: they generate after you close this message.'.format(setup_name)
+    return 'Template toolpaths added to {}: right-click it > Generate.'.format(setup_name)
+
+
+def _state(op):
+    try:
+        return op.operationState
+    except Exception:
+        return None
+
+
+def never_generated(setup):
+    """The setup's operations that have no toolpath yet. Suppressed ones, ones being generated now
+    and ones that don't make a toolpath (Manual NC) are left out, and so are out-of-date toolpaths."""
+    out = []
+    for x in setup.allOperations:
+        op = adsk.cam.Operation.cast(x)
+        if op is not None and _state(op) == adsk.cam.OperationStates.NoToolpathOperationState \
+                and not op.isGenerating:
+            out.append(op)
+    return out
+
+
+def has_toolpaths(setup):
+    """True when any of the setup's toolpaths has been generated (up to date or not)."""
+    made = (adsk.cam.OperationStates.IsValidOperationState, adsk.cam.OperationStates.IsInvalidOperationState)
+    return any(_state(op) in made for op in map(adsk.cam.Operation.cast, setup.allOperations) if op)
+
+
+def queue_missing(setup, design, slot):
+    """For a setup that was already there, with Settings > Defaults > Toolpaths on Yes: queue the
+    toolpaths that have never been generated (made while the setting was No, say). Operations that
+    came from a New From Job parent are only mentioned. Returns notes."""
+    if not generate_on() or not never_generated(setup):
+        return []
+    from . import newfrom
+    if newfrom.has_parent_ops(_seed(design), slot):
+        return ['Toolpaths in {0} not generated yet: this job came from New From Job, so check their '
+                'picks, then right-click {0} > Generate.'.format(setup.name)]
+    queue_generate(setup.name)
+    return ['Toolpaths in {} not generated yet: they generate after you close this message.'.format(setup.name)]
+
+
+def queue_generate(setup_name):
+    """Generate this setup's toolpaths that have none yet after the dialog closes (with any others
+    queued for this document). Work queued for a document you switched away from is dropped with it."""
+    from . import fusion_setup
+    doc = fusion_setup._doc_token()
+    if not any(getattr(fn, 'qs_generate', None) == doc for fn, _ in fusion_setup._last):
+        _to_generate[:] = []
+
+        def run():
+            _generate_queued()
+        run.qs_generate = doc
+        fusion_setup.queue_last(run)
+    if setup_name not in _to_generate:
+        _to_generate.append(setup_name)
+    trail.step('templates: {} toolpaths will be generated after the dialog closes'.format(setup_name))
+
+
+def _generate_queued():
+    from . import fusion_setup
+    names, _to_generate[:] = list(_to_generate), []
+    app = adsk.core.Application.get()
+    cam = fusion_setup._cam_product(app.activeDocument)
+    if cam is None or not names:
+        return
+    coll = adsk.core.ObjectCollection.create()
+    found = []
+    for name in names:
+        setup = fusion_setup.find_setup(cam, name)
+        ops = never_generated(setup) if setup is not None else []
+        for op in ops:
+            coll.add(op)
+        if ops:
+            found.append(setup.name)
+    if not found:
+        return
+    trail.step('templates: generating toolpaths in {}'.format(', '.join(found)))
+    try:
+        # Not waited on: Fusion generates in the background and shows its progress, as when you
+        # right-click > Generate.
+        cam.generateToolpath(coll)
+    except Exception as ex:
+        fusion_setup.clear_api_error(cam)
+        trail.step('templates: generate failed ({})'.format(ex))
+        app.userInterface.messageBox('Toolpaths were not generated ({}).\nRight-click {} > Generate.'.format(
+            ex, ', '.join(found)), 'QuickStack')
 
 
 # ---------------------------------------------------------------- New From Job: captured operations
