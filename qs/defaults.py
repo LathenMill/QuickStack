@@ -3,6 +3,7 @@
 Saved in the settings file as cfg['defaults']. A job's own saved choice always wins over these:
 they only set what a new job starts with. 'generate' is the exception: not a dialog choice, it says
 whether toolpaths that have never been generated are generated after Build (every job).
+'milling_buttons' isn't one either: it's which QuickStack buttons show in Milling > Setup.
 """
 
 from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
@@ -19,13 +20,30 @@ STOCK_MODES = tuple(k for k, _ in MODE_LABELS)
 GEN_NO, GEN_YES = 'no', 'yes'
 GENERATE = (GEN_NO, GEN_YES)
 GENERATE_LABELS = ((GEN_NO, "No, I'll click Generate"), (GEN_YES, 'Yes, after Build'))
+# QuickStack buttons that can also show in Manufacture > Milling > Setup, in the order they show.
+MILLING_JOB = (('QuickStack_NewJob', 'New Job'), ('QuickStack_NewFromJob', 'New From Job'),
+               ('QuickStack_Orient', 'Orient Part'), ('QuickStack_AdjustStock', 'Adjust Stock'),
+               ('QuickStack_SoftJaws', 'Soft Jaws'), ('QuickStack_Help', 'Help'))
+MILLING_SET_UP = (('QuickStack_Rig', 'Rig'), ('QuickStack_Register', 'Register Workholding'),
+                  ('QuickStack_Machine', 'Machine'), ('QuickStack_Stack', 'Stack'),
+                  ('QuickStack_Library', 'Library'), ('QuickStack_Settings', 'Settings'))
+MILLING_IDS = tuple(k for k, _ in MILLING_JOB + MILLING_SET_UP)
+MILLING_BUILT_IN = ['QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_AdjustStock']
 
 BUILT_IN = {'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN, 'op2_wcs': OP2_WCS_DEFAULT,
-            'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_NO}
+            'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_NO,
+            'milling_buttons': MILLING_BUILT_IN}
 
 
 def _pick(value, allowed, fallback):
     return value if value in allowed else fallback
+
+
+def _milling(value):
+    """The chosen Milling > Setup buttons, in toolbar order. None ticked ([]) is a choice too."""
+    if not isinstance(value, (list, tuple)):
+        value = MILLING_BUILT_IN
+    return [k for k in MILLING_IDS if k in value]
 
 
 def get(cfg):
@@ -41,6 +59,7 @@ def get(cfg):
         'op2_offset': op2_offset(d.get('op2_offset')),
         'stock_mode': _pick(d.get('stock_mode'), STOCK_MODES, BUILT_IN['stock_mode']),
         'generate': _pick(d.get('generate'), GENERATE, BUILT_IN['generate']),
+        'milling_buttons': _milling(d.get('milling_buttons')),
     }
 
 
