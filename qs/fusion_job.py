@@ -326,6 +326,8 @@ def _job_in_place(app):
         design.designType = adsk.fusion.DesignTypes.ParametricDesignType
     trail.step('New Job (in place): moving {} bodies and {} components into {}'.format(
         len(bodies), len(occs), PART_NAME))
+    if design.snapshots.hasPendingSnapshot:
+        design.snapshots.add()            # components dragged but not captured would jump back
     # A top-level body first gets its own component (as Create Components from Bodies does), which
     # then moves into Part. Moved into Part as a bare body, Fusion loses face / edge picks on it in
     # Orient once the preview moves the part (the pick turns into the whole body), and Build then
@@ -366,6 +368,7 @@ def _job_in_place(app):
         ui.messageBox('Fusion would not move anything into the Part component, so nothing was '
                       'changed. Use "The open design (a copy)" instead.', 'QuickStack')
         return
+    free = _lock_to_part(design, part)
     name = re.sub(r' v\d+$', '', doc.name)                    # drop Fusion's version suffix
     design.attributes.add(ATTR, 'source_name', name or 'QuickStack Job')
     design.attributes.add(ATTR, 'export_fresh', '1')
@@ -374,8 +377,66 @@ def _job_in_place(app):
         ui.messageBox('These stayed where they were and are not part of the job:\n' + '\n'.join(stuck) +
                       '\n\nMove them into the Part component yourself if they belong to the part.',
                       'QuickStack')
+    if free:
+        ui.messageBox('These components may not move with the part:\n' + '\n'.join(free) +
+                      '\n\nBefore you build the job, right-click each one in the browser and choose '
+                      'Ground to Parent.', 'QuickStack')
     app.activeViewport.fit()
     ui.commandDefinitions.itemById(ORIENT_CMD).execute()
+
+
+PART_LOCK = 'Part Lock'
+
+
+def _lock_to_part(design, part):
+    """Make every component inside Part move with it. One that isn't grounded to its parent (or is
+    pinned) stays where it was when Orient joints Part to the stock. Returns the names of any that
+    could not be locked.
+
+    Ground to Parent does it, but puts a component back where it was first made: one that was moved
+    or jointed into place jumps. Then that's undone and a rigid group holds them all as they are,
+    together with an empty component that is grounded to Part."""
+    inside, todo = [], list(part.childOccurrences)
+    while todo:
+        occ = todo.pop(0)
+        inside.append(occ)
+        todo.extend(occ.childOccurrences)
+    free = [o for o in inside if not o.isGroundToParent]
+    if not free:
+        return []
+    names = [o.name for o in free]
+    before = [o.transform2.copy() for o in inside]
+    try:
+        for o in free:
+            if o.isGrounded:
+                o.isGrounded = False
+            o.isGroundToParent = True
+        _recompute(design)
+        if all(_matrix_close(o.transform2, m) for o, m in zip(inside, before)):
+            trail.step('New Job (in place): grounded to Part: ' + ', '.join(names))
+            return []
+        trail.step('New Job (in place): grounding moved a component, using a rigid group')
+    except Exception as ex:
+        trail.step('New Job (in place): could not ground to Part ({}), using a rigid group'.format(ex))
+    try:
+        for o in free:
+            if o.isGroundToParent:
+                o.isGroundToParent = False
+        comp = part.component
+        lock = comp.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+        lock.component.name = PART_LOCK
+        lock.isGroundToParent = True
+        group = adsk.core.ObjectCollection.create()
+        for o in comp.occurrences:
+            group.add(o)
+        comp.rigidGroups.add(group, True).name = PART_LOCK
+        _recompute(design)
+        moved = [o.name for o, m in zip(inside, before) if not _matrix_close(o.transform2, m)]
+        trail.step('New Job (in place): rigid group made' + (', moved: ' + ', '.join(moved) if moved else ''))
+        return moved
+    except Exception:
+        trail.step('New Job (in place): rigid group failed\n' + traceback.format_exc())
+        return names
 
 
 def _empty_open_design(app):

@@ -101,6 +101,11 @@ version; `origin` is the user's fork.
   first gives each top-level body its own component (`BRepBody.createComponent`) and moves that
   occurrence instead. Orient still maps a body pick's click point back through the preview's
   transform (`OrientController._body_pick_item`) so validation doesn't fail.
+- A component inside Part only moves with it when `isGroundToParent` is on: a free or pinned one stays
+  where it was once Part is jointed to the stock. Turning it on puts the component back where it was
+  first made, so one that was moved or jointed into place jumps (turning it off again restores it).
+  New Job "work in it" (`_lock_to_part`) grounds them, and if anything moved, undoes that and uses a
+  rigid group with an empty grounded component (Part Lock). STEP imports come in grounded.
 - `ops.py` owns the op count (OP 1 .. OP 6, a new job starts with 1) and how OP 2+ hold the part
   (`held_pose`: which side sits down, Turn in quarter turns; Face I pick or an X along edge:
   `face_axes` + `held_point`, with the part measured along those axes by Orient's `_extents`, the
