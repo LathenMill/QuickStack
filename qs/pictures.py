@@ -101,22 +101,27 @@ def prune(library_path, stacks):
     old setup, and older copies of its current one. stacks: the library's stacks (dict by id or
     a list), as just read from library_path. Pictures taken from RECENT_MS before the library
     file's last save onwards are kept (they may belong to a change still syncing); a later prune
-    takes them. Files that can't be deleted (open, syncing) are left. Returns the paths deleted."""
+    takes them. Files that can't be deleted (open, syncing) are left. Returns the paths deleted.
+    Deletes nothing when library_path can't be read or there are no stacks: a sync client
+    replaces library.json by deleting it and writing a new one, and read in that moment it has
+    no stacks, so every picture would look like a deleted stack's."""
     try:
         recent = os.path.getmtime(library_path) * 1000.0 - RECENT_MS
     except OSError:
-        recent = None
+        return []
     live = {}
     for st in (stacks.values() if isinstance(stacks, dict) else stacks):
         if st and st.get('id'):
             live[_base(st['id'])] = fingerprint(st)
+    if not live:
+        return []
     newest = {}
     for b, f, _, p in _entries(library_path):
         if live.get(b) == f:
             newest[b] = p                     # oldest first, so the last one wins
     gone = []
     for b, f, stamp, p in _entries(library_path):
-        if newest.get(b) != p and (recent is None or stamp < recent):
+        if newest.get(b) != p and stamp < recent:
             try:
                 os.remove(p)
                 gone.append(p)

@@ -36,6 +36,14 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(N.key_for('OP2 Softjaws'), 'softjaw')
         self.assertIsNone(N.key_for('OP 7'))
 
+    def test_parent_ops_are_never_generated(self):
+        s = N.build_seed(PARENT, 'P', True, {}, ops={'op1': 5, 'op2': 0})
+        self.assertTrue(N.has_parent_ops(s, 'op1'))
+        self.assertFalse(N.has_parent_ops(s, 'op2'))         # nothing came over: a template's ops
+        self.assertFalse(N.has_parent_ops(s, 'softjaw'))
+        self.assertFalse(N.has_parent_ops(None, 'op1'))      # not a New From Job job
+        self.assertTrue(N.has_parent_ops({'id': 'old'}, 'op1'))   # older seed, count not saved
+
     def test_orientation_only_when_kept(self):
         self.assertIn('orientation', N.build_seed(PARENT, 'P', True, {}))
         self.assertNotIn('orientation', N.build_seed(PARENT, 'P', False, {}))
@@ -78,6 +86,23 @@ class SeedExtras(unittest.TestCase):
         s = NF.build_seed(dict(job, dv_pct=80), 'P', True, {}, 'id1')
         self.assertEqual(s['dv_pct'], 80)
         self.assertNotIn('dv_pct', NF.build_seed({'machine': 'm1'}, 'P', True, {}, 'id1'))
+
+
+class SoftJawSettings(unittest.TestCase):
+    PARENT = {'softjaw': {'opening_cm': 6.0, 'depth_cm': 0.5, 'tool_cm': 0.3}}
+
+    def test_the_parents_gap_stays_behind(self):
+        from qs import newfrom as NF
+        got = NF.soft_jaw_settings(NF.build_seed(self.PARENT, 'P', True, {}, 'id1'))
+        self.assertEqual(got, {'depth_cm': 0.5, 'tool_cm': 0.3})
+        self.assertEqual(NF.soft_jaw_settings({}), {})
+        self.assertEqual(NF.soft_jaw_settings(None), {})
+
+    def test_op2_added_later_starts_with_its_own_gap(self):
+        """Built with OP 1 only, so no op2_gap is saved; then Setups goes to 2."""
+        from qs import newfrom as NF, softjaw as S
+        job = {'op_count': 1, 'softjaw': NF.soft_jaw_settings(NF.build_seed(self.PARENT, 'P', True, {}, 'id1'))}
+        self.assertIsNone(S.start_gap(job, 'op2', built=True))
 
 
 class RenamedSetups(unittest.TestCase):
