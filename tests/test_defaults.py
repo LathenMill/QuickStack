@@ -18,7 +18,8 @@ class Defaults(unittest.TestCase):
     def test_saved_choices_read_back(self):
         cfg = {'defaults': {'part_from': 'here', 'newfrom_part_from': 'panel', 'face_is': 'up',
                             'op2_wcs': L.WCS_MODEL_BOTTOM,
-                            'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL, 'generate': 'yes'}}
+                            'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL, 'generate': 'yes',
+                            'milling_buttons': ['QuickStack_SoftJaws']}}
         self.assertEqual(D.get(cfg), cfg['defaults'])
 
     def test_new_from_job_part_from(self):
@@ -49,6 +50,16 @@ class Defaults(unittest.TestCase):
         self.assertFalse(D.generate({'defaults': {'generate': 'no'}}))
         self.assertFalse(D.generate({'defaults': {'generate': True}}))   # unknown: built-in
         self.assertEqual([k for k, _ in D.GENERATE_LABELS], list(D.GENERATE))
+
+    def test_milling_buttons(self):
+        def got(v):
+            return D.get({'defaults': {'milling_buttons': v}})['milling_buttons']
+        self.assertEqual(D.get({})['milling_buttons'],
+                         ['QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_AdjustStock'])
+        self.assertEqual(got([]), [])                                 # none ticked is a choice
+        self.assertEqual(got(['QuickStack_SoftJaws', 'gone', 'QuickStack_NewJob']),
+                         ['QuickStack_NewJob', 'QuickStack_SoftJaws'])   # toolbar order
+        self.assertEqual(got('junk'), D.MILLING_BUILT_IN)
 
     def test_orient_start_values(self):
         cfg = {'defaults': {'op2_wcs': L.WCS_MODEL_BOTTOM, 'op2_offset': 5, 'stock_mode': om.MODE_FIX_BOX}}

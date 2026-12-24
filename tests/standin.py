@@ -48,8 +48,9 @@ class FusionStandIn(unittest.TestCase):
 
     @staticmethod
     def _forget(before):
+        # sys.modules may be back already; `from . import fusion_x` finds the old one on the package.
         import qs
         for name in [m for m in sys.modules if m.startswith('qs.fusion_') and m not in before]:
             del sys.modules[name]
-            if hasattr(qs, name[3:]):
-                delattr(qs, name[3:])
+        for name in [n for n in vars(qs) if n.startswith('fusion_') and 'qs.' + n not in before]:
+            delattr(qs, name)
