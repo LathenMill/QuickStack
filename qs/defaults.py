@@ -7,6 +7,7 @@ whether toolpaths that have never been generated are generated after Build (ever
 """
 
 from .library import OP2_WCS_DEFAULT, OP2_OFFSET_DEFAULT, op2_wcs, op2_offset
+from . import ops as qo
 from .ops import default_offset
 from .orient import MODE_LABELS, MODE_REL_BOX
 
@@ -30,9 +31,17 @@ MILLING_SET_UP = (('QuickStack_Rig', 'Rig'), ('QuickStack_Register', 'Register W
 MILLING_IDS = tuple(k for k, _ in MILLING_JOB + MILLING_SET_UP)
 MILLING_BUILT_IN = ['QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_AdjustStock']
 
+# Stacks and templates a new job starts with. '' = no stack chosen here / no template.
+STACK_KEYS = ('op1_stack', 'op2_stack')                       # library stack ids
+TPL_LAST = 'last'                                             # the template picked in the last Build
+TPL_NONE = ''
+TPL_PARENT = 'parent'                                         # New From Job: the parent job's operations
+TPL_KEYS = {'op1': 'op1_template', 'op2': 'op2_template', 'softjaw': 'softjaw_template'}
+
 BUILT_IN = {'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN, 'op2_wcs': OP2_WCS_DEFAULT,
             'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_NO,
-            'milling_buttons': MILLING_BUILT_IN}
+            'milling_buttons': MILLING_BUILT_IN, 'op1_stack': '', 'op2_stack': '',
+            'op1_template': TPL_LAST, 'op2_template': TPL_LAST, 'softjaw_template': TPL_LAST}
 
 
 def _pick(value, allowed, fallback):
@@ -50,7 +59,8 @@ def get(cfg):
     """The defaults from settings, each one checked (anything unknown falls back to the built-in)."""
     d = (cfg or {}).get('defaults')
     d = d if isinstance(d, dict) else {}
-    return {
+    text = {k: d[k] if isinstance(d.get(k), str) else BUILT_IN[k] for k in STACK_KEYS + tuple(TPL_KEYS.values())}
+    return dict(text, **{
         'part_from': _pick(d.get('part_from'), PART_FROM, BUILT_IN['part_from']),
         'newfrom_part_from': _pick(d.get('newfrom_part_from'), NEWFROM_PART_FROM,
                                    BUILT_IN['newfrom_part_from']),
@@ -60,7 +70,7 @@ def get(cfg):
         'stock_mode': _pick(d.get('stock_mode'), STOCK_MODES, BUILT_IN['stock_mode']),
         'generate': _pick(d.get('generate'), GENERATE, BUILT_IN['generate']),
         'milling_buttons': _milling(d.get('milling_buttons')),
-    }
+    })
 
 
 def generate(cfg):
@@ -92,3 +102,47 @@ def op_start(n, field, rec, built, cfg):
     if field == 'wcs':
         return op2_wcs(v) if v is not None else get(cfg)['op2_wcs']
     return op2_offset(v) if v is not None else default_offset(n)
+
+
+def _op_is_set_up(n, rec, built):
+    """True when the job (or New From Job parent) had an OP n, so having no stack there was a choice."""
+    return n <= qo.start_count(rec, built)
+
+
+def stack_start(key, rec, built, cfg):
+    """The id of the stack Orient Part starts with for 'op1' or 'op2': the job's saved one; None when
+    it was set up without one; otherwise the Settings default. '' = nothing chosen anywhere."""
+    rec = rec or {}
+    field = 'stack' if key == 'op1' else 'stack_' + key
+    if rec.get(field):
+        return rec[field]
+    if (built or field in rec) and _op_is_set_up(qo.number(key), rec, built):
+        return None
+    return get(cfg)[key + '_stack']
+
+
+def template_start(key, choices, rec, built, cfg):
+    """The template Orient Part starts with for a setup ('op1', 'softjaw', 'op2' ...): the job's saved
+    choice (`choices`; none counts too once the job is built with that op); otherwise the Settings
+    default, which may be the one used in the last Build (cfg['templates'])."""
+    saved = (choices or {}).get(key)
+    if saved or (saved == TPL_NONE and built and _op_is_set_up(qo.number(key) or 2, rec, built)):
+        return saved
+    want = get(cfg).get(TPL_KEYS.get(key), TPL_LAST)
+    if want != TPL_LAST:
+        return want
+    last = ((cfg or {}).get('templates') or {}).get(key)
+    return last if last and last != TPL_PARENT else TPL_NONE
+
+
+def last_templates(choices, cfg):
+    """What to remember as last used after a Build. The parent job's operations are no template: the
+    one remembered before them stays."""
+    old = (cfg or {}).get('templates') or {}
+    return {k: old.get(k, TPL_NONE) if v == TPL_PARENT else v for k, v in choices.items()}
+
+
+def start_machine(names_by_id, stacks, cfg):
+    """The machine (name) a new job starts on: the default OP 1 stack's, or None."""
+    st = stacks.get(get(cfg)['op1_stack'])
+    return names_by_id.get(st['machine']) if st else None

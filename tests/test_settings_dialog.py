@@ -31,7 +31,10 @@ class Inputs(object):
     def addDropDownCommandInput(self, id_, name, style):
         inp = self._add(id_, name, selectedItem=None)
 
+        inp.texts = []
+
         def add(text, on, *_):
+            inp.texts.append(text)
             if on:
                 inp.selectedItem = types.SimpleNamespace(name=text)
         inp.listItems = types.SimpleNamespace(add=add)
@@ -63,6 +66,12 @@ class SettingsDialog(FusionStandIn):
         self.adsk.core.DropDownStyles.TextListDropDownStyle = 0
         self.put(mock.patch.object(fs, 'load_config', lambda: cfg))
         self.put(mock.patch.object(fs, 'library_path', lambda: 'library.json'))
+        lib = types.SimpleNamespace(
+            machine_list=lambda: [{'id': 'm', 'name': 'VMC'}],
+            stacks_for=lambda _m: [{'id': 's1', 'name': 'Vise'}, {'id': 's2', 'name': 'Soft jaws'}])
+        self.put(mock.patch('qs.library.Library', lambda _path: lib))
+        self.put(mock.patch.object(self.load('fusion_templates'), 'list_templates',
+                                   lambda: [('Cloud / Steel', 'u2'), ('Cloud / Aluminum', 'u1')]))
         self.saved = []
         self.put(mock.patch.object(fs, 'save_config', lambda c: self.saved.append(dict(c))))
         cmd = mock.MagicMock()
@@ -91,6 +100,63 @@ class SettingsDialog(FusionStandIn):
         self.assertEqual(self.saved[-1]['defaults']['milling_buttons'],
                          ['QuickStack_Orient', 'QuickStack_AdjustStock', 'QuickStack_SoftJaws'])
         self.assertEqual(len(self.refreshes()), 1)
+
+
+    def pick(self, ctl, key, text):
+        inp = ctl.inputs.itemById('def_' + key)
+        self.assertIn(text, inp.texts)
+        inp.selectedItem = types.SimpleNamespace(name=text)
+
+    def test_default_stacks_and_templates(self):
+        ctl = self.open({})
+        self.assertEqual(ctl.inputs.itemById('def_op1_stack').texts,
+                         ['First in the list', 'VMC › Vise', 'VMC › Soft jaws'])
+        self.assertEqual(ctl.inputs.itemById('def_op1_template').texts,
+                         ['Last one I used', '(none)', 'Cloud / Aluminum', 'Cloud / Steel'])
+        self.pick(ctl, 'op1_stack', 'VMC › Vise')
+        self.pick(ctl, 'op2_stack', 'VMC › Soft jaws')
+        self.pick(ctl, 'op1_template', 'Cloud / Steel')
+        self.pick(ctl, 'softjaw_template', '(none)')
+        ctl.execute()
+        got = self.saved[-1]['defaults']
+        self.assertEqual([got[k] for k in ('op1_stack', 'op2_stack', 'op1_template', 'op2_template',
+                                           'softjaw_template')], ['s1', 's2', 'u2', 'last', ''])
+
+    def test_a_saved_choice_out_of_reach_is_kept(self):
+        self.open({'defaults': {'op1_stack': 'gone', 'op1_template': 'cloud://gone'}}).execute()
+        got = self.saved[-1]['defaults']
+        self.assertEqual((got['op1_stack'], got['op1_template']), ('gone', 'cloud://gone'))
+
+
+class OrientStacks(FusionStandIn):
+    """Orient Part's OP 1 list: what it starts on, and after the machine is changed."""
+    def picked(self, last_id, last_name=None, on='m1', default='b'):
+        fj = self.load('fusion_job')
+        stacks = [{'id': 'a', 'name': 'A', 'machine': 'm1'}, {'id': 'b', 'name': 'B', 'machine': 'm1'},
+                  {'id': 'c', 'name': 'C', 'machine': 'm2'}]
+        ctl = fj.OrientController.__new__(fj.OrientController)
+        ctl.lib = types.SimpleNamespace(stacks_for=lambda m: [s for s in stacks if s['machine'] == m])
+        ctl.last_stack_id, ctl.last_stack = last_id, last_name
+        ctl.qs_cfg = {'defaults': {'op1_stack': default}}
+        ctl._machine = lambda: {'id': on}
+        got = []
+        items = types.SimpleNamespace(clear=lambda: None, add=lambda text, sel: got.append(text) if sel else None)
+        ctl.inputs = types.SimpleNamespace(itemById=lambda _id: types.SimpleNamespace(listItems=items))
+        ctl._load_stacks()
+        self.assertEqual(len(got), 1)
+        return got[0]
+
+    def test_start(self):
+        self.assertEqual(self.picked('b'), 'B')
+        self.assertEqual(self.picked('a'), 'A')                       # the job's own
+        self.assertEqual(self.picked('', default=''), 'A')            # nothing chosen: first, as before
+        self.assertEqual(self.picked(None), '(no stack)')             # built without one
+        self.assertEqual(self.picked('gone', 'A'), 'A')               # by name
+        self.assertEqual(self.picked('gone', default='gone'), 'A')
+
+    def test_machine_changed(self):
+        self.assertEqual(self.picked('b', on='m2'), 'C')              # default is for the other machine
+        self.assertEqual(self.picked('c', on='m1'), 'B')              # this machine has the default
 
 
 class MillingButtons(FusionStandIn):

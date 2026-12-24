@@ -189,6 +189,7 @@
           <li><b>Machine</b>, then <b>Setups</b>: how many ops the job has. A new job starts with 1 (OP 1 only). Raise it to add OP 2, up to OP 6. Older jobs open with 2.</li>
           <li><b>Prep</b> (dovetail jobs only): the stack that holds the raw block. <b>OP 1</b>, <b>OP 2</b> …: the stack that holds the part in that op. Its <a href="#pictures">picture</a>, if it has one, shows under the list.</li>
           <li><b>Template</b>, under each stack: a toolpath template from your Manufacture template library. It's added when QuickStack first makes that setup; a setup that already exists is never changed. Prep uses the template from <a href="#settings-advanced">Settings</a>.</li>
+          <li>A new job starts with the stacks and templates chosen in <a href="#settings-defaults">Settings &gt; Defaults</a>.</li>
         </ul>
         <p>Lowering <b>Setups</b> never deletes a setup. The extra one is left as it is and its stack is hidden as old: delete the setup yourself if you don't need it.</p>
       </div>
@@ -667,13 +668,14 @@
         </ul>
       </div>
     </details>
-    <details class="sub" id="settings-defaults" data-find="start with part from face is g55 stock mode generate toolbar buttons icons milling setup">
+    <details class="sub" id="settings-defaults" data-find="start with part from face is g55 stock mode generate toolbar buttons icons milling setup default stack template jaw cut">
       <summary>Defaults</summary>
       <div>
         <p>A section for each command, with what its dialog starts with. You can still change any of it in the dialog, and a job you've already built keeps its own choices.</p>
         <ul>
           <li><b>New Job</b> and <b>New From Job</b>: <b>Part from</b>.</li>
           <li><b>Orient Part</b>: <b>Face is</b>, <b>OP 2 WCS</b> (later ops start there too), <b>OP 2 offset</b> and <b>Stock mode</b>.</li>
+          <li><b>Stacks and templates</b>: the stack and template a new job starts with in OP 1 and OP 2, and the <b>Jaw cut</b> template for cutting the soft jaws. The OP 1 stack sets the machine too. OP 2's show once you set <b>Setups</b> to 2 or more, also on a job built with OP 1 only. <i>Last one I used</i> is the template from your last Build. New From Job uses the parent's stacks and its operations.</li>
           <li><b>Toolpaths: Generate</b>: see <a href="#toolpaths">Toolpaths</a>.</li>
           <li><b>Milling &gt; Setup buttons</b>: tick the QuickStack buttons you want in Manufacture, on the <b>Milling</b> tab, next to New Setup. They change when you click OK. Every button stays on the QUICKSTACK tab, ticked or not. This is for this computer only.</li>
         </ul>
