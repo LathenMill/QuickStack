@@ -3,6 +3,7 @@ import unittest
 
 from qs import defaults as D
 from qs import library as L
+from qs import newfrom as NF
 from qs import orient as om
 
 
@@ -18,7 +19,9 @@ class Defaults(unittest.TestCase):
     def test_saved_choices_read_back(self):
         cfg = {'defaults': {'part_from': 'here', 'newfrom_part_from': 'panel', 'face_is': 'up',
                             'op2_wcs': L.WCS_MODEL_BOTTOM,
-                            'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL}}
+                            'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL, 'generate': 'yes',
+                            'milling_buttons': ['QuickStack_SoftJaws'], 'op1_stack': 's1', 'op2_stack': 's2',
+                            'op1_template': 'u1', 'op2_template': '', 'softjaw_template': 'last'}}
         self.assertEqual(D.get(cfg), cfg['defaults'])
 
     def test_new_from_job_part_from(self):
@@ -40,6 +43,26 @@ class Defaults(unittest.TestCase):
         self.assertEqual(got['op2_offset'], 2)
         self.assertEqual(got['stock_mode'], om.MODE_REL_BOX)
 
+    def test_generate_toolpaths(self):
+        # Off unless chosen: generating from QuickStack has crashed Fusion before.
+        self.assertEqual(D.BUILT_IN['generate'], D.GEN_NO)
+        self.assertFalse(D.generate({}))
+        self.assertFalse(D.generate({'prep_generate': True}))         # the old Prep tick box isn't it
+        self.assertTrue(D.generate({'defaults': {'generate': 'yes'}}))
+        self.assertFalse(D.generate({'defaults': {'generate': 'no'}}))
+        self.assertFalse(D.generate({'defaults': {'generate': True}}))   # unknown: built-in
+        self.assertEqual([k for k, _ in D.GENERATE_LABELS], list(D.GENERATE))
+
+    def test_milling_buttons(self):
+        def got(v):
+            return D.get({'defaults': {'milling_buttons': v}})['milling_buttons']
+        self.assertEqual(D.get({})['milling_buttons'],
+                         ['QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_AdjustStock'])
+        self.assertEqual(got([]), [])                                 # none ticked is a choice
+        self.assertEqual(got(['QuickStack_SoftJaws', 'gone', 'QuickStack_NewJob']),
+                         ['QuickStack_NewJob', 'QuickStack_SoftJaws'])   # toolbar order
+        self.assertEqual(got('junk'), D.MILLING_BUILT_IN)
+
     def test_orient_start_values(self):
         cfg = {'defaults': {'op2_wcs': L.WCS_MODEL_BOTTOM, 'op2_offset': 5, 'stock_mode': om.MODE_FIX_BOX}}
         # A new job starts from Settings.
@@ -55,6 +78,80 @@ class Defaults(unittest.TestCase):
         self.assertEqual(D.start_value('op2_offset', {'machine': 'm'}, True, cfg), 2)
         self.assertEqual(D.start_value('stock_mode', None, True, cfg), om.MODE_REL_BOX)
 
+
+
+class StackStarts(unittest.TestCase):
+    CFG = {'defaults': {'op1_stack': 's1', 'op2_stack': 's2'}}
+
+    def test_new_job_starts_with_the_defaults(self):
+        self.assertEqual(D.stack_start('op1', {}, False, self.CFG), 's1')
+        self.assertEqual(D.stack_start('op2', None, False, self.CFG), 's2')
+        self.assertEqual(D.stack_start('op1', {}, False, {}), '')              # none chosen in Settings
+        self.assertEqual(D.get({'defaults': {'op1_stack': 7}})['op1_stack'], '')
+
+    def test_saved_stack_wins(self):
+        rec = {'stack': 'a', 'stack_op2': 'b', 'op_count': 2}
+        for built in (True, False):                                            # a job, a New From Job seed
+            self.assertEqual(D.stack_start('op1', rec, built, self.CFG), 'a')
+            self.assertEqual(D.stack_start('op2', rec, built, self.CFG), 'b')
+
+    def test_no_stack_is_a_choice(self):
+        rec = {'stack': None, 'stack_op2': None, 'op_count': 2}
+        for built in (True, False):
+            self.assertIsNone(D.stack_start('op1', rec, built, self.CFG))
+            self.assertIsNone(D.stack_start('op2', rec, built, self.CFG))
+        self.assertIsNone(D.stack_start('op2', {'machine': 'm'}, True, self.CFG))   # older job: had OP 2
+
+    def test_op2_added_later_starts_with_the_default(self):
+        rec = {'stack': 'a', 'stack_op2': None, 'op_count': 1}
+        self.assertEqual(D.stack_start('op2', rec, True, self.CFG), 's2')
+        self.assertEqual(D.stack_start('op2', rec, False, self.CFG), 's2')
+
+    def test_another_add_in_picking_only_the_stock_size(self):
+        seed = NF.start_seed(stock_cm=(5, 5, 2))
+        self.assertEqual(D.stack_start('op1', seed, False, self.CFG), 's1')
+        self.assertEqual(D.stack_start('op2', seed, False, self.CFG), 's2')
+
+    def test_machine_is_the_default_stacks(self):
+        stacks = {'s1': {'id': 's1', 'machine': 'm2'}}
+        self.assertEqual(D.start_machine({'m1': 'A', 'm2': 'B'}, stacks, self.CFG), 'B')
+        self.assertIsNone(D.start_machine({'m1': 'A'}, stacks, self.CFG))      # its machine is gone
+        self.assertIsNone(D.start_machine({'m1': 'A'}, {}, self.CFG))          # the stack is gone
+        self.assertIsNone(D.start_machine({'m1': 'A'}, stacks, {}))
+
+
+class TemplateStarts(unittest.TestCase):
+    CFG = {'templates': {'op1': 'last1', 'op2': 'last2', 'op3': 'last3', 'softjaw': 'lastj'},
+           'defaults': {'op1_template': 'def1', 'op2_template': '', 'softjaw_template': 'defj'}}
+
+    def start(self, key, choices=None, rec=None, built=False, cfg=None):
+        return D.template_start(key, choices, rec, built, self.CFG if cfg is None else cfg)
+
+    def test_new_job(self):
+        self.assertEqual([self.start(k) for k in ('op1', 'op2', 'softjaw', 'op3')], ['def1', '', 'defj', 'last3'])
+
+    def test_last_one_used_until_a_default_is_chosen(self):
+        cfg = {'templates': self.CFG['templates']}
+        self.assertEqual([self.start(k, cfg=cfg) for k in ('op1', 'op2', 'softjaw')], ['last1', 'last2', 'lastj'])
+        self.assertEqual(self.start('op1', cfg={}), '')
+
+    def test_a_jobs_own_choice_wins(self):
+        rec = {'op_count': 2}
+        self.assertEqual(self.start('op1', {'op1': 'mine'}, rec, True), 'mine')
+        self.assertEqual(self.start('op1', {'op1': ''}, rec, True), '')        # built with none
+        self.assertEqual(self.start('softjaw', {'softjaw': ''}, rec, True), '')
+        self.assertEqual(self.start('op1', {'op1': 'parent'}, rec, True), 'parent')
+
+    def test_op2_added_later_starts_with_the_default(self):
+        self.assertEqual(self.start('softjaw', {'softjaw': ''}, {'op_count': 1}, True), 'defj')
+
+    def test_new_from_job_without_operations_gets_the_default(self):
+        self.assertEqual(self.start('op1', {'op1': ''}, {'op_count': 1}, False), 'def1')
+
+    def test_parent_operations_are_never_the_last_used_template(self):
+        self.assertEqual(self.start('op1', cfg={'templates': {'op1': 'parent'}}), '')
+        self.assertEqual(D.last_templates({'op1': 'parent', 'op2': 'new', 'op3': ''}, self.CFG),
+                         {'op1': 'last1', 'op2': 'new', 'op3': ''})
 
 
 class LaterOpStarts(unittest.TestCase):

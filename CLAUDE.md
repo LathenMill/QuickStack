@@ -11,13 +11,21 @@ fix it in the add-in: clear labels, sensible defaults, warnings in the dialog, t
 text in Rig, tooltips. Update help/index.html (and README.md if a command or joint origin changes)
 in the same change. Write UI text in plain shop-floor words, short, no jargon.
 
+Keep the help easy to find things in. One section per button, under the tab that matches its toolbar
+group; long ones split into parts that open one at a time (the comment at the top of the page says how).
+Put new text in the part it belongs to, a few short lines, use the dialog's own labels, and link to a
+topic that has its own section (Toolpaths, Changing a job) instead of repeating it. A message people
+have to act on also gets a row in Problems.
+
 ## Layout
 - `qs/*.py` without a `fusion_` prefix (names, rig, xform, library, orient, ops, plan, prep, softjaw,
-  newfrom, config_file, defaults, trail): pure Python, no `adsk`. Put the logic here so it can be unit tested.
+  newfrom, config_file, defaults, trail, reach): pure Python, no `adsk`. Put the logic here so it can be unit tested.
 - `qs/fusion_*.py`: the commands and dialogs (Fusion API). Not covered by the unit tests, so keep
   them thin and check them in Fusion.
+- `fusion_api.py`: what other add-ins may call (`stacks`, `new_job`). Don't rename or take away anything there.
 - `names.py` owns every FM_ name and `validate()`; `rig.py` turns Rig picks into frames;
   `xform.py` (`layout`, `layout_stack`) places a stack; `library.py` is library.json.
+  `reach.py` turns a vise's clamping range (entered for one jaw, `range_jaw`) into each jaw's own.
 - `tests/`: unittest. `tools/`: `make_icons.py`, and `RigFixture/`, the old standalone script with
   hard-coded presets for specific files (Rig replaced it).
 
@@ -27,13 +35,25 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
 - For geometry changes, add a test with real numbers (the KSC3 frames in tests/test_adapter.py and
   tests/test_rig.py are good fixtures), and where possible compare whole `xform.layout` results.
 
-## Versions, commits, pushing
-- Every commit bumps the version in all three: `QuickStack.manifest`, `INSTALL.md` (title line),
+## Branches, versions, commits, pushing
+CONTRIBUTING.md has the team rules. LathenMill/QuickStack `main` (`upstream`) is the official
+version; `origin` is the user's fork.
+- Never work on `main`. The fork's `main` is only a copy of `upstream/main`. To start a change:
+  `git checkout main`, `git pull upstream main`, `git push origin main`, then
+  `git checkout -b short-name-of-change`. One change (one feature or fix) per branch.
+- Branches made from `upstream/main` track it: run `git branch --unset-upstream` so a bare
+  `git push` can't go to `upstream`.
+- Every commit that changes the add-in (`qs/`, `help/`, `resources/`, `QuickStack.py`, the manifest)
+  bumps the version in all three: `QuickStack.manifest`, `INSTALL.md` (title line),
   `qs/__init__.py`. Patch bump for fixes and small features, minor for a new kind or command.
-  A commit that doesn't change the add-in (e.g. only CLAUDE.md) keeps the current version.
+  Docs, tests and tools alone (e.g. only CLAUDE.md) keep the current version.
 - Commit message: `0.x.y Short description of what changed for the user` (one line, no prefix).
+- Before pushing, also run `python3 tools/check_version.py --base upstream/main`. If another PR
+  took the number: `git fetch upstream`, `git rebase upstream/main`, take the next free version.
 - Commit only when the user says to (e.g. "commit it"). Push only when they say "push it", and
-  then `git push origin main` (origin = the user's fork). Never push to `upstream`.
+  then push the branch to the fork: `git push -u origin <branch>`, then open a pull request into
+  LathenMill/QuickStack `main` saying what it does and how it was checked. Never push to `upstream`.
+  The only push to the fork's `main` is the sync step above.
 - Don't commit `.DS_Store` or `.vscode/`.
 
 ## Units and frames
@@ -48,6 +68,10 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
 - Fusion loads the add-in straight from this repo folder. Code changes take effect after
   Stop then Run in Scripts and Add-Ins (QuickStack.py drops cached `qs.*` modules). Tell the user
   when a change needs that.
+- Offline is `app.isOffLine` (capital L); `isOffline` doesn't exist. Don't read an API property
+  inside a `try` that answers with a default: a wrong name then looks like a normal answer.
+  `tests/test_api_names.py` checks every name against Fusion's own API files. It needs Fusion
+  installed, so it's skipped on GitHub: run the tests on your computer.
 - One entity can be selected in only one selection input of a dialog. Design around it (e.g.
   Up taken from the top face) instead of asking for the same face twice.
 - Hidden selection inputs still enforce their minimum count: set limits to 0 when hiding.
@@ -61,6 +85,16 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   `fusion_setup._setup_input`, and set the real stock after the setup exists.
 - After a Fusion API call fails, the next API call (even `ui.messageBox`) raises the same error.
   Call `fusion_setup.clear_api_error()` before carrying on.
+- Work queued for after a dialog closes (`fusion_setup.queue_call` / `queue_fixtures` / `queue_last`):
+  Fusion can still report the command as open when the event arrives. Don't give up after a few
+  tries: `_tick` fires the event again every second until the queues are empty. Work left in a queue
+  turned up in a later run as "You switched to another document". A command that queues work runs
+  its execute inside `fusion_setup.executing()`.
+- Manufacture works on its own copy of the job. Pieces an add-in moves while Manufacture is the active
+  workspace don't reach that copy: setups read the new position, but operations use the old one
+  (toolpaths at the old height still marked valid, 3D ones fail with "Model is empty"). Switching to
+  Design and back updates it (checked in Fusion). `fusion_setup._refresh_cam` does that before any
+  queued setup work or toolpath generation.
 - A CAM choice parameter's `value.value` can be stale after it's set: `wcs_origin_mode` set to
   'point' still reads the orientation's 'coordinateSystem', even through a fresh lookup, while
   `expression` reads `'point'`. Read choices with `fusion_setup._current` (a plain quoted
@@ -73,6 +107,11 @@ in the same change. Write UI text in plain shop-floor words, short, no jargon.
   first gives each top-level body its own component (`BRepBody.createComponent`) and moves that
   occurrence instead. Orient still maps a body pick's click point back through the preview's
   transform (`OrientController._body_pick_item`) so validation doesn't fail.
+- A component inside Part only moves with it when `isGroundToParent` is on: a free or pinned one stays
+  where it was once Part is jointed to the stock. Turning it on puts the component back where it was
+  first made, so one that was moved or jointed into place jumps (turning it off again restores it).
+  New Job "work in it" (`_lock_to_part`) grounds them, and if anything moved, undoes that and uses a
+  rigid group with an empty grounded component (Part Lock). STEP imports come in grounded.
 - `ops.py` owns the op count (OP 1 .. OP 6, a new job starts with 1) and how OP 2+ hold the part
   (`held_pose`: which side sits down, Turn in quarter turns; Face I pick or an X along edge:
   `face_axes` + `held_point`, with the part measured along those axes by Orient's `_extents`, the

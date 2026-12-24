@@ -70,7 +70,13 @@ class PicturesTest(unittest.TestCase):
         self.assertEqual(pic.find(self.lib, dup), p)
         self.assertIsNone(pic.copy_picture(self.lib, dict(STACK, id='none'), dup))
 
+    def _library_saved(self, secs):
+        with open(self.lib, 'w') as f:
+            f.write('{}')
+        os.utime(self.lib, (secs, secs))
+
     def test_prune_keeps_only_the_current_newest(self):
+        self._library_saved(4_000_000_000.0)           # saved well after every picture
         old_setup = self._take(dict(STACK, mount='x'))
         older = self._take(STACK, stamp=1)
         newest = self._take(STACK, stamp=2)
@@ -102,7 +108,19 @@ class PicturesTest(unittest.TestCase):
             self.assertTrue(os.path.exists(p))
 
     def test_prune_without_folder(self):
-        self.assertEqual(pic.prune(self.lib, []), [])
+        self._library_saved(4_000_000_000.0)
+        self.assertEqual(pic.prune(self.lib, [STACK]), [])
+
+    def test_prune_deletes_nothing_while_the_library_is_being_replaced(self):
+        # A sync client deletes library.json and writes the new one: read in between, the
+        # library has no stacks and no file date. Every picture would look like a deleted stack's.
+        mine = self._take(STACK, stamp=1)
+        other = self._take(dict(STACK, id='other'), stamp=1)
+        self.assertEqual(pic.prune(self.lib, {}), [])           # no file
+        self._library_saved(4_000_000_000.0)
+        self.assertEqual(pic.prune(self.lib, {}), [])           # file, but no stacks in it yet
+        self.assertTrue(os.path.exists(mine) and os.path.exists(other))
+        self.assertEqual(pic.prune(self.lib, [STACK]), [other])  # read properly: only the gone one
 
 
 def _png(w, h, pixel, filters=(0, 1, 2, 3, 4)):

@@ -7,6 +7,7 @@ reworked around machines, stacks and stock prep.
 
 ## Commands (QUICKSTACK tab, Design and Manufacture workspaces)
 New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup, next to New Setup.
+Choose which buttons show there in Settings > Defaults > Milling > Setup buttons.
 
 | Command | What it does |
 |---|---|
@@ -20,8 +21,12 @@ New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup,
 | Adjust Stock | Change the stock size or stacks of an oriented job without touching its orientation; stock is resized in place when its shape doesn't change |
 | Soft Jaws | Cut OP 2's soft jaw blanks (OP 2 sitting OP 1 top down): zero-clearance pocket from the part, relief corners for the chosen end mill |
 | Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them. A stack's picture (taken by Show in 3D, or Picture from this view) shows here and under its list in Orient Part; pictures live in `pictures/` beside library.json |
-| Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode), dovetail prep template |
-| Help | Opens this guide (help/index.html) in a docked panel |
+| Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode, OP 1 / OP 2 stacks and templates, jaw cut template), which buttons show in Milling > Setup, dovetail prep template |
+| Help | Opens the guide (help/index.html) in a docked panel: tabs for Each job, Set up, Problems and Joint origins, and a search box |
+
+## Starting a job from another add-in
+Another add-in (an order list, say) can start New Job with a file, a name, a stack and the stock size already
+chosen: `stacks()` and `new_job()` in `qs/fusion_api.py`. Orient Part opens as usual and you Build there.
 
 ## Joint origins (each with Z pointing up as the part sits in use)
 | Kind | Joint origins |
@@ -32,7 +37,7 @@ New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup,
 | Vise | `FM_Center`, `FM_JawSeat_<pos>1/2` (X toward centre), optional `FM_BaseTop`, stud `FM_ZP_<pattern>` or `FM_Bottom` (bolts down only) |
 | Chuck | `FM_Center`, one `FM_JawSeat_A1`, stud; jaw counts entered at register (chucks can be registered, but chuck stacks can't be built yet) |
 | Hard jaw | `FM_Bolt` (matches the seat), `FM_Grip` (where the part sits), optional `FM_GripRev`, `FM_Grip2/3` |
-| Soft jaw | `FM_Bolt`, `FM_Grip`, cut opening entered at register |
+| Soft jaw | `FM_Bolt`, `FM_Grip` (the jaw gap is set per job in Orient Part) |
 | Fixture | `FM_Mount` (bottom centre of the stock), stud (or `FM_Bottom`) if it goes on a plate or adapter plate |
 | Sliding carrier | `FM_Bolt` (jaw position A), optional `FM_Bolt_B` (a second place the jaw bolts on), optional `FM_Slide` (its bottom on the vise ways) |
 
@@ -41,6 +46,11 @@ forward, R = reversed; with a two-position carrier `A, AR, B, BR`, where a trail
 position reversed). Reversed jaws are turned 180° on their bolt and grip on `FM_GripRev`
 (the 5th Axis V5 jaw has a dovetail on both sides of its rib). Orient keeps the clamp width inside it, cutting a dovetail down to the
 vise max when the stock is wide, and blocks stock the stack can't hold.
+
+The range is entered for one jaw (Register > *Range above is for*, which lists what
+each jaw gets). Register measures every jaw (bolt to
+gripping face, and how far its body sticks out), and QuickStack shifts the range for the other jaws on
+the same travel, never closer than where the jaws touch (`qs/reach.py`).
 
 Jaws match a vise by **jaw type** text (only letters and digits count, case ignored). Jaws can be *flat* or
 *5th Axis dovetail* (.080 deep, 75% of stock width, .250 min flats): dovetail stock is modeled
