@@ -3,7 +3,10 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
+from standin import FusionStandIn
+from qs import defaults as D
 from qs import names as nm
 from qs import library as L
 from qs.library import Library
@@ -30,8 +33,9 @@ class MachineWcs(unittest.TestCase):
 
     def test_op1_choices_and_labels(self):
         self.assertEqual([L.WCS_LABELS[k] for k in L.OP1_WCS],
-                         ['Stock Top Center', 'Pallet Top Center', 'Stock Bottom Center'])
-        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], ['Pallet Top Center', 'Model Bottom Center'])
+                         ['Stock Top Center', 'Stock Bottom Center', 'Model Top Center', 'Pallet Top Center'])
+        self.assertEqual([L.WCS_LABELS[k] for k in L.OP2_WCS], 
+                         ['Pallet Top Center', 'Model Top Center', 'Model Bottom Center'])
 
     def test_saved_and_reloaded(self):
         self.lib.save_machine('MAM 42V', wcs={'op1': L.WCS_STOCK_BOTTOM})
@@ -52,6 +56,32 @@ class MachineWcs(unittest.TestCase):
         self.assertEqual(self.lib.rename_machine('mam', 'MAM 42V')['wcs'], {'op1': L.WCS_PALLET})
 
 
+class Op1WcsSetting(unittest.TestCase):
+    def test_settings_choice_or_the_machines_own(self):
+        m = {'wcs': {'op1': L.WCS_PALLET}}
+        self.assertEqual(D.op1_wcs(m, {}), L.WCS_PALLET)                  # nothing set in Settings: as before
+        self.assertEqual(D.op1_wcs(None, {}), L.WCS_STOCK_TOP)
+        for k in L.OP1_WCS:
+            self.assertEqual(D.op1_wcs(m, {'defaults': {'op1_wcs': k}}), k)
+        self.assertEqual(D.op1_wcs(m, {'defaults': {'op1_wcs': L.WCS_MODEL_BOTTOM}}), L.WCS_PALLET)   # OP 2 only
+
+
+class BoxPoint(FusionStandIn):
+    """Which box point each choice puts zero on, with no stack (checked in Fusion: OP 2's 'top' is the
+    side toward the spindle)."""
+    def test_each_choice(self):
+        fs = self.load('fusion_setup')
+        got = []
+        self.put(mock.patch.object(fs, '_origin_box', lambda s, origin, side, notes: got.append((origin, side))))
+        for name in ('_wcs', '_remember_pallet'):
+            self.put(mock.patch.object(fs, name))
+        for flip, choices in ((False, L.OP1_WCS), (True, L.OP2_WCS)):
+            for k in choices:
+                fs._place_wcs(mock.MagicMock(), k, None, flip, [], None)
+        self.assertEqual(got, [('stock', 'top'), ('stock', 'bottom'), ('model', 'top'), ('stock', 'top'),
+                               ('model', 'bottom'), ('model', 'top'), ('model', 'bottom')])
+
+
 class JobOp2Wcs(unittest.TestCase):
     def test_default_is_pallet(self):
         self.assertEqual(L.op2_wcs(None), L.WCS_PALLET)
@@ -61,6 +91,7 @@ class JobOp2Wcs(unittest.TestCase):
     def test_kept(self):
         self.assertEqual(L.op2_wcs(L.WCS_MODEL_BOTTOM), L.WCS_MODEL_BOTTOM)
         self.assertEqual(L.op2_wcs(L.WCS_PALLET), L.WCS_PALLET)
+        self.assertEqual(L.op2_wcs(L.WCS_MODEL_TOP), L.WCS_MODEL_TOP)
 
     def test_new_from_job_carries_it(self):
         from qs import newfrom as N
