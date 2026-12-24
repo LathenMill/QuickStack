@@ -18,7 +18,7 @@ class Defaults(unittest.TestCase):
 
     def test_saved_choices_read_back(self):
         cfg = {'defaults': {'part_from': 'here', 'newfrom_part_from': 'panel', 'face_is': 'up',
-                            'op2_wcs': L.WCS_MODEL_BOTTOM,
+                            'op1_wcs': L.WCS_STOCK_BOTTOM, 'op2_wcs': L.WCS_MODEL_BOTTOM,
                             'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL, 'generate': 'yes',
                             'milling_buttons': ['QuickStack_SoftJaws'], 'op1_stack': 's1', 'op2_stack': 's2',
                             'op1_template': 'u1', 'op2_template': '', 'softjaw_template': 'last'}}

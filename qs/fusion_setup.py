@@ -19,7 +19,7 @@ import adsk.cam
 from . import trail
 from . import names as nm
 from . import ops as qo
-from .library import (WCS_PALLET, WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, OP2_WCS_DEFAULT,
+from .library import (WCS_MODEL_TOP, WCS_PALLET, WCS_STOCK_TOP, WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, OP2_WCS_DEFAULT,
                       OP1_OFFSET, OP2_OFFSET_DEFAULT, offset_label)
 
 
@@ -573,8 +573,9 @@ def _work_offset(setup, n, notes):
 
 def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None, part=None):
     """A new setup's WCS and Part Attach Point. Attach point: where the stack sits on the machine.
-    WCS by choice: Pallet Top Center (there too), Stock Top / Bottom Center (OP 1), or Model Bottom
-    Center (OP 2, flip True: the face sitting down on the jaws). With a stack, the WCS axes are
+    WCS by choice: Pallet Top Center (there too), Model Top Center (the part's side toward the
+    spindle in that op), Stock Top / Bottom Center (OP 1), or Model Bottom Center (OP 2 and later,
+    flip True: the side down on the jaws). With a stack, the WCS axes are
     always its plate's. Pallet with no stack plate falls back to Stock Top Center on OP 1 and Model
     Bottom Center on OP 2. axes: (x, z) in the job for a later op whose part sits on a side
     (not the plain flip), used when there's no stack plate. A stack or part that isn't square to
@@ -592,12 +593,13 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None,
             return
     _remember_pallet(design, setup.name, False)
     _remember_pallet(design, setup.name, False, AXES_ATTR)
-    origin = 'model' if flip else 'stock'
-    side = 'bottom' if (flip or choice == WCS_STOCK_BOTTOM) else 'top'
+    # Later ops have no stock box point of their own: anything else falls back to Model Bottom Center.
+    origin = 'model' if flip or choice == WCS_MODEL_TOP else 'stock'
+    side = 'top' if choice == WCS_MODEL_TOP or not (flip or choice == WCS_STOCK_BOTTOM) else 'bottom'
     # Axes: the stack plate's, so the stack sits the right way round on the machine (an OP 2
     # stack is turned over left over right: X reversed). No stack: the job's axes, flipped left
     # over right for OP 2. The box point is picked after the axes, so it's in the WCS's own frame:
-    # OP 2's 'bottom' is the face sitting down on the jaws.
+    # OP 2's 'top' is the side toward the spindle, 'bottom' the side down on the jaws.
     if jo is not None and _orient_to(setup, jo, notes, design.rootComponent if design else None, groups):
         _remember_pallet(design, setup.name, True, AXES_ATTR)
     elif flip and axes is not None and _orient_axes(setup, axes[0], axes[1], notes, root,
@@ -1074,7 +1076,7 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
                  prep_machine_url=None, op1_kept=False, prep_kept=False, op1_wcs=WCS_STOCK_TOP,
                  later=(), op_count=None):
     """Create or update Prep (dovetail jobs), OP 1, and OP 2 .. OP n (`later`, from later_op).
-    Returns {name: notes}. op1_wcs: the machine's OP 1 WCS choice; each later op has the job's
+    Returns {name: notes}. op1_wcs: the OP 1 WCS choice (defaults.op1_wcs); each later op has the job's
     WCS choice (library.WCS_*). Work offsets: OP 1 is G54; a later op gets its offset when it's
     made or when Orient's choice changed, and so does its WCS. Setups past op_count are left alone (they may have
     toolpaths), with a note."""

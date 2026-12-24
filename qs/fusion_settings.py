@@ -7,7 +7,7 @@ import traceback
 import adsk.core
 
 from .fusion_register import load_config, save_config, library_path
-from .library import DEFAULT_PATH, OP2_WCS, WCS_LABELS, OP2_OFFSETS
+from .library import DEFAULT_PATH, OP1_WCS, OP2_WCS, WCS_LABELS, OP2_OFFSETS
 from . import defaults as qd
 
 CMD_ID = 'QuickStack_Settings'
@@ -106,8 +106,17 @@ class _Controller(object):
         g = section('orient', 'Orient Part')
         drop(g, 'face_is', 'Face is', [(qd.FACE_DOWN, MODE_DOWN), (qd.FACE_UP, MODE_UP)], d['face_is'],
              'Orient Part: whether the face you pick sits down on the jaws or faces up to the spindle.')
+        drop(g, 'op1_wcs', 'OP 1 WCS', [(qd.OP1_WCS_MACHINE, 'Set in Machine')] + [(k, WCS_LABELS[k]) for k in OP1_WCS],
+             d['op1_wcs'], 'Where new OP 1 setups put X0 Y0 Z0, on every machine.\n'
+             'Set in Machine: each machine\'s own OP 1 WCS.\n'
+             'Stock Top / Bottom Center: the stock box.\nModel Top Center: the top center of the part.\n'
+             'Pallet Top Center: where the stack\'s bottom plate sits on the machine.\n'
+             'Setups that already exist are not changed.')
         drop(g, 'op2_wcs', 'OP 2 WCS', [(k, WCS_LABELS[k]) for k in OP2_WCS], d['op2_wcs'],
-             'Orient Part: where the OP 2 setup puts X0 Y0 Z0.')
+             'Orient Part: where the OP 2 setup puts X0 Y0 Z0.\n'
+             'Pallet Top Center: where the stack\'s bottom plate sits on the machine.\n'
+             'Model Top Center: the center of the part\'s side that faces the spindle in OP 2.\n'
+             'Model Bottom Center: the center of the part\'s side that sits down on the jaws.')
         drop(g, 'op2_offset', 'OP 2 offset', list(OP2_OFFSETS), d['op2_offset'],
              'Orient Part: work offset for OP 2. OP 1 is always G54.')
         drop(g, 'stock_mode', 'Stock mode', list(MODE_LABELS), d['stock_mode'],

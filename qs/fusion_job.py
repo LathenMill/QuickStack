@@ -14,7 +14,7 @@ import adsk.fusion
 
 from . import orient as om
 from . import names as nm
-from .library import Library, machine_wcs, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
+from .library import Library, op2_wcs, OP2_WCS, WCS_LABELS, OP2_OFFSETS, op2_offset
 from . import defaults as qd
 from . import ops as qo
 from . import softjaw as sjaw
@@ -711,8 +711,9 @@ class OrientController(object):
             wd.tooltip = ('Where the {0} setup puts X0 Y0 Z0.\n'
                           'Pallet Top Center: the FM_PlateMount of the plate the {0} stack sits on, with its '
                           'X, Y and Z (needs a {0} stack; without one Model Bottom Center is used).\n'
-                          'Model Bottom Center: the center of the part\'s side that faces the spindle in {0} '
+                          'Model Top Center: the center of the part\'s side that faces the spindle in {0} '
                           '(after the usual flip, OP 1\'s bottom).\n'
+                          'Model Bottom Center: the center of the part\'s side that sits down on the jaws.\n'
                           'Set when the {0} setup is made, and again whenever you change it here (until then a '
                           'WCS you set by hand in the setup is kept).'.format(qo.name(n)))
             od = i.addDropDownCommandInput(k + '_offset', 'Offset', dd)
@@ -1683,6 +1684,10 @@ class OrientController(object):
         else:
             lines.append('Top stock {}   Bottom stock {}'.format(self._fmt(plan.face_top),
                                                                 self._fmt(plan.face_bottom)))
+        if not self.built:                            # a built job's OP 1 keeps the WCS it has
+            lines.append('OP 1 WCS: {} ({})'.format(
+                WCS_LABELS[qd.op1_wcs(self._machine(), self.qs_cfg)],
+                'from Settings' if qd.get(self.qs_cfg)['op1_wcs'] else 'set on this machine'))
         st = self._stack()
         clamp = self.lib.clamp_range(st) if st else None
         if clamp:
@@ -2079,7 +2084,7 @@ class OrientController(object):
                                                 prep_machine_url=mach_url(placed['prep']) if 'prep' in placed else None,
                                                 op1_kept=getattr(self, 'op1_kept', False),
                                                 prep_kept=getattr(self, 'prep_kept', False),
-                                                op1_wcs=machine_wcs(machine),
+                                                op1_wcs=qd.op1_wcs(machine, self.qs_cfg),
                                                 later=later, op_count=op_count)
                 if dv is not None and 'Prep' in res:
                     try:
