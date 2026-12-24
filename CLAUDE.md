@@ -11,6 +11,12 @@ fix it in the add-in: clear labels, sensible defaults, warnings in the dialog, t
 text in Rig, tooltips. Update help/index.html (and README.md if a command or joint origin changes)
 in the same change. Write UI text in plain shop-floor words, short, no jargon.
 
+Keep the help easy to find things in. One section per button, under the tab that matches its toolbar
+group; long ones split into parts that open one at a time (the comment at the top of the page says how).
+Put new text in the part it belongs to, a few short lines, use the dialog's own labels, and link to a
+topic that has its own section (Toolpaths, Changing a job) instead of repeating it. A message people
+have to act on also gets a row in Problems.
+
 ## Layout
 - `qs/*.py` without a `fusion_` prefix (names, rig, xform, library, orient, ops, plan, prep, softjaw,
   newfrom, config_file, defaults, trail, reach): pure Python, no `adsk`. Put the logic here so it can be unit tested.
