@@ -1233,6 +1233,7 @@ _last = []          # run after _calls and the fixtures (toolpath generation)
 # showing). Trying a few times and giving up left the work here until some later run, maybe in
 # another job. So the event is fired again every AGAIN_SECONDS until nothing is queued.
 AGAIN, AGAIN_SECONDS = 'again', 1.0
+DESIGN_WS, CAM_WS = 'FusionSolidEnvironment', 'CAMEnvironment'
 _timer = [None]
 _in_execute = [False]   # Orient Part / Soft Jaws is building (its message may be showing)
 _running = [False]      # the queued work is being done (one of its messages may be showing)
@@ -1281,12 +1282,38 @@ def _tick():
 
 @contextlib.contextmanager
 def executing():
-    """Around a command's execute: queued work must not start while its message is showing."""
+    """Around a command's execute: queued work must not start while its message is showing. In a job
+    with setups something is always queued, because that work starts with _refresh_cam."""
     _in_execute[0] = True
     try:
         yield
     finally:
         _in_execute[0] = False
+        if not _queued() and has_setups(adsk.core.Application.get()):
+            queue_call(lambda: None)
+
+
+def _refresh_cam(app):
+    """Make Manufacture see where the part, stock and stacks are now. It works on its own copy of the
+    job, and pieces moved by an add-in while Manufacture is open don't reach that copy: toolpaths were
+    then calculated where the part used to be (or failed, "Model is empty") and old ones still showed
+    as good. Going into Manufacture from another workspace updates it."""
+    if not has_setups(app):
+        return
+    spaces = app.userInterface.workspaces
+    was = app.userInterface.activeWorkspace.id
+    trail.step('setups: refreshing Manufacture (from {})'.format(was))
+    order = [DESIGN_WS, CAM_WS] if was == CAM_WS else [CAM_WS, was]
+    try:
+        for ws_id in order:
+            spaces.itemById(ws_id).activate()
+            for _ in range(20):
+                adsk.doEvents()
+    except Exception as ex:
+        trail.step('setups: refresh failed ({})'.format(ex))
+        app.userInterface.messageBox('QuickStack could not refresh Manufacture, so toolpaths may be calculated '
+                                     'where the part used to be. Switch to Design, back to Manufacture, then '
+                                     'generate all toolpaths again.', 'QuickStack')
 
 
 def queue_call(fn):
@@ -1384,6 +1411,9 @@ class _Attach(adsk.core.CustomEventHandler):
             app.userInterface.messageBox('QuickStack did not finish the setups in {}: another document was '
                                          'showing by then. Open that job and run Orient Part (or Soft Jaws) '
                                          'again.'.format(' and '.join(names)), 'QuickStack')
+            if not _queued():
+                return
+        _refresh_cam(app)
         while _calls:
             fn, _ = _calls.pop(0)
             _IN_COMMAND[0] = False

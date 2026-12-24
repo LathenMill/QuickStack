@@ -113,6 +113,58 @@ class Waiting(FusionStandIn):
         self.assertIn('"Bracket"', self.boxes[0])
 
 
+class RefreshManufacture(FusionStandIn):
+    """Manufacture must see where the part is now before setups or toolpaths are touched."""
+    def setUp(self):
+        super().setUp()
+        self.fs = self.load('fusion_setup')
+        self.did = []
+        self.put(mock.patch.object(self.fs.threading, 'Timer'))
+        self.put(mock.patch.object(self.fs, '_doc_token', return_value='doc'))
+        self.setups = self.put(mock.patch.object(self.fs, 'has_setups', return_value=True))
+        self.ui = self.app.userInterface
+
+        def item(ws_id):
+            def activate():
+                self.did.append(ws_id)
+                self.ui.activeWorkspace.id = ws_id
+            return types.SimpleNamespace(activate=activate)
+        self.ui.workspaces.itemById.side_effect = item
+        self.ui.activeWorkspace.id = self.fs.CAM_WS
+
+    def test_before_the_setups_and_the_toolpaths(self):
+        self.fs.queue_last(lambda: self.did.append('toolpaths'))
+        self.fs.queue_call(lambda: self.did.append('setups'))
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.did, [self.fs.DESIGN_WS, self.fs.CAM_WS, 'setups', 'toolpaths'])
+
+    def test_started_in_design_ends_in_design(self):
+        self.ui.activeWorkspace.id = self.fs.DESIGN_WS
+        self.fs.queue_last(lambda: self.did.append('toolpaths'))
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.did, [self.fs.CAM_WS, self.fs.DESIGN_WS, 'toolpaths'])
+
+    def test_even_when_the_command_queued_nothing(self):
+        with self.fs.executing():
+            pass
+        self.assertEqual(self.did, [])                # not inside the command
+        self.fs._Attach().notify(None)
+        self.assertEqual(self.did, [self.fs.DESIGN_WS, self.fs.CAM_WS])
+
+    def test_not_in_a_job_without_setups(self):
+        self.setups.return_value = False
+        with self.fs.executing():
+            pass
+        self.fs._Attach().notify(None)
+        self.assertEqual((self.did, self.fs._queued()), ([], False))
+
+    def test_says_so_when_it_fails(self):
+        self.ui.workspaces.itemById.side_effect = RuntimeError('no')
+        self.fs.queue_last(lambda: self.did.append('toolpaths'))
+        self.fs._Attach().notify(None)
+        self.assertIn('Switch to Design, back to Manufacture', self.boxes[0])
+
+
 class PrepToolpaths(FusionStandIn):
     def fill(self, others):
         fp, ft = self.load('fusion_prep'), self.load('fusion_templates')
