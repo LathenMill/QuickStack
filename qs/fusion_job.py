@@ -572,9 +572,9 @@ class OrientController(object):
         md = i.addDropDownCommandInput('machine', 'Machine', dd)
         for n in names:
             md.listItems.add(n, n == last_machine)
-        # How many setups: OP 1 only to start with; each op past OP 1 gets its own fields below.
+        # How many setups: a new job starts with the Settings default; each op past OP 1 gets its own fields below.
         oc = i.addDropDownCommandInput('op_count', 'Setups', dd)
-        start_ops = qo.start_count(self.last_rec, self.built)
+        start_ops = qo.start_count(self.last_rec, self.built, qd.get(self.qs_cfg)['setups'])
         for n in range(1, qo.MAX_OPS + 1):
             oc.listItems.add(str(n), n == start_ops)
         oc.tooltip = ('How many setups this job has: OP 1, OP 2, OP 3 ...\n'

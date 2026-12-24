@@ -29,7 +29,7 @@ MILLING_SET_UP = (('QuickStack_Rig', 'Rig'), ('QuickStack_Register', 'Register W
                   ('QuickStack_Machine', 'Machine'), ('QuickStack_Stack', 'Stack'),
                   ('QuickStack_Library', 'Library'), ('QuickStack_Settings', 'Settings'))
 MILLING_IDS = tuple(k for k, _ in MILLING_JOB + MILLING_SET_UP)
-MILLING_BUILT_IN = ['QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_AdjustStock']
+MILLING_BUILT_IN = ['QuickStack_NewJob', 'QuickStack_Orient', 'QuickStack_SoftJaws']
 
 # Stacks and templates a new job starts with. '' = no stack chosen here / no template.
 STACK_KEYS = ('op1_stack', 'op2_stack')                       # library stack ids
@@ -40,9 +40,15 @@ TPL_KEYS = {'op1': 'op1_template', 'op2': 'op2_template', 'softjaw': 'softjaw_te
 
 OP1_WCS_MACHINE = ''               # OP 1 WCS: whatever the machine is set to (Machine)
 
-BUILT_IN = {'op1_wcs': OP1_WCS_MACHINE, 'part_from': PART_FILE, 'newfrom_part_from': PART_FILE, 'face_is': FACE_DOWN,
+SETUPS = tuple(range(1, qo.MAX_OPS + 1))                      # how many ops a new job starts with
+
+# With no saved settings: the choices the shop uses. Stacks are left out (they're in one library) and
+# so is OP 1's WCS (it would take over from what each machine is set to). op2_wcs, op2_offset and
+# stock_mode are also what jobs built before those were saved are opened with (start_value): keep them.
+BUILT_IN = {'op1_wcs': OP1_WCS_MACHINE, 'part_from': PART_HERE, 'newfrom_part_from': PART_OPEN, 'face_is': FACE_DOWN,
+            'setups': qo.NEW_JOB_OPS,
             'op2_wcs': OP2_WCS_DEFAULT,
-            'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_NO,
+            'op2_offset': OP2_OFFSET_DEFAULT, 'stock_mode': MODE_REL_BOX, 'generate': GEN_YES,
             'milling_buttons': MILLING_BUILT_IN, 'op1_stack': '', 'op2_stack': '',
             'op1_template': TPL_LAST, 'op2_template': TPL_LAST, 'softjaw_template': TPL_LAST}
 
@@ -68,6 +74,7 @@ def get(cfg):
         'newfrom_part_from': _pick(d.get('newfrom_part_from'), NEWFROM_PART_FROM,
                                    BUILT_IN['newfrom_part_from']),
         'face_is': _pick(d.get('face_is'), FACE_IS, BUILT_IN['face_is']),
+        'setups': _pick(d.get('setups'), SETUPS, BUILT_IN['setups']),
         'op1_wcs': _pick(d.get('op1_wcs'), OP1_WCS, BUILT_IN['op1_wcs']),
         'op2_wcs': op2_wcs(d.get('op2_wcs')),
         'op2_offset': op2_offset(d.get('op2_offset')),

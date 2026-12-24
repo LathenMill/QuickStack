@@ -80,7 +80,7 @@ def start_seed(stack=None, machine=None, stock_cm=None, seed_id=None):
     parent, so nothing else is set and Orient starts the rest as for any new job."""
     if stack is None and stock_cm is None:
         return None
-    seed = {'id': seed_id or uuid.uuid4().hex[:12], 'op_count': 1, 'ops': {}, 'repick': {}}
+    seed = {'id': seed_id or uuid.uuid4().hex[:12], 'ops': {}, 'repick': {}}
     if stack is not None:
         seed.update(machine=stack['machine'], machine_name=(machine or {}).get('name'),
                     stack=stack['id'], stack_name=stack['name'])

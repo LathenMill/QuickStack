@@ -106,6 +106,8 @@ class _Controller(object):
         g = section('orient', 'Orient Part')
         drop(g, 'face_is', 'Face is', [(qd.FACE_DOWN, MODE_DOWN), (qd.FACE_UP, MODE_UP)], d['face_is'],
              'Orient Part: whether the face you pick sits down on the jaws or faces up to the spindle.')
+        drop(g, 'setups', 'Setups', [(n, str(n)) for n in qd.SETUPS], d['setups'],
+             'Orient Part: how many setups a new job starts with. 1 is OP 1 only, 2 adds OP 2, and so on.')
         drop(g, 'op1_wcs', 'OP 1 WCS', [(qd.OP1_WCS_MACHINE, 'Set in Machine')] + [(k, WCS_LABELS[k]) for k in OP1_WCS],
              d['op1_wcs'], 'Where new OP 1 setups put X0 Y0 Z0, on every machine.\n'
              'Set in Machine: each machine\'s own OP 1 WCS.\n'

@@ -7,7 +7,7 @@ sits on it that way (the part never moves between setups, so "from preceding set
 """
 
 MAX_OPS = 6                       # one work offset each, G54-G59
-NEW_JOB_OPS = 1                   # a new job starts with OP 1 only
+NEW_JOB_OPS = 1                   # a new job starts with OP 1 only, unless Settings says more
 OLD_JOB_OPS = 2                   # jobs from before the count was saved always had OP 2
 
 # Which side of the part (named as it sits in OP 1) sits down on the jaws.
@@ -68,16 +68,16 @@ def clamp_count(value, fallback=NEW_JOB_OPS):
     return min(MAX_OPS, max(1, n))
 
 
-def start_count(rec, built):
+def start_count(rec, built, new=NEW_JOB_OPS):
     """How many ops Orient starts with: the job's (or New From Job parent's) saved count; a job
     oriented before the count was saved had OP 2, so 2 (its record, or a seed copied from it, has
-    a 'stack_op2' entry even when empty); a new job 1."""
+    a 'stack_op2' entry even when empty); a new job `new` (Settings > Defaults > Setups)."""
     rec = rec or {}
     if rec.get('op_count') is not None:
         return clamp_count(rec['op_count'])
     if built or 'stack_op2' in rec:
         return OLD_JOB_OPS
-    return NEW_JOB_OPS
+    return clamp_count(new)
 
 
 def default_offset(n):

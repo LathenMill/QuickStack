@@ -95,10 +95,12 @@ class SettingsDialog(FusionStandIn):
         ctl = self.open({})
         self.assertTrue(ctl.inputs.itemById('def_mill_QuickStack_NewJob').value)
         ctl.inputs.itemById('def_mill_QuickStack_NewJob').value = False
-        ctl.inputs.itemById('def_mill_QuickStack_SoftJaws').value = True
+        ctl.inputs.itemById('def_mill_QuickStack_AdjustStock').value = True
+        ctl.inputs.itemById('def_setups').selectedItem = types.SimpleNamespace(name='2')
         ctl.execute()
         self.assertEqual(self.saved[-1]['defaults']['milling_buttons'],
                          ['QuickStack_Orient', 'QuickStack_AdjustStock', 'QuickStack_SoftJaws'])
+        self.assertEqual(self.saved[-1]['defaults']['setups'], 2)
         self.assertEqual(len(self.refreshes()), 1)
 
 
