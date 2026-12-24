@@ -21,7 +21,7 @@ New Job, Orient Part and Adjust Stock are also in Manufacture > Milling > Setup,
 | Soft Jaws | Cut OP 2's soft jaw blanks (OP 2 sitting OP 1 top down): zero-clearance pocket from the part, relief corners for the chosen end mill |
 | Library | Look through stacks, machines and workholding; show a stack in 3D; rename, duplicate or delete them. A stack's picture (taken by Show in 3D, or Picture from this view) shows here and under its list in Orient Part; pictures live in `pictures/` beside library.json |
 | Settings | Jobs folder (Fusion), shared library location (disk), defaults for New Job, New From Job and Orient Part (Part from, Face is, OP 2 WCS and offset, Stock mode), dovetail prep template |
-| Help | Opens this guide (help/index.html) in a docked panel |
+| Help | Opens the guide (help/index.html) in a docked panel: tabs for Each job, Set up, Problems and Joint origins, and a search box |
 
 ## Starting a job from another add-in
 Another add-in (an order list, say) can start New Job with a file, a name, a stack and the stock size already
