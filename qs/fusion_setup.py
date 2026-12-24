@@ -1036,11 +1036,24 @@ def _job_template(cam, setup, key, notes):
             return
         url = ft.job_choices(active_design()).get(key)
         if url and url != ft.PARENT and ft.apply(cam, setup, url, False, notes):
-            # Not generated from QuickStack: generating from the API crashed Fusion on OP2 Softjaws
-            # and is untested here. One click for the user.
-            notes.append('Template toolpaths added to {}: right-click it > Generate.'.format(setup.name))
+            # Never generated inside the command (that crashed Fusion on OP2 Softjaws). With
+            # Settings > Defaults > Toolpaths on Yes, they're generated after the dialog closes.
+            gen = ft.generate_on()
+            notes.append(ft.added_note(setup.name, gen))
+            if gen:
+                ft.queue_generate(setup.name)
     except Exception as ex:
         notes.append('Template not applied: {}'.format(ex))
+
+
+def _missing_toolpaths(setup, design, key, notes):
+    """A setup that was already there: generate the toolpaths that never were (after the dialog
+    closes, if Settings says so). Generated ones are left alone."""
+    try:
+        from . import fusion_templates as ft
+        notes.extend(ft.queue_missing(setup, design, key))
+    except Exception as ex:
+        notes.append('Toolpaths not checked: {}'.format(ex))
 
 
 def later_op(n, fixtures=None, machine_url=None, soft=False, kept=False, wcs=OP2_WCS_DEFAULT,
@@ -1147,6 +1160,8 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
     _assign_machine(op1, machine, notes)
     if op1_new:
         _job_template(cam, op1, 'op1', notes)
+    else:
+        _missing_toolpaths(op1, design, 'op1', notes)
     out[OP1_NAME] = notes
 
     # OP 2 and later: the part held on one of its sides. Stock = what the op before leaves.
@@ -1190,6 +1205,8 @@ def build_setups(app, part, stock, fixtures, dovetail, machine_url='', prep_fixt
         _assign_machine(setup, _mach(op['machine_url']) if op['machine_url'] else machine, notes)
         if new:
             _job_template(cam, setup, key, notes)
+        else:
+            _missing_toolpaths(setup, design, key, notes)
         out[name] = notes
     if op_count is not None:
         for n in range(op_count + 1, qo.MAX_OPS + 1):
@@ -1208,6 +1225,7 @@ _pending = []
 _attach_handlers = []
 _IN_COMMAND = [True]
 _calls = []
+_last = []          # run after _calls and the fixtures (toolpath generation)
 _RETRIES = [0]
 
 
@@ -1223,6 +1241,16 @@ def queue_call(fn):
     """Run fn() after the current command has closed (outside it, changes to existing setups
     behave like a normal edit)."""
     _calls.append((fn, _doc_token()))
+    try:
+        adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
+    except Exception:
+        pass
+
+
+def queue_last(fn):
+    """Run fn() after the current command has closed, once the other queued calls and fixture
+    attachments are done (so toolpaths are generated with the setups complete)."""
+    _last.append((fn, _doc_token()))
     try:
         adsk.core.Application.get().fireCustomEvent(ATTACH_EVENT, '')
     except Exception:
@@ -1276,7 +1304,7 @@ def _wait_idle(tries=300):
 
 class _Attach(adsk.core.CustomEventHandler):
     def notify(self, args):
-        if not _pending and not _calls:
+        if not _pending and not _calls and not _last:
             return
         _wait_idle()
         app = adsk.core.Application.get()
@@ -1300,8 +1328,9 @@ class _Attach(adsk.core.CustomEventHandler):
             return
         _RETRIES[0] = 0
         here = _doc_token()
-        skipped = [c for c in _calls if c[1] != here] + [p for p in _pending if p[2] != here]
+        skipped = [c for c in _calls + _last if c[1] != here] + [p for p in _pending if p[2] != here]
         _calls[:] = [c for c in _calls if c[1] == here]
+        _last[:] = [c for c in _last if c[1] == here]
         _pending[:] = [p for p in _pending if p[2] == here]
         if skipped:
             app.userInterface.messageBox('You switched to another document before QuickStack finished '
@@ -1318,8 +1347,20 @@ class _Attach(adsk.core.CustomEventHandler):
                                              + traceback.format_exc(), 'QuickStack')
             finally:
                 _IN_COMMAND[0] = True
-        if not _pending:
-            return
+        if _pending:
+            self._attach(app)
+        if _pending or _calls:
+            return                  # a call queued more work: its event runs the last calls after it
+        while _last:
+            fn, _ = _last.pop(0)
+            try:
+                fn()
+            except Exception:
+                import traceback
+                app.userInterface.messageBox('QuickStack failed after the dialog closed:\n'
+                                             + traceback.format_exc(), 'QuickStack')
+
+    def _attach(self, app):
         problems = []
         try:
             from . import fusion_stack
@@ -1334,14 +1375,21 @@ class _Attach(adsk.core.CustomEventHandler):
                     continue
                 trail.step('setups: attaching fixtures to {} (after the command)'.format(name))
                 notes = []
-                _fixtures(setup, occs, notes)
-                _repoint_wcs(setup, occs, notes)
+                try:
+                    _fixtures(setup, occs, notes)
+                    _repoint_wcs(setup, occs, notes)
+                except Exception as ex:            # the other setups still get theirs
+                    clear_api_error(cam)
+                    trail.step('setups: {} fixtures failed ({})'.format(name, ex))
+                    notes.append('Fixtures not attached: {}'.format(ex))
                 problems += ['{}: {}'.format(name, n) for n in notes]
             trail.step('setups: fixtures attached')
             from .fusion_job import _save
             _save(design, 'QuickStack: fixtures attached')
         except Exception as ex:
-            problems.append(str(ex))
+            clear_api_error()
+            problems += ['{}: Fixtures not attached.'.format(p[0]) for p in _pending] + [str(ex)]
+            _pending[:] = []                       # no event is coming for these, and _last waits for them
         if problems:
             app.userInterface.messageBox('Fixtures not attached to every setup. Pick them in the setup '
                                          '(Fixture tab) if needed:\n\n' + '\n'.join(problems), 'QuickStack')
@@ -1371,7 +1419,8 @@ def build_softjaw_setup(design):
     """Create the OP2 Softjaws setup (after OP 2 in the list) for cutting the jaws: model = the
     cut soft jaws, stock = their box, WCS = model box top center, fixtures = the rest of the
     OP 2 stack, machine = OP 2's, toolpaths from the template picked in New Job. An existing
-    one is left exactly as it is. Returns notes."""
+    one is left as it is, except that toolpaths it never had are generated (not while an old OP 2
+    stack is still in the job: the setup may be on its jaws). Returns notes."""
     from . import fusion_stack, fusion_templates as ft
     from .fusion_register import load_config
     app = adsk.core.Application.get()
@@ -1379,8 +1428,18 @@ def build_softjaw_setup(design):
     cam = _cam(app)
     if cam is None:
         return ['OP2 Softjaws: could not open Manufacture.']
-    if find_setup(cam, ft.SOFTJAW_SETUP) is not None:
-        return ['OP2 Softjaws setup kept (same jaw bodies, re-cut): regenerate its toolpaths.']
+    kept = find_setup(cam, ft.SOFTJAW_SETUP)
+    if kept is not None:
+        if fusion_stack.has_retired(design, 'op2'):
+            # Its model may still be the old, hidden jaws: toolpaths on those look fine and are wrong.
+            return ['OP2 Softjaws setup kept, no toolpaths generated: an old OP 2 stack is still in this job '
+                    '("Workholding Op2 (old N)", hidden). Check that the setup\'s model is the new jaws, re-pick '
+                    'it if not, then right-click OP2 Softjaws > Generate.']
+        missing = []
+        _missing_toolpaths(kept, design, 'softjaw', missing)
+        if missing and not ft.has_toolpaths(kept):
+            return ['OP2 Softjaws setup kept (same jaw bodies, re-cut).'] + missing
+        return ['OP2 Softjaws setup kept (same jaw bodies, re-cut): regenerate its toolpaths.'] + missing
     group = fusion_stack._group(design, create=False, key='op2')
     if group is None:
         return ['OP2 Softjaws: no OP 2 stack in this job.']
@@ -1423,9 +1482,12 @@ def build_softjaw_setup(design):
     if url == ft.PARENT:
         url = None
     if url:
-        # Not generated here: generating this setup's toolpaths from QuickStack has crashed
-        # Fusion twice. One click for the user (right-click the setup > Generate).
+        # Not generated here: generating this setup's toolpaths inside Soft Jaws has crashed
+        # Fusion twice. With Settings > Defaults > Toolpaths on Yes, after the dialog closes.
         if ft.apply(cam, setup, url, False, notes):
-            notes.append('Toolpaths added but not generated: right-click OP2 Softjaws > Generate.')
+            gen = ft.generate_on()
+            notes.append(ft.added_note(ft.SOFTJAW_SETUP, gen))
+            if gen:
+                ft.queue_generate(ft.SOFTJAW_SETUP)
     trail.step('softjaw setup: done')
     return notes
