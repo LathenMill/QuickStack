@@ -20,7 +20,7 @@ def build(path):
     lib.register('urn:vise', '125 vise', nm.VISE, VISE, jaw_interface='125 Lang')
     lib.register('urn:jaw', '125 serrated', nm.HARD_JAW, JAW, jaw_interface='125 lang')
     lib.register('urn:soft', '125 soft', nm.SOFT_JAW, ['FM_Bolt', 'FM_Grip'],
-                 jaw_interface='125 Lang', cut_opening_cm=2.54)
+                 jaw_interface='125 Lang')
     lib.register('urn:chuck', '3-jaw', nm.CHUCK, CHUCK, jaw_interface='Chuck 160', jaw_counts=[3, 6])
     lib.register('urn:cjaw', 'Chuck jaw', nm.HARD_JAW, ['FM_Bolt', 'FM_Grip'], jaw_interface='Chuck 160')
     lib.register('urn:fix', 'Pin fixture', nm.FIXTURE, ['FM_Mount', 'FM_ZP_52'])
