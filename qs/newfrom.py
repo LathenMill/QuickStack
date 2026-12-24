@@ -35,6 +35,14 @@ def key_for(setup_name):
     return {_flat(n): k for n, k in SETUP_KEYS}.get(_flat(setup_name))
 
 
+def has_parent_ops(seed, slot):
+    """True when this setup may hold operations copied from the parent job: they need their picks
+    checked, so QuickStack never generates them. Seeds from before the count was saved: assume so."""
+    if not seed:
+        return False
+    return 'ops' not in seed or bool((seed['ops'] or {}).get(slot))
+
+
 def build_seed(parent_job, parent_name, keep_orientation, repick, seed_id=None, ops=None):
     """The seed dict for the new job.
 

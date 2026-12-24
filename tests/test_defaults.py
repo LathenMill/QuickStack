@@ -18,7 +18,7 @@ class Defaults(unittest.TestCase):
     def test_saved_choices_read_back(self):
         cfg = {'defaults': {'part_from': 'here', 'newfrom_part_from': 'panel', 'face_is': 'up',
                             'op2_wcs': L.WCS_MODEL_BOTTOM,
-                            'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL}}
+                            'op2_offset': 4, 'stock_mode': om.MODE_FIX_CYL, 'generate': 'yes'}}
         self.assertEqual(D.get(cfg), cfg['defaults'])
 
     def test_new_from_job_part_from(self):
@@ -39,6 +39,16 @@ class Defaults(unittest.TestCase):
         self.assertEqual(got['op2_wcs'], L.WCS_PALLET)
         self.assertEqual(got['op2_offset'], 2)
         self.assertEqual(got['stock_mode'], om.MODE_REL_BOX)
+
+    def test_generate_toolpaths(self):
+        # Off unless chosen: generating from QuickStack has crashed Fusion before.
+        self.assertEqual(D.BUILT_IN['generate'], D.GEN_NO)
+        self.assertFalse(D.generate({}))
+        self.assertFalse(D.generate({'prep_generate': True}))         # the old Prep tick box isn't it
+        self.assertTrue(D.generate({'defaults': {'generate': 'yes'}}))
+        self.assertFalse(D.generate({'defaults': {'generate': 'no'}}))
+        self.assertFalse(D.generate({'defaults': {'generate': True}}))   # unknown: built-in
+        self.assertEqual([k for k, _ in D.GENERATE_LABELS], list(D.GENERATE))
 
     def test_orient_start_values(self):
         cfg = {'defaults': {'op2_wcs': L.WCS_MODEL_BOTTOM, 'op2_offset': 5, 'stock_mode': om.MODE_FIX_BOX}}

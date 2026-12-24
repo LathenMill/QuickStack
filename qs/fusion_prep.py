@@ -199,12 +199,15 @@ def fill_prep(cam, setup, stock_occ, dv, template_path, generate, stock_kept=Fal
     """Apply/refresh the prep template on `setup`. Returns notes (empty when all good).
 
     On a re-run (operations already there) the edge picks are only redone when the stock body
-    was rebuilt (resized in place, Fusion keeps them), and nothing is generated: re-picking and
-    generating existing toolpaths from QuickStack has crashed Fusion."""
+    was rebuilt (resized in place, Fusion keeps them), and toolpaths that were generated before are
+    left to the user: re-picking and generating them from QuickStack has crashed Fusion.
+    `generate`: toolpaths that have none yet are generated after the dialog closes
+    (Settings > Defaults > Toolpaths), never in here."""
     from . import trail
     notes = []
     ops = [op for op in _ops(setup) if _role(op)]
     existing = bool(ops)
+    others = 0 if existing else setup.allOperations.count      # made by hand, or New From Job's parent's
     if not ops:
         ops = _apply_template(setup, template_path, notes, template_url)
     if not ops:
@@ -236,15 +239,20 @@ def fill_prep(cam, setup, stock_occ, dv, template_path, generate, stock_kept=Fal
             _chains(op, edges.get('shoulder', {}), notes, label)
         elif role == P.ROLE_CHAMFER and rechain:
             _chains(op, edges.get('point', {}), notes, label)
+    from . import fusion_templates as ft
     if existing:
-        notes.append('Prep toolpaths updated; regenerate them (right-click Prep > Generate).')
+        from .fusion_register import active_design
+        missing = ft.queue_missing(setup, active_design(), 'prep') if generate else []
+        if not missing or ft.has_toolpaths(setup):
+            notes.append('Prep toolpaths updated; regenerate them (right-click Prep > Generate).')
+        return notes + missing
+    if generate and others:
+        # Generating goes by setup, so it would take these along, with picks nobody checked.
+        notes.append('Template toolpaths added to {0}, but not generated: {0} also has other operations. Check '
+                     'their picks and delete the ones you don\'t need, then right-click {0} > Generate.'.format(
+                         setup.name))
         return notes
+    notes.append(ft.added_note(setup.name, generate))
     if generate:
-        try:
-            coll = adsk.core.ObjectCollection.create()
-            for op in ops:
-                coll.add(op)
-            cam.generateToolpath(coll)
-        except Exception as ex:
-            notes.append('Toolpaths not generated: {}'.format(ex))
+        ft.queue_generate(setup.name)
     return notes
