@@ -560,3 +560,48 @@ class JawGapTests(unittest.TestCase):
         self.assertIsNone(S.start_gap(old, 'op3', True))
         self.assertIsNone(S.start_gap(old, 'op2', False))                   # New From Job
         self.assertIsNone(S.start_gap(None, 'op2', True))
+
+
+class TouchOff(unittest.TestCase):
+    """OP 2's zero on the part, set off the jaws. Numbers from a real job: jaws on the KSC3, .750" part depth."""
+    JAWS = [((-6.223, -6.35, 13.3467), (-.127, 6.35, 17.9187)), ((.127, -6.35, 13.3467), (6.223, 6.35, 17.9187))]
+    X, Z = (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)           # turned over, X along the jaws
+
+    def said(self, origin, unit='in', per_cm=1 / 2.54):
+        return S.touch_off('G55', S.jaws_in_wcs(origin, self.X, self.Z, self.JAWS), unit, per_cm)
+
+    def test_model_bottom_is_down_in_the_jaws(self):
+        text, line = self.said((0, 0, 15.2517))
+        self.assertIn('0.7500 in BELOW the top of the jaws', text)
+        self.assertIn('top of the jaws = Z0.7500, middle of both jaws = X0.0000 Y0.0000', text)
+        self.assertEqual(line, 'G55 AS OP 2. JAW TOPS Z0.7500, JAW MIDDLE X0.0000 Y0.0000 IN')
+
+    def test_model_top_is_over_them(self):
+        text, line = self.said((0, 0, 11.4417))
+        self.assertIn('0.7500 in above the top of the jaws', text)
+        self.assertIn('JAW TOPS Z-0.7500', line)
+
+    def test_level_and_mm(self):
+        self.assertIn('level with the top of the jaws', self.said((0, 0, 13.3467))[0])
+        self.assertIn('JAW TOPS Z19.050', self.said((0, 0, 15.2517), 'mm', 10.0)[1])
+
+    def test_part_off_the_middle(self):
+        """The zero is .5" along world Y and .1" along world X from the middle of the jaws."""
+        x, y, z = S.jaws_in_wcs((.254, 1.27, 15.2517), self.X, self.Z, self.JAWS)
+        self.assertAlmostEqual(x, -1.27)
+        self.assertAlmostEqual(y, -.254)                # Y = Z x X = world +X
+        self.assertAlmostEqual(z, 1.905)
+
+    def test_the_note_never_loses_a_number(self):
+        from qs import setup_notes as N
+        for unit, per_cm in (('in', 1 / 2.54), ('mm', 10.0)):
+            line = S.touch_off('G55', (-31.0, -31.0, -31.0), unit, per_cm)[1]
+            self.assertTrue(N.zero_line(line).endswith(unit.upper()), N.zero_line(line))
+
+    def test_zero_measured_on_the_part(self):
+        axes = ((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0))         # turned over: top is the low side in the job
+        point = lambda top, *boxes: tuple(round(v, 6) for v in S.box_point([b[0] for b in boxes], [b[1] for b in boxes], axes, top))
+        one = ((3.0, 3.5, 4.0), (4.0, 3.0, 2.0))
+        self.assertEqual(point(True, one), (3.0, 3.5, 3.0))
+        self.assertEqual(point(False, one), (3.0, 3.5, 5.0))
+        self.assertEqual(point(False, one, ((6.0, 3.5, 5.5), (2.0, 1.0, 1.0))), (4.0, 3.5, 6.0))      # a second body

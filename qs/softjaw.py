@@ -596,6 +596,37 @@ def reach_into(polys, axis, gap):
     return min(gap[0] - min(at), max(at) - gap[1])
 
 
+def box_point(centers, sizes, axes, top):
+    """The top (or bottom) center of several boxes together, as a point in the job. centers: each box's center,
+    sizes: its size along each of axes (X, Y, Z)."""
+    dot = lambda a, b: sum(p * q for p, q in zip(a, b))
+    lo = [min(dot(c, a) - s[k] / 2.0 for c, s in zip(centers, sizes)) for k, a in enumerate(axes)]
+    hi = [max(dot(c, a) + s[k] / 2.0 for c, s in zip(centers, sizes)) for k, a in enumerate(axes)]
+    at = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, hi[2] if top else lo[2])
+    return tuple(sum(v * a[k] for v, a in zip(at, axes)) for k in range(3))
+
+
+def jaws_in_wcs(origin, x, z, boxes):
+    """(X, Y, Z) a zero reads at the middle of the jaws and the top of them: what to enter when touching off the
+    jaws. origin, x, z: the zero and its axes, boxes: each jaw's (min, max) corners. All in the job, cm."""
+    y = (z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0])
+    at = [[sum((p[k] - origin[k]) * axis[k] for k in range(3)) for p in
+           ((a[0], b[1], c[2]) for lo, hi in boxes for a in (lo, hi) for b in (lo, hi) for c in (lo, hi))]
+          for axis in (x, y, z)]
+    return (min(at[0]) + max(at[0])) / 2.0, (min(at[1]) + max(at[1])) / 2.0, max(at[2])
+
+
+def touch_off(offset, at, unit, per_cm):
+    """(text for the message, line for the setup's notes) on setting OP 2's zero off the jaws. offset: 'G55',
+    at: from jaws_in_wcs(), per_cm: how many of `unit` in a cm."""
+    places = 3 if unit == 'mm' else 4
+    x, y, z = ('{:.{}f}'.format(round(v * per_cm, places) + 0.0, places) for v in at)
+    where = 'level with' if float(z) == 0 else '{} {} {}'.format(z.lstrip('-'), unit, 'above' if float(z) < 0 else 'BELOW')
+    return ('⚠ its zero is the same point as OP 2\'s ({}): {} the top of the jaws. Set {} once for both. Off the jaws: '
+            'top of the jaws = Z{}, middle of both jaws = X{} Y{}.'.format(offset, where, offset, z, x, y),
+            '{} AS OP 2. JAW TOPS Z{}, JAW MIDDLE X{} Y{} {}'.format(offset, z, x, y, unit.upper()))
+
+
 def part_corners_only(circles, part_circles, clearance):
     """Of a widened outline's reliefs, those at a corner of the part. Where a widened outline meets the wall
     the part locates on it has a small step of its own, and no part corner goes there. part_circles: the

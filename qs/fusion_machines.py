@@ -229,7 +229,7 @@ class MachineController(object):
         _fill(dd, [lab for _, lab in SOFTJAW_ZEROS])
         dd.tooltip = ('Where the setup that cuts the soft jaws puts X0 Y0 Z0.\n'
                       'Same zero and offset as OP 2: you set it once for both. When OP 2\'s zero is on the part, '
-                      'the jaws use their own top center.\n'
+                      'the message after Build says where that is from the top of the jaws.\n'
                       'Same zero and offset as OP 1: for a zero that stays on the plate. Needs OP 1 WCS set to '
                       'Zero Point Top Center or Table Top Center, else OP 2\'s is used.')
         _label_above(i, 'notes', 'Notes')
@@ -309,8 +309,7 @@ class MachineController(object):
         zero = qd.op1_wcs(saved, load_config())
         if wcs['softjaw'] == SOFTJAW_ZERO_OP1 and zero not in PLATE_WCS_CHOICES:
             note = ('\n\n⚠ Soft jaw cutting can only use OP 1\'s zero when it\'s on the table or zero point. OP 1 WCS '
-                    'is {}, so OP 2\'s zero and offset will be used, or the top center of the jaws when OP 2\'s zero is '
-                    'on the part.'.format(WCS_LABELS[zero]))
+                    'is {}, so OP 2\'s zero and offset will be used.'.format(WCS_LABELS[zero]))
         _ui().messageBox('Saved machine "{}" with {} plate(s).{}'.format(saved['name'], len(plates), note),
                          'QuickStack')
 

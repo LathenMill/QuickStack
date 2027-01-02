@@ -2914,17 +2914,22 @@ class OrientController(object):
                                                               else prep_choice))
                     except Exception as ex:
                         res['Prep'] = res['Prep'] + ['Prep toolpaths not filled: {}'.format(ex)]
+                zero_line = None
                 try:
                     from . import fusion_softjaw
                     soft = _soft_stack(self.lib, placed.get('op2'))
-                    made = fusion_setup.softjaw_setup_after_build(
-                        design, soft, fusion_softjaw.cutting_zero(design, self.lib, placed['op2']) if soft else None)
+                    zero = fusion_softjaw.cutting_zero(design, self.lib, placed['op2']) if soft else None
+                    made = fusion_setup.softjaw_setup_after_build(design, soft, zero)
                     if made is not None:
                         res[fusion_setup.SOFTJAW_SETUP_NAME] = made + ['Run Soft Jaws to cut the pocket.']
                     elif soft:
                         moved_zero = fusion_softjaw.follow_op2(design, self.lib, placed['op2'])
                         if moved_zero:
                             res[fusion_setup.SOFTJAW_SETUP_NAME] = moved_zero
+                    if soft:
+                        told, zero_line = fusion_softjaw.touch_off(design, zero, always=False)
+                        if told:
+                            res.setdefault(fusion_setup.SOFTJAW_SETUP_NAME, []).extend(told)
                 except Exception as ex:
                     fusion_setup.clear_api_error()
                     res[fusion_setup.SOFTJAW_SETUP_NAME] = ['Not made: {}. Soft Jaws will make it.'.format(ex)]
@@ -2948,7 +2953,7 @@ class OrientController(object):
                     held = {k: placed.get(k) for k in ['prep'] + qo.all_later_keys()}
                     held['op1'] = stack
                     held['softjaw'] = held['op2'] if _soft_stack(self.lib, held['op2']) else None
-                    named += fusion_setup.write_workholding(design, self.lib, held)
+                    named += fusion_setup.write_workholding(design, self.lib, held, zero_line=zero_line)
                 except Exception as ex:
                     named.append('⚠ Workholding not written in the setup notes: {}'.format(ex))
                 if named:
