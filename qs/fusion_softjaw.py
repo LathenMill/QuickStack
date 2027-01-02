@@ -1102,7 +1102,12 @@ class _Controller(object):
         info = ('Stack: {} · jaws: {}. Zero clearance at the level the part sits on; reliefs at its sharp corners.'
                 .format(self.stack['name'], self.jaw['name']))
         _fit_rows(i.addTextBoxCommandInput('info', '', info, 3, True), info, INFO_CHARS)
-        self.cmd.setDialogInitialSize(500, 430)
+        from . import fusion_quickpath as qp
+        if qp.running():
+            box = i.addBoolValueInput('quickpath', 'Make toolpaths', True, '', bool(load_config().get(qp.SETTING)))
+            box.tooltip = ('QuickPath picks the tools and makes the toolpaths in OP2 Softjaws after the cut.\nRuns when you close the '
+                           'message about the cut. Starts as you left it last time.\nNot used on parallels.')
+        self.cmd.setDialogInitialSize(500, 460 if qp.running() else 430)
         self._fill_levels()
 
     # -------------------------------------------------------------- the levels, in the dialog
@@ -1153,8 +1158,9 @@ class _Controller(object):
         """The dropdown for the depth and gap typed now. The level picked stays picked while it's in the jaws."""
         i = self.inputs
         floor = i.itemById('rest').selectedItem.name == REST_FLOOR
-        for key in ('sits_on', 'radial', 'axial'):
-            i.itemById(key).isEnabled = floor
+        for key in ('sits_on', 'radial', 'axial', 'quickpath'):
+            if i.itemById(key) is not None:            # quickpath: only while it's running
+                i.itemById(key).isEnabled = floor
         try:
             self.top, self.levels = self._levels_now()
         except Exception as ex:                       # a depth being typed: the cut says what's wrong
@@ -1243,6 +1249,11 @@ class _Controller(object):
             _ui().messageBox('Nothing was cut. ' + err[0].upper() + err[1:], 'QuickStack Soft Jaws')
             return
         trail.start('Soft Jaws')
+        from . import fusion_quickpath as qp
+        box = i.itemById('quickpath')
+        if box is not None:
+            qp.remember(box.value)
+        toolpaths = box is not None and box.value and rest == REST_FLOOR
         held = _measured_held(self.design, self.held)
         from . import fusion_setup
         trail.step('soft jaws: placing OP 2 jaws at {:.4f} cm opening, depth {:.4f}'.format(opening, depth))
@@ -1356,12 +1367,18 @@ class _Controller(object):
             fusion_setup.queue_fixtures(fusion_setup.OP2_NAME, 'op2')
             if self.retired_old:
                 notes.append('The OP 2 stack had to be rebuilt. The old one is deleted after you close this message.')
+        all_cut = jaws_cut > 0 and jaws_cut == jaw_total
         try:
             # A NEW setup, made inside the command like Orient's new setups (which have always
             # worked); generating from the after-close step took Fusion down.
             notes += ['OP2 Softjaws: ' + n for n in fusion_setup.build_softjaw_setup(
-                self.design, self._zero(), cut=jaws_cut > 0) + follow_op2(self.design, self.lib, self.stack)]
+                self.design, self._zero(), cut=jaws_cut > 0, quickpath=toolpaths and all_cut) + follow_op2(self.design, self.lib, self.stack)]
+            if toolpaths and all_cut:
+                qp.queue()
+            elif toolpaths:
+                notes.append('No toolpaths made: both jaws have to be cut first.')
         except Exception as ex:
+            toolpaths = False
             notes.append('OP2 Softjaws setup not made: {}'.format(ex))
         try:
             notes += fusion_setup.name_programs(self.design, 'softjaw')
@@ -1400,6 +1417,8 @@ class _Controller(object):
                 f(depth), made, f(tool), f(opening))
             if style == SJ.RELIEF_DRILLED and made:
                 msg += ' Drilled reliefs: {} at a square corner.'.format(f(round(SJ.square_drill(tool, corner_cl), 3)))
+        if toolpaths and all_cut:
+            msg += '\n\nClose this message and QuickPath makes the toolpaths.'
         if notes:
             msg += '\n\nCheck:\n' + '\n'.join(notes)
         trail.step('soft jaws: message: ' + msg.replace('\n', ' | '))
