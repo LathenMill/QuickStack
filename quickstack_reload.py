@@ -2,6 +2,7 @@
 everything under qs/ down, and this has to outlive that to start it again."""
 
 import os
+import sys
 import time
 import traceback
 
@@ -14,12 +15,18 @@ BY_HAND = 'Use Utilities > Add-Ins > Scripts and Add-Ins to run QuickStack.'
 # The events and their handlers. Never let go: they're in use while QuickStack is stopped.
 _kept = globals().get('_kept', [])
 _asked = [False]      # QuickStack is being started by the button (see just_reloaded)
+_was = ['']           # the version that was running before
 
 
 def just_reloaded():
     """True once after a reload, so QuickStack can say it's back."""
     was, _asked[0] = _asked[0], False
     return was
+
+
+def version_before():
+    """The version that was running before the reload, '' if it isn't known."""
+    return _was[0]
 
 
 def _addin(app):
@@ -37,6 +44,7 @@ def reload(wait=2.0):
     addin = _addin(app)
     if addin is None:
         return 'Fusion doesn\'t list this copy of QuickStack, so it was left running. ' + BY_HAND
+    _was[0] = getattr(sys.modules.get('qs'), '__version__', '')      # still the one in use, not the files on disk
     addin.stop()
     end = time.time() + wait
     while addin.isRunning and time.time() < end:       # run() does nothing while it's still on

@@ -196,6 +196,12 @@ def icon_reload(d):
     arc_arrow(d, 32, 32, 20, 10, 130, BLUE, width=6, head=14)
 
 
+def icon_update(d):
+    # An arrow coming down into a tray.
+    poly(d, [(25, 5), (39, 5), (39, 25), (51, 25), (32, 45), (13, 25), (25, 25)], GREEN)
+    poly(d, [(5, 39), (13, 39), (13, 51), (51, 51), (51, 39), (59, 39), (59, 59), (5, 59)], GRAY)
+
+
 def icon_post(d):
     # A program page going into a folder.
     rect(d, 14, 4, 42, 34, WHITE)
@@ -212,7 +218,7 @@ def icon_studs(d):
         d.ellipse([(x - 3) * u, (y - 3) * u, (x + 3) * u, (y + 3) * u], fill=OUTLINE)
 
 
-ICONS = {'studs': icon_studs, 'reload': icon_reload, 'post': icon_post, 'softjaws': icon_softjaws, 'help': icon_help, 'rig': icon_rig, 'register': icon_register, 'machine': icon_machine, 'stack': icon_stack,
+ICONS = {'studs': icon_studs, 'reload': icon_reload, 'update': icon_update, 'post': icon_post, 'softjaws': icon_softjaws, 'help': icon_help, 'rig': icon_rig, 'register': icon_register, 'machine': icon_machine, 'stack': icon_stack,
          'newjob': icon_newjob, 'orient': icon_orient, 'adjuststock': icon_adjuststock, 'library': icon_library,
          'newfrom': icon_newfrom, 'settings': icon_settings}
 

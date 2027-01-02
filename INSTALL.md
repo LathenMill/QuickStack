@@ -1,4 +1,4 @@
-# Installing QuickStack 0.59.7
+# Installing QuickStack 0.60.0
 
 ## 1. Install the add-in
 1. Download `QuickStack-(version).zip` from the
@@ -10,7 +10,8 @@
    click **Run**, and tick **Run on Startup**.
 3. A **QUICKSTACK** tab appears in the Design and Manufacture workspaces.
 
-Updating later: unzip over the folder, then click **Reload** in the **Set up** group on the QUICKSTACK tab.
+Updating later: click **Check for Updates** in the **Set up** group on the QUICKSTACK tab. It lists what changed and
+installs it. Older than 0.60.0, or it can't install? Unzip over the folder, then click **Reload** in the same group.
 No Reload button (older than 0.58.4)? Use Stop and Run in Scripts and Add-Ins that one time.
 
 Don't install it in `Documents/QuickStack`: that folder holds your library, settings and offline

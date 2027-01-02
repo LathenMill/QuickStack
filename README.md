@@ -23,8 +23,8 @@ You need Autodesk Fusion on Windows or Mac.
 A **QUICKSTACK** tab appears in the Design and Manufacture workspaces. Its buttons are in two groups:
 **Set up** and **Each job**.
 
-**Updating:** download the new zip, copy its QuickStack folder over the old one, then click **Reload** in the
-**Set up** group. Your library and settings are kept somewhere else, so they aren't touched.
+**Updating:** click **Check for Updates** in the **Set up** group. It lists what changed and installs it. To do it by
+hand, download the new zip, copy its QuickStack folder over the old one, then click **Reload** in the same group. Your library and settings are kept somewhere else, so they aren't touched.
 
 ### 2. Set up your workholding (once)
 QuickStack comes with an empty library: you add your shop's own workholding. All of these are in the

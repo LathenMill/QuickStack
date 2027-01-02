@@ -16,7 +16,7 @@ if _HERE not in sys.path:
 for _name in [m for m in sys.modules if m == 'qs' or m.startswith('qs.')]:
     del sys.modules[_name]
 
-from qs import fusion_rig, fusion_studs, fusion_register, fusion_machines, fusion_job, fusion_softjaw, fusion_post, fusion_settings, fusion_manage, fusion_help, fusion_reload  # noqa: E402
+from qs import fusion_rig, fusion_studs, fusion_register, fusion_machines, fusion_job, fusion_softjaw, fusion_post, fusion_settings, fusion_manage, fusion_help, fusion_reload, fusion_update  # noqa: E402
 
 WORKSPACE = 'FusionSolidEnvironment'
 EXTRA_WORKSPACES = ('CAMEnvironment',)   # same buttons in Manufacture (Orient ends there)
@@ -95,6 +95,7 @@ def _build():
     fusion_manage.start(setup, RESOURCES)
     fusion_settings.start(setup, RESOURCES)
     fusion_reload.start(setup, RESOURCES)
+    fusion_update.start(setup, RESOURCES)
     # Mirror the buttons into the other workspaces (controls only: one set of handlers).
     for ws_id in EXTRA_WORKSPACES:
         for which, panel in ((JOB_PANEL, job), (SETUP_PANEL, setup)):
@@ -136,7 +137,7 @@ def _safe_build(where):
 
 
 def _say_reloaded():
-    """After the Reload button: back to the QuickStack tab, and which version is running now."""
+    """After the Reload button: back to the QuickStack tab, which version is running now, and what's new in it."""
     try:
         import quickstack_reload
         if quickstack_reload.just_reloaded():
@@ -145,8 +146,8 @@ def _say_reloaded():
             tab, _ = _panel(False, ui.activeWorkspace.id)       # Fusion went to another tab when this one was taken down
             if tab:
                 tab.activate()
-            ui.messageBox(
-                'QuickStack {} is running.'.format(__version__), 'QuickStack')
+            news = fusion_update.news(quickstack_reload.version_before(), __version__)
+            ui.messageBox('QuickStack {} is running.{}'.format(__version__, '\n\n' + news if news else ''), 'QuickStack')
     except Exception:
         _log('reload message failed:\n' + traceback.format_exc())
 
@@ -278,6 +279,7 @@ def stop(context):
         _, job = _panel(False, which=JOB_PANEL)
         _, setup = _panel(False, which=SETUP_PANEL)
         tab, old = _panel(False)
+        fusion_update.stop(setup)
         fusion_reload.stop(setup)
         fusion_manage.stop(setup)
         fusion_help.stop(job)
