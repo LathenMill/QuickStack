@@ -52,6 +52,71 @@ def hit_note(hits, fmt):
                                                           for what in sorted(first, key=first.get))))
 
 
+# One part of the pocket, seen from the jaw top. outline: its points. circles: the corner reliefs [(centre, radius)].
+# floor: how deep both go.
+Piece = collections.namedtuple('Piece', 'outline circles floor')
+DRILL_POINT = math.radians(118.0)
+ROOM_POCKET, ROOM_RELIEF, ROOM_POINT = 'The pocket', 'A corner relief', 'The drill point of a corner relief'
+
+
+def drill_tip(radius):
+    """How far a 118 degree drill's point goes past the full-size depth of its hole."""
+    return radius / math.tan(DRILL_POINT / 2.0)
+
+
+def round_shape(points, mid, half):
+    """(centre, radius, top) of a bolt or pin standing in a jaw, taken as round and as wide as its widest part all
+    the way down. points: (x, y, depth below the jaw top) on its edges. mid, half: the middle of the box around it
+    and half its size. A domed top or a ball has no edge at its highest or widest, so the box counts too."""
+    return (tuple(mid[:2]), max([half[0], half[1]] + [_len(_sub(p, mid)) for p in points]),
+            min([mid[2] - half[2]] + [p[2] for p in points]))
+
+
+def _to_outline(pt, poly):
+    """Distance from a point to an outline, 0 inside it."""
+    if inside(pt, poly):
+        return 0.0
+    best = float('inf')
+    for k in range(len(poly)):
+        a, b = poly[k - 1], poly[k]
+        d = _sub(b, a)
+        n = d[0] * d[0] + d[1] * d[1]
+        t = 0.0 if n < 1e-18 else max(0.0, min(1.0, ((pt[0] - a[0]) * d[0] + (pt[1] - a[1]) * d[1]) / n))
+        best = min(best, _len((pt[0] - a[0] - t * d[0], pt[1] - a[1] - t * d[1])))
+    return best
+
+
+def bolt_room(pieces, bolts, drilled, steps=100):
+    """(distance, what comes that close) from the pocket to the nearest bolt, or None without bolts. 0: it runs into
+    one. bolts: from round_shape. drilled: the reliefs are holes with a drill point below their floor."""
+    if bolts and not pieces:
+        raise ValueError('the part has no outline in the jaws')
+    best = None
+    for centre, radius, top in bolts:
+        for p in pieces:
+            near = [(math.hypot(max(0.0, _to_outline(centre, p.outline) - radius), max(0.0, top - p.floor)), ROOM_POCKET)]
+            for c, r in p.circles:
+                off = _len(_sub(c, centre)) - radius
+                near.append((math.hypot(max(0.0, off - r), max(0.0, top - p.floor)), ROOM_RELIEF))
+                tip = drill_tip(r) if drilled else 0.0
+                for k in range(1, steps + 1 if drilled else 0):
+                    s = k / float(steps)
+                    near.append((math.hypot(max(0.0, off - r * (1.0 - s)), max(0.0, top - p.floor - s * tip)), ROOM_POINT))
+            for got in near:
+                if best is None or got[0] < best[0] - 1e-9:
+                    best = got
+    return best
+
+
+def bolt_problem(room, limit, fmt):
+    """Why the jaws can't be cut with this much room to the bolts, or None."""
+    if room is None or room[0] >= limit - 1e-4:
+        return None
+    how = 'runs into a soft jaw bolt' if room[0] <= 1e-6 else 'comes within {} of a soft jaw bolt'.format(fmt(room[0]))
+    return ('{} {}. Settings asks for at least {}. Use less part depth or a bigger jaw gap, or change Soft jaw bolt '
+            'clearance in Settings > Defaults.'.format(room[1], how, fmt(limit)))
+
+
 def find_body(bodies, want, tol=1e-3):
     """Index of `want` among the same bodies read another way, or None. Each is (name, box as 6 numbers, volume).
     By shape: with Manufacture open Fusion can show a body under another one's name while its base feature is
@@ -574,6 +639,22 @@ def one_level(plan, polys, d_main, d_tip, clearance=LEVEL_CLEAR, reach=None, pic
                 floor = stop + clearance
             out.append((d, floor, top <= i <= sit))
     return Sits(out, end, holds[sit] if reach else None, sit == main, pick is not None and not picked, wall())
+
+
+def plan_cuts(outlines, d_main, d_tip, changes, axial, on_floor, reach=None, pick=None):
+    """(plan, Sits, heights looked at): what the pocket is cut from, [(d_section, d_floor, sits)]. outlines(d): the
+    part's outlines at a depth. on_floor: False on parallels, where every section is cut right through (Sits is None)."""
+    plan = levels(d_main, d_tip, LOOKS, clearance=axial, changes=changes)
+    looked = len(plan)
+    polys = [outlines(d) for d, _ in plan]
+    sits = None
+    if on_floor:
+        sits = one_level(plan, polys, d_main, d_tip, axial, reach, pick)
+        plan = sits.plan
+    else:
+        # Whatever a section's floor is: the widest outline locates.
+        plan = [(d, 0.0, True) for d, _ in plan]
+    return [plan[i] for i in needed([(p, f) for p, (_, f, _) in zip(polys, plan)])], sits, looked
 
 
 def jaw_gap(spans):
