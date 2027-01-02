@@ -308,8 +308,9 @@ class MachineController(object):
         note = ''
         zero = qd.op1_wcs(saved, load_config())
         if wcs['softjaw'] == SOFTJAW_ZERO_OP1 and zero not in PLATE_WCS_CHOICES:
-            note = ('\n\n⚠ Soft jaw cutting can only use OP 1\'s zero when it\'s on the plate. OP 1 WCS is {}, so '
-                    'the top center of the jaws will be used.'.format(WCS_LABELS[zero]))
+            note = ('\n\n⚠ Soft jaw cutting can only use OP 1\'s zero when it\'s on the table or zero point. OP 1 WCS '
+                    'is {}, so OP 2\'s zero and offset will be used, or the top center of the jaws when OP 2\'s zero is '
+                    'on the part.'.format(WCS_LABELS[zero]))
         _ui().messageBox('Saved machine "{}" with {} plate(s).{}'.format(saved['name'], len(plates), note),
                          'QuickStack')
 

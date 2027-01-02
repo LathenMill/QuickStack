@@ -1,6 +1,7 @@
 """The Fusion-side code that decides where jobs are saved and which stacks are kept, run with a
 stand-in for the adsk API. It checks QuickStack's decisions, not Fusion: anything that touches
 geometry or setups still has to be tried in Fusion."""
+import contextlib
 import json
 import os
 import shutil
@@ -867,27 +868,56 @@ class SoftJawSetupFollowsOp2(FusionStandIn):
     TABLE = {'wcs_orientation_mode': 'coordinateSystem', 'wcs_origin_mode': 'point', 'wcs_origin_boxPoint': 'top center',
              'job_workOffset': '2'}
 
-    def moves(self, now, zero, on=None, point=True):
-        """Does a setup that's already there get `zero`? on: where QuickStack put its WCS before."""
+    BASE, TOP = ('FM_PlateMount', 'Op2:1+Plate:1'), ('FM_WCS', 'Op2:1+Plate:1')
+
+    @staticmethod
+    def origin(name, path):
+        return types.SimpleNamespace(name=name, assemblyContext=types.SimpleNamespace(fullPathName=path), isValid=True,
+                                     entityToken=name + path, objectType='adsk::fusion::JointOrigin')
+
+    @contextlib.contextmanager
+    def patched(self, now, on, at, point, offset):
+        """(fusion_setup, design): a job whose setup has these parameters, for a `with`. on: the list QuickStack has it in,
+        at: the joint origin it's on, offset: the one QuickStack gave it."""
         fs = self.load('fusion_setup')
         setup = mock.MagicMock()
         setup.name = 'OP2 Softjaws'
-        setup.parameters.itemByName.side_effect = lambda n: types.SimpleNamespace(expression="'{}'".format(now[n]))
-        jo = mock.MagicMock() if point else None
-        with mock.patch.object(fs, '_cam'), mock.patch.object(fs, 'find_setup', return_value=setup), \
-                mock.patch.object(fs, '_pallet_setups', lambda d, attr=None: {'OP2 Softjaws'} if attr == on else set()), \
-                mock.patch.object(fs, 'stack_base_origin', return_value=jo), \
-                mock.patch.object(fs, 'stack_plate_top', return_value=jo), \
-                mock.patch.object(self.load('fusion_stack'), 'workholding_occurrences', return_value=[]), \
+        held = [self.origin(*at)] if at else []
+        setup.parameters.itemByName.side_effect = lambda n: types.SimpleNamespace(
+            value=types.SimpleNamespace(value=held)) if n == 'wcs_orientation_cSys' else types.SimpleNamespace(
+            expression="'{}'".format(now[n]))
+        design = mock.MagicMock()
+        design.attributes.itemByName.side_effect = lambda g, n: types.SimpleNamespace(
+            value=offset) if n == 'softjaw_offset' and offset else None
+        jo = lambda spot: (lambda stack: self.origin(*spot) if point else None)
+        patches = [mock.patch.object(fs, '_cam'), mock.patch.object(fs, 'find_setup', return_value=setup),
+                   mock.patch.object(fs, '_pallet_setups', lambda d, attr='wcs_pallet': {'OP2 Softjaws'} if attr == on else set()),
+                   mock.patch.object(fs, 'stack_base_origin', jo(self.BASE)),
+                   mock.patch.object(fs, 'stack_plate_top', jo(self.TOP)),
+                   mock.patch.object(self.load('fusion_stack'), 'workholding_occurrences', return_value=[])]
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            yield fs, design
+
+    def moves(self, now, zero, on=None, point=True, at=BASE, offset=None):
+        """Does a setup that's already there get `zero`? See patched()."""
+        with self.patched(now, on, at, point, offset) as (fs, design), \
                 mock.patch.object(fs, '_wcs_on_plate', return_value=True) as placed, \
-                mock.patch.object(fs, '_work_offset') as offset, \
+                mock.patch.object(fs, '_place_wcs') as on_jaws, \
+                mock.patch.object(fs, '_work_offset') as gave, \
                 mock.patch.object(fs, 'queue_call') as queued:
-            notes = fs.softjaw_wcs_later(None, zero)
-            self.assertFalse(placed.called)                         # never inside the command
+            self.notes = fs.softjaw_wcs_later(design, zero)
+            self.assertFalse(placed.called or on_jaws.called)       # never inside the command
             if queued.called:
                 queued.call_args[0][0]()
-                self.assertEqual((placed.call_args[0][1], offset.call_args[0][1]), zero)
-        self.assertEqual(bool(notes), queued.called)
+                if zero is None:
+                    self.assertEqual(on_jaws.call_args[0][1], 'model_top')
+                    self.assertFalse(placed.called or gave.called)
+                else:
+                    self.assertEqual((placed.call_args[0][1], gave.call_args[0][1]), zero)
+                    design.attributes.add.assert_called_with('QuickStack', 'softjaw_offset', str(zero[1]))
+        self.assertEqual(bool(self.notes), queued.called)
         return queued.called
 
     def test_one_on_the_jaws_goes_to_op2s_zero(self):
@@ -899,11 +929,53 @@ class SoftJawSetupFollowsOp2(FusionStandIn):
         self.assertFalse(self.moves(self.TABLE, ('pallet', 2), 'wcs_pallet'))
         self.assertTrue(self.moves(self.TABLE, ('pallet', 3), 'wcs_pallet'))
         self.assertTrue(self.moves(self.TABLE, ('plate_top', 2), 'wcs_pallet'))
+        self.assertTrue(self.moves(self.TABLE, ('pallet', 3), 'wcs_pallet', offset='2'))
+
+    def test_goes_on_the_jaws_when_op2s_zero_leaves_the_plate(self):
+        """It stayed on the table, on the offset OP 2 now uses at the top of the part, and nothing said so."""
+        self.assertTrue(self.moves(self.TABLE, None, 'wcs_pallet'))
+        self.assertIn('top center of the jaws', self.notes[0])
+        self.assertTrue(self.moves(self.TABLE, None, 'wcs_plate_top', at=self.TOP, offset='2'))
 
     def test_one_picked_by_hand_stays(self):
-        self.assertFalse(self.moves(self.TABLE, ('pallet', 3)))
+        mine = ('My zero', 'Op2:1+Plate:1')
+        for zero in (('pallet', 3), ('plate_top', 2), None):
+            self.assertFalse(self.moves(self.TABLE, zero))                                      # never QuickStack's
+            self.assertFalse(self.moves(self.TABLE, zero, 'wcs_pallet', at=mine))               # another joint origin
+            self.assertFalse(self.moves(dict(self.TABLE, job_workOffset='5'), zero, 'wcs_pallet', offset='2'))   # its own G58
+            self.assertFalse(self.moves(self.JAW_TOP, zero, 'wcs_pallet'))                      # off the plate, by hand
         self.assertFalse(self.moves(dict(self.JAW_TOP, wcs_origin_boxPoint='bottom center'), ('pallet', 2)))
         self.assertFalse(self.moves(dict(self.JAW_TOP, wcs_origin_mode='stockPoint'), ('pallet', 2), 'wcs_pallet'))
+
+    def test_where_op2s_zero_is(self):
+        def now(params, at=None, on=None):
+            with self.patched(params, on, at, True, None) as (fs, design):
+                return fs.op2_zero_now(design)
+        self.assertEqual(now(self.TABLE, self.BASE), 'pallet')              # picked by hand or not
+        self.assertEqual(now(self.TABLE, self.TOP), 'plate_top')
+        self.assertEqual(now(self.TABLE, ('FM_WCS', 'CAM Component:1+Job:1+Op2:1+Plate:1')), 'plate_top')
+        self.assertEqual(now(self.TABLE, ('My zero', 'Part:1')), 'elsewhere')
+        self.assertEqual(now(self.JAW_TOP), 'elsewhere')                    # on the part
+        old = ('FM_PlateMount', 'Old Op2:1+Plate:1')                        # the stack was just replaced
+        self.assertEqual(now(self.TABLE, old, 'wcs_pallet'), 'pallet')
+        self.assertEqual(now(self.TABLE, old), 'elsewhere')
+
+    def follows(self, machine, op1_default='model_top'):
+        """Is an OP2 Softjaws setup that's already there looked at again on this machine?"""
+        soft, fs = self.load('fusion_softjaw'), self.load('fusion_setup')
+        lib = types.SimpleNamespace(machines={'m': machine})
+        with mock.patch.object(soft, 'cutting_zero', return_value=('pallet', 3)), \
+                mock.patch.object(self.load('fusion_register'), 'load_config', return_value={}), \
+                mock.patch.object(self.load('defaults'), 'op1_wcs', return_value=op1_default), \
+                mock.patch.object(fs, 'softjaw_wcs_later', return_value=['moved']) as later:
+            soft.follow_op2(None, lib, {'machine': 'm'})
+        return later.called
+
+    def test_follows_op2_unless_it_uses_op1s_zero(self):
+        self.assertTrue(self.follows({'id': 'm', 'wcs': {}}))
+        self.assertFalse(self.follows({'id': 'm', 'wcs': {'op1': 'pallet', 'softjaw': 'op1'}}))
+        # OP 1's zero is on the part, so the jaws are on OP 2's: they have to follow it.
+        self.assertTrue(self.follows({'id': 'm', 'wcs': {'op1': 'model_top', 'softjaw': 'op1'}}))
 
 
 class SoftJawsShowsItsOp(FusionStandIn):
