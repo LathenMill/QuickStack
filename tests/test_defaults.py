@@ -39,7 +39,7 @@ class Defaults(unittest.TestCase):
                             'jaw_rows': 'yes',
                             'milling_buttons': ['QuickStack_SoftJaws'], 'op1_stack': 's1', 'op2_stack': 's2',
                             'prep_from': 'lib-url', 'op1_template': 'u1', 'op2_template': '', 'softjaw_template': 'last',
-                            'op1_clear_cm': 0.0508, 'relief_tool_cm': 0.635, 'relief_style': 'drilled',
+                            'op1_clear_cm': 0.0508, 'relief_tool_cm': 0.635, 'relief_style': 'drilled', 'bolt_clear_cm': 0.1,
                             'slot_cutter_cm': 0.3, 'plunge_clear_cm': 0.2, 'line_past_cm': 0.0}}
         self.assertEqual(D.get(cfg), cfg['defaults'])
 

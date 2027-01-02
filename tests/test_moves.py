@@ -229,7 +229,7 @@ class EveryOp(FusionStandIn):
         self.assertIn("fusion_move.unlink(self.design, ('op2',), keep=True)", src)
         lines = [q.strip() for q in src.splitlines()]
         gone = [k for k, q in enumerate(lines) if q == "fusion_move.forget(self.design, 'op2')"]
-        self.assertEqual(len(gone), 3)
+        self.assertEqual(len(gone), 4)
         for k in gone:
             self.assertEqual(lines[k - 1], "fusion_move.release(self.design, 'op2')")
 
