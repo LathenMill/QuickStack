@@ -2919,15 +2919,19 @@ class OrientController(object):
                     from . import fusion_softjaw
                     soft = _soft_stack(self.lib, placed.get('op2'))
                     zero = fusion_softjaw.cutting_zero(design, self.lib, placed['op2']) if soft else None
+                    unchecked = fusion_setup.zero_unchecked(zero)
                     made = fusion_setup.softjaw_setup_after_build(design, soft, zero)
                     if made is not None:
                         res[fusion_setup.SOFTJAW_SETUP_NAME] = made + ['Run Soft Jaws to cut the pocket.']
-                    elif soft:
+                    elif soft and not unchecked:
                         moved_zero = fusion_softjaw.follow_op2(design, self.lib, placed['op2'])
                         if moved_zero:
                             res[fusion_setup.SOFTJAW_SETUP_NAME] = moved_zero
                     if soft:
-                        told, zero_line = fusion_softjaw.touch_off(design, zero, always=False)
+                        if unchecked:
+                            told = fusion_softjaw.zero_later(design, self.lib, placed['op2'], always=False)
+                        else:
+                            told, zero_line = fusion_softjaw.touch_off(design, zero, always=False)
                         if told:
                             res.setdefault(fusion_setup.SOFTJAW_SETUP_NAME, []).extend(told)
                 except Exception as ex:

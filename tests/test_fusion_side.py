@@ -1015,6 +1015,89 @@ class SoftJawSetupFollowsOp2(FusionStandIn):
         self.assertTrue(self.follows({'id': 'm', 'wcs': {'op1': 'model_top', 'softjaw': 'op1'}}))
 
 
+class ZeroReadAfterTheRefresh(FusionStandIn):
+    """OP 2's zero picked on a corner was read where the part used to be (checked in Fusion): the jaws' numbers were off by
+    as far as the part had moved."""
+    ROOT, PART = 'CAM Component:1+Job:1', 'CAM Component:1+Job:1+Part:1+Sub:1'
+
+    @staticmethod
+    def pick(kind, path):
+        return types.SimpleNamespace(objectType='adsk::fusion::' + kind, assemblyContext=types.SimpleNamespace(
+            fullPathName=path) if path else None)
+
+    def unchecked(self, mode='axesZX', origin='modelPoint', box='top center', csys=(), axis=(), bodies=1,
+                  zero=('op2_point', 2), in_command=True):
+        fs = self.load('fusion_setup')
+        setup = mock.MagicMock(models=[1])
+        says = {'wcs_orientation_mode': mode, 'wcs_origin_mode': origin, 'wcs_origin_boxPoint': box}
+        picks = {'wcs_orientation_cSys': list(csys), 'wcs_orientation_axisX': list(axis)}
+        setup.parameters.itemByName.side_effect = lambda n: types.SimpleNamespace(
+            expression="'{}'".format(says[n])) if n in says else types.SimpleNamespace(
+            value=types.SimpleNamespace(value=picks.get(n, [])))
+        v = types.SimpleNamespace(x=0, y=0, z=1)
+        setup.workCoordinateSystem.getAsCoordinateSystem.return_value = (v, v, v, v)
+        b = types.SimpleNamespace(centerPoint=v, length=1, width=1, height=1)
+        self.app.measureManager.getOrientedBoundingBox.return_value = b
+        self.adsk.core.Vector3D = mock.MagicMock()
+        with mock.patch.object(fs, 'find_setup', return_value=setup), mock.patch.object(fs, '_cam_product'), \
+                mock.patch.object(self.load('fusion_register'), 'active_design'), \
+                mock.patch.object(self.load('fusion_softjaw'), '_part_bodies', return_value=[1] * bodies), \
+                mock.patch.object(fs, '_IN_COMMAND', [in_command]):
+            return fs.zero_unchecked(zero)
+
+    def test_which_zeros_wait(self):
+        self.assertFalse(self.unchecked())                                          # measured on the part
+        self.assertFalse(self.unchecked(box='bottom center', axis=[self.pick('ConstructionAxis', self.ROOT)]))
+        self.assertTrue(self.unchecked(origin='point'))                             # a corner
+        self.assertTrue(self.unchecked(box='top 1'))                                # a corner of the model box
+        self.assertTrue(self.unchecked(axis=[self.pick('BRepEdge', self.PART)]))    # turns with the part
+        self.assertTrue(self.unchecked(axis=[self.pick('BRepEdge', None)]))
+        self.assertTrue(self.unchecked(mode='modelOrientation'))
+        self.assertTrue(self.unchecked(bodies=2))                                   # not the whole part
+        self.assertFalse(self.unchecked('coordinateSystem', csys=[self.pick('JointOrigin', self.PART)]))
+        self.assertTrue(self.unchecked('coordinateSystem'))
+
+    def test_not_after_the_refresh_or_on_the_plate(self):
+        self.assertFalse(self.unchecked(origin='point', in_command=False))
+        self.assertFalse(self.unchecked(origin='point', zero=('pallet', 2)))
+        self.assertFalse(self.unchecked(origin='point', zero=None))
+
+    def test_soft_jaws_says_the_numbers_after_the_refresh(self):
+        soft, fs = self.load('fusion_softjaw'), self.load('fusion_setup')
+        with mock.patch.object(soft, 'follow_op2', return_value=['moves']) as follow, \
+                mock.patch.object(soft, 'cutting_zero', return_value=('op2_point', 2)), \
+                mock.patch.object(soft, 'touch_off', return_value=(['Z-37'], 'LINE')) as told, \
+                mock.patch.object(fs, 'write_workholding', return_value=[]) as wrote, \
+                mock.patch.object(fs, 'queue_call') as queued:
+            first = soft.zero_later('design', 'lib', 'stack')
+            self.assertFalse(follow.called or told.called or wrote.called)          # nothing is read in the command
+            self.assertIn('after you close this message', first[0])
+            queued.call_args[0][0]()
+        self.assertEqual(self.boxes, ['OP2 Softjaws: moves\n\nOP2 Softjaws: Z-37'])
+        self.assertEqual(wrote.call_args[0][2], {'softjaw': 'stack'})
+        self.assertEqual(wrote.call_args[1], {'zero_line': 'LINE'})
+
+    def test_a_new_setup_waits_on_the_jaws(self):
+        fs, st = self.load('fusion_setup'), self.load('fusion_stack')
+        design = mock.MagicMock()
+        design.attributes.itemByName.return_value = None
+        for waits in (True, False):
+            with contextlib.ExitStack() as on:
+                for name, back in (('_cam', None), ('find_setup', None), ('_jaws_and_rest', ([1], [])), ('_jaw_bodies', ([1], [])),
+                                   ('_setup_input', None), ('_jaw_stock', None), ('stack_base_origin', None),
+                                   ('zero_unchecked', waits), ('_usable_zero', ('op2_point', 2)), ('_softjaw_toolpaths', None)):
+                    on.enter_context(mock.patch.object(fs, name, return_value=back) if name not in ('_cam', '_setup_input')
+                                     else mock.patch.object(fs, name))
+                on.enter_context(mock.patch.object(st, '_group'))
+                on.enter_context(mock.patch.object(st, 'workholding_occurrences', return_value=[]))
+                on.enter_context(mock.patch.object(self.load('fusion_register'), 'load_config', return_value={}))
+                to = on.enter_context(mock.patch.object(fs, '_jaws_to', return_value=True))
+                top = on.enter_context(mock.patch.object(fs, '_jaws_on_top'))
+                notes = fs.build_softjaw_setup(design, ('op2_point', 2))
+            self.assertEqual((top.called, to.called), (waits, not waits))
+            self.assertEqual(notes, [])
+
+
 class SoftJawsShowsItsOp(FusionStandIn):
     def show(self, only):
         """OP 2's stack was hidden by Build; what shows when Soft Jaws runs."""

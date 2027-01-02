@@ -1078,6 +1078,24 @@ def follow_op2(design, lib, stack):
     return fusion_setup.softjaw_wcs_later(design, cutting_zero(design, lib, stack))
 
 
+def zero_later(design, lib, stack, always=True):
+    """follow_op2 and touch_off, once the command has closed and Manufacture is refreshed: for a zero that can't be
+    checked before that (fusion_setup.zero_unchecked). Returns notes for the command's own message."""
+    from . import fusion_setup
+
+    def after():
+        notes = follow_op2(design, lib, stack)
+        told, line = touch_off(design, cutting_zero(design, lib, stack), always)
+        notes = ['OP2 Softjaws: ' + n for n in notes + told] + fusion_setup.write_workholding(
+            design, lib, {'softjaw': stack}, zero_line=line)
+        trail.step('soft jaws: zero after the refresh: ' + ' | '.join(notes))
+        if notes:
+            _ui().messageBox('\n\n'.join(notes), 'QuickStack Soft Jaws')
+    fusion_setup.queue_call(after)
+    return ['OP 2\'s zero is one you picked, so it\'s read after you close this message. If the jaws use it, the next '
+            'message says how to set it off them.']
+
+
 class _Controller(object):
     bolt_clear = 0.0                 # Settings' Soft jaw bolt clearance, read when the dialog opens
     placed = False                   # the jaws are where they're about to be cut
@@ -1580,10 +1598,16 @@ class _Controller(object):
         try:
             # A NEW setup, made inside the command like Orient's new setups (which have always
             # worked); generating from the after-close step took Fusion down.
-            notes += ['OP2 Softjaws: ' + n for n in fusion_setup.build_softjaw_setup(
-                self.design, self._zero(), cut=jaws_cut > 0) + follow_op2(self.design, self.lib, self.stack)]
-            told, zero_line = touch_off(self.design, self._zero())
-            notes += ['OP2 Softjaws: ' + n for n in told]
+            zero = self._zero()
+            unchecked = fusion_setup.zero_unchecked(zero)
+            made = fusion_setup.build_softjaw_setup(self.design, zero, cut=jaws_cut > 0)
+            if unchecked:
+                made += zero_later(self.design, self.lib, self.stack)
+            else:
+                made += follow_op2(self.design, self.lib, self.stack)
+                told, zero_line = touch_off(self.design, self._zero())
+                made += told
+            notes += ['OP2 Softjaws: ' + n for n in made]
         except Exception as ex:
             notes.append('OP2 Softjaws setup not made: {}'.format(ex))
         try:

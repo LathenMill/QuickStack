@@ -1102,6 +1102,34 @@ def _usable_zero(zero, stack):
     return None if zero is not None and zero[0] == WCS_OP2_POINT and _op2_frame(stack) is None else zero
 
 
+def zero_unchecked(zero):
+    """Is `zero` OP 2's own point, and can't QuickStack tell inside this command whether it's been read right? Until
+    Manufacture is refreshed it answers with the spot where the part was. Queued work runs after the refresh."""
+    if not _IN_COMMAND[0] or zero is None or zero[0] != WCS_OP2_POINT:
+        return False
+    setup = find_setup(_cam_product(adsk.core.Application.get().activeDocument), OP2_NAME)
+    return setup is not None and not _zero_checked(setup)
+
+
+def _zero_checked(setup):
+    """Is OP 2's zero right even before a refresh: on a joint origin, or the center of the part's box (measured on the
+    part, see _op2_frame) with axes that don't turn with the part?"""
+    from .fusion_job import PART_NAME
+    mode = _current(setup.parameters.itemByName('wcs_orientation_mode'))
+    if mode == 'coordinateSystem':
+        picked = _picked(setup.parameters.itemByName('wcs_orientation_cSys'))
+        return bool(picked) and picked[0].objectType.endswith('JointOrigin')
+    if not mode.startswith('axes'):
+        return False
+    for axis in 'XYZ':
+        for e in _picked(setup.parameters.itemByName('wcs_orientation_axis' + axis)):
+            inside = e.assemblyContext.fullPathName.split('+') if e.assemblyContext else [PART_NAME]
+            if any(name.rsplit(':', 1)[0] == PART_NAME for name in inside):
+                return False
+    _, x, y, z = setup.workCoordinateSystem.getAsCoordinateSystem()
+    return _part_box_point(setup, [(v.x, v.y, v.z) for v in (x, y, z)]) is not None
+
+
 def _op2_frame(stack):
     """(point, X, Z) of OP 2's zero in the job, cm, read from its setup. None without that setup, or when its Z isn't
     square to the jaws (a zero picked by hand on a slope)."""
@@ -2254,8 +2282,11 @@ def build_softjaw_setup(design, zero=None, cut=True):
     base = stack_base_origin(stack)
     if base is not None:
         _remember_pallet(design, setup.name, _attach_at(setup, base, notes), ATTACH_ATTR)
-    zero = _usable_zero(zero, stack)
-    if not zero or not _jaws_to(setup, zero, stack, notes, design):
+    unchecked = zero_unchecked(zero)                  # then it's moved after the command (fusion_softjaw.zero_later)
+    zero = None if unchecked else _usable_zero(zero, stack)
+    if unchecked:
+        _jaws_on_top(setup, notes, design)
+    elif not zero or not _jaws_to(setup, zero, stack, notes, design):
         notes.append('WCS: {}, so it\'s on the top center of the jaws. Pick its work offset yourself.'.format(
             'the zero on the plate could not be used' if zero and zero[0] != WCS_OP2_POINT else
             'OP 2\'s zero can\'t be used for the jaws'))
