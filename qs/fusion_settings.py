@@ -196,6 +196,13 @@ class _Controller(object):
         from .softjaw import RELIEF_LABELS
         drop(g, 'relief_style', 'Soft jaw relief style', list(RELIEF_LABELS), d['relief_style'],
              'Soft Jaws: the Relief style a job starts with, until you cut its jaws with another one.\n' + RELIEF_TIP)
+        bolts = g.addValueInput('def_bolt_clear_cm', 'Soft jaw bolt clearance', _length_units(),
+                                adsk.core.ValueInput.createByReal(d['bolt_clear_cm']))
+        bolts.minimumValue, bolts.isMinimumInclusive = 0.0, True
+        bolts.tooltip = ('The least room you want between the pocket and the bolts modelled in your soft jaws. With less, '
+                         'Soft Jaws doesn\'t cut them. Drilled corner reliefs count with their 118° drill point.\n'
+                         '0 = not checked before the cut: it only warns when the pocket runs into a bolt.\n'
+                         'Your own setting: a shop settings file doesn\'t change it.')
         g = section('dovetail', 'Dovetail prep')
         g.addTextBoxCommandInput('def_dt_note', '', 'The sketches to pick Prep\'s toolpaths from, on a dovetail '
                                                     'fixture. For new jobs: one you already built keeps its own.', 2, True)
@@ -379,6 +386,7 @@ class _Controller(object):
                 out[key] = by_text[item.name]
         out['op1_clear_cm'] = self.inputs.itemById('def_op1_clear_cm').value
         out['relief_tool_cm'] = self.inputs.itemById('def_relief_tool_cm').value
+        out['bolt_clear_cm'] = self.inputs.itemById('def_bolt_clear_cm').value
         for key in PREP_SIZES:
             out[key] = self.inputs.itemById('def_' + key).value
         out['milling_buttons'] = [k for k in qd.MILLING_IDS if self.inputs.itemById('def_mill_' + k).value]
