@@ -1937,23 +1937,28 @@ def softjaw_setup_after_build(design, soft, zero=None):
     return notes
 
 
-def _softjaw_toolpaths(cam, setup, design, notes):
-    """The Jaw cut template (or the parent job's operations) in the OP2 Softjaws setup."""
+def _softjaw_toolpaths(cam, setup, design, notes, quickpath=False):
+    """The Jaw cut template (or the parent job's operations) in the OP2 Softjaws setup. quickpath: QuickPath fills
+    them in and generates, so nothing is left for the user to do."""
     from . import fusion_templates as ft
-    url = None if ft.apply_captured(setup, design, 'softjaw', notes) else ft.job_choices(design).get('softjaw')
+    told = []
+    from_parent = ft.apply_captured(setup, design, 'softjaw', told)
+    if not (from_parent and quickpath):
+        notes += told
+    url = None if from_parent else ft.job_choices(design).get('softjaw')
     if url == ft.PARENT:
         url = None
     if url:
         # Not generated here: generating this setup's toolpaths inside Soft Jaws has crashed
         # Fusion twice. With Settings > Defaults > Toolpaths on Yes, after the dialog closes.
-        if ft.apply(cam, setup, url, False, notes):
+        if ft.apply(cam, setup, url, False, notes) and not quickpath:
             gen = ft.generate_on()
             notes.append(ft.added_note(ft.SOFTJAW_SETUP, gen))
             if gen:
                 ft.queue_generate(ft.SOFTJAW_SETUP)
 
 
-def _jaws_now_cut(design):
+def _jaws_now_cut(design, quickpath=False):
     """The setup Build made has its pocket now: add its toolpaths once the dialog has closed (changing a setup
     that's already there inside a command has crashed Fusion). Returns notes."""
     from . import fusion_templates as ft
@@ -1967,24 +1972,25 @@ def _jaws_now_cut(design):
             cam = _cam(app)
             setup = find_setup(cam, ft.SOFTJAW_SETUP)
             if setup is not None and not setup.allOperations.count:
-                _softjaw_toolpaths(cam, setup, design, notes)
+                _softjaw_toolpaths(cam, setup, design, notes, quickpath)
         except Exception as ex:
             clear_api_error()
             notes.append('OP2 Softjaws: toolpaths not added ({}).'.format(ex))
         if notes:
             app.userInterface.messageBox('\n'.join(notes), 'QuickStack Soft Jaws')
     queue_call(fill)
-    return ['toolpaths are added after you close this message.']
+    return [] if quickpath else ['toolpaths are added after you close this message.']
 
 
-def build_softjaw_setup(design, zero=None, cut=True):
+def build_softjaw_setup(design, zero=None, cut=True, quickpath=False):
     """Create the OP2 Softjaws setup (after OP 2 in the list) for cutting the jaws: model = the
     cut soft jaws, stock = the same jaws before they were cut (_jaw_stock), WCS = `zero` (WCS choice, work offset;
     library.softjaw_zero: the same point on the plate and offset as OP 2), or without it model box top center, fixtures = the rest of the OP 2 stack, machine = OP 2's, toolpaths from the template picked in New Job. An existing
     one is left as it is (Build's, made before the jaws were cut, gets its toolpaths now), except that
     toolpaths it never had are generated (not while an old OP 2
     stack is still in the job: the setup may be on its jaws). cut: the jaws have their
-    pocket; without it no toolpaths are added. Returns notes."""
+    pocket; without it no toolpaths are added. quickpath: QuickPath makes the toolpaths afterwards, so none are
+    generated here. Returns notes."""
     from . import fusion_stack, fusion_templates as ft
     from .fusion_register import load_config
     app = adsk.core.Application.get()
@@ -2001,15 +2007,19 @@ def build_softjaw_setup(design, zero=None, cut=True):
         if _uses_stack(kept, group):
             waiting.deleteMe()
             if not kept.allOperations.count:
-                return _jaw_stock_later(design, kept, group) + _jaws_now_cut(design)     # stock before toolpaths
+                return _jaw_stock_later(design, kept, group) + _jaws_now_cut(design, quickpath)     # stock before toolpaths
     if kept is not None:
         if fusion_stack.has_retired(design, 'op2'):
             # It's on the old jaws until this closes: toolpaths made now look fine and are wrong.
             _softjaws_to_new(design)
+            if quickpath:
+                return ['OP2 Softjaws goes onto the new jaws after you close this message.']
             return ['OP2 Softjaws goes onto the new jaws after you close this message; no toolpaths generated. '
                     'Re-pick anything its toolpaths had on the old jaws, then right-click OP2 Softjaws > Generate.']
         group = fusion_stack._group(design, create=False, key='op2')
         missing = _jaw_stock_later(design, kept, group) if group and _uses_stack(kept, group) else []
+        if quickpath:
+            return ['OP2 Softjaws setup kept (same jaw bodies, re-cut).'] + missing
         had = len(missing)
         _missing_toolpaths(kept, design, 'softjaw', missing)
         if len(missing) > had and not ft.has_toolpaths(kept):
@@ -2063,7 +2073,7 @@ def build_softjaw_setup(design, zero=None, cut=True):
         except Exception:
             pass
     if cut:
-        _softjaw_toolpaths(cam, setup, design, notes)
+        _softjaw_toolpaths(cam, setup, design, notes, quickpath)
     else:
         design.attributes.add('QuickStack', JAWS_WAITING, '1')
     trail.step('softjaw setup: done')
