@@ -30,7 +30,7 @@ from . import ops as qo
 from . import softjaw as SJ
 from . import trail
 from . import jaw_choice as jc
-from .library import Library, SOFTJAW_ZERO_OP2, machine_softjaw_zero, softjaw_zero, with_shift, saved_shift
+from .library import Library, softjaw_on_op1, softjaw_zero, with_shift, saved_shift
 from .fusion_register import library_path, open_library, active_design, _fit_rows
 
 CMD_ID = 'QuickStack_SoftJaws'
@@ -994,21 +994,25 @@ def _volume(bodies):
 # ------------------------------------------------------------------ command
 
 def cutting_zero(design, lib, stack):
-    """(WCS choice, work offset) for the OP2 Softjaws setup: OP 2's (or OP 1's, a machine setting). None for the
-    top of the jaws, when OP 2's zero is on the part."""
+    """(WCS choice, work offset) for the OP2 Softjaws setup: OP 2's as its setup has them now (or OP 1's, a machine
+    setting). None for the top of the jaws, when OP 2's zero isn't on its plate."""
     from . import fusion_setup
     from . import defaults as qd
     from .fusion_register import load_config
     machine = lib.machines.get(stack.get('machine'))
     return softjaw_zero(_job(design), machine, fusion_setup.offset_now(fusion_setup.OP1_NAME),
-                        qd.op1_wcs(machine, load_config()), fusion_setup.offset_now(fusion_setup.OP2_NAME))
+                        qd.op1_wcs(machine, load_config()), fusion_setup.offset_now(fusion_setup.OP2_NAME),
+                        fusion_setup.op2_zero_now(design))
 
 
 def follow_op2(design, lib, stack):
-    """An OP2 Softjaws setup that's already there gets OP 2's zero and offset, unless its machine uses OP 1's.
-    Returns notes."""
+    """An OP2 Softjaws setup that's already there gets OP 2's zero and offset, unless it uses OP 1's (its machine
+    says so, and that zero is on the plate). Returns notes."""
     from . import fusion_setup
-    if machine_softjaw_zero(lib.machines.get(stack.get('machine'))) != SOFTJAW_ZERO_OP2:
+    from . import defaults as qd
+    from .fusion_register import load_config
+    machine = lib.machines.get(stack.get('machine'))
+    if softjaw_on_op1(machine, qd.op1_wcs(machine, load_config())):
         return []
     return fusion_setup.softjaw_wcs_later(design, cutting_zero(design, lib, stack))
 

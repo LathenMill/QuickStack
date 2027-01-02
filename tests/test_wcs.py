@@ -134,6 +134,23 @@ class Op1OffsetAndSoftjawZero(unittest.TestCase):
             for on_part in (L.WCS_MODEL_TOP, L.WCS_MODEL_BOTTOM):     # the part isn't there yet
                 self.assertIsNone(L.softjaw_zero({'op2_wcs': on_part}, m))
 
+    def test_softjaw_goes_by_where_op2s_zero_really_is(self):
+        job = {'op2_wcs': 'pallet', 'op2_offset': 2}
+        self.assertEqual(L.softjaw_zero(job, None, op2_at=L.WCS_PLATE_TOP), (L.WCS_PLATE_TOP, 2))
+        self.assertIsNone(L.softjaw_zero(job, None, op2_at=L.WCS_ELSEWHERE))             # moved by hand onto the part
+        self.assertIsNone(L.softjaw_zero({}, None, op2_at=L.WCS_ELSEWHERE))              # older job: no choice saved
+        self.assertEqual(L.softjaw_zero({'op2_wcs': 'model_top'}, None, op2_at=L.WCS_PALLET), (L.WCS_PALLET, 2))
+        self.assertEqual(L.softjaw_zero({'machine': 'vf2'}, self.VF2, op2_at=L.WCS_ELSEWHERE), (L.WCS_PLATE_TOP, 2))
+
+    def test_when_the_jaws_use_op1s_zero(self):
+        m = lambda op1, softjaw='op1': {'id': 'm', 'wcs': {'op1': op1, 'softjaw': softjaw}}
+        self.assertTrue(L.softjaw_on_op1(self.VF2))
+        self.assertTrue(L.softjaw_on_op1(m(None), L.WCS_PALLET))      # OP 1 WCS from Settings
+        self.assertFalse(L.softjaw_on_op1(m(None)))
+        self.assertFalse(L.softjaw_on_op1(m('model_top'), L.WCS_PALLET))
+        self.assertFalse(L.softjaw_on_op1(m('pallet', 'op2')))
+        self.assertFalse(L.softjaw_on_op1(None))
+
     def test_bad_values_fall_back(self):
         for bad in (0, 7, 'G55', None):
             self.assertEqual(L.op1_offset(bad), 1)
