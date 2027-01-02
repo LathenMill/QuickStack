@@ -5,6 +5,10 @@ stacks, and get a saved job with sized stock, the stack placed and jointed, and 
 ready to program. Built on the named-joint-origin idea from Forefront's Fixture Manager (MIT),
 reworked around machines, stacks and stock prep.
 
+> **Want the toolpaths made too?** [QuickPath](https://github.com/samr350vt-beep/QuickPath) is a separate, optional
+> add-in that picks the tools and makes the toolpaths for jobs set up with QuickStack. It does soft jaws for now. While
+> it's running, **Soft Jaws** has a **Make toolpaths** box.
+
 ## Getting started
 You need Autodesk Fusion on Windows or Mac.
 
