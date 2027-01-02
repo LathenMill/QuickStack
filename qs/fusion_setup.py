@@ -21,7 +21,7 @@ from . import names as nm
 from . import ops as qo
 from . import softjaw as SJ
 from .library import (WCS_MODEL_TOP, WCS_PALLET, WCS_PLATE_TOP, PLATE_WCS_CHOICES, WCS_LABELS, WCS_STOCK_TOP,
-                      WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, WCS_ELSEWHERE, OP2_WCS_DEFAULT,
+                      WCS_STOCK_BOTTOM, WCS_MODEL_BOTTOM, WCS_OP2_POINT, OP2_WCS_DEFAULT,
                       OP1_OFFSET, OP2_OFFSET_DEFAULT, offset_label)
 
 
@@ -498,6 +498,9 @@ PALLET_ATTR = 'wcs_pallet'      # design attribute: JSON list of setups whose WC
 PLATE_TOP_ATTR = 'wcs_plate_top'  # ... and of setups whose WCS it put on the top of the plate
 ATTACH_ATTR = 'attach_base'     # ... and of setups whose Part Attach Point QuickStack put there
 AXES_ATTR = 'wcs_axes_base'     # ... and of setups whose WCS axes (not origin) are the stack plate's
+POINT_ATTR = 'wcs_op2_point'    # ... and of setups whose WCS it put on the point of OP 2's zero (OP2 Softjaws)
+WCS_LISTS = (PALLET_ATTR, PLATE_TOP_ATTR, AXES_ATTR, POINT_ATTR)
+OP2_POINT = 'QS OP2 zero'       # that point: a joint origin in Part
 JAWS_OFFSET = 'softjaw_offset'  # design attribute: the work offset QuickStack gave OP2 Softjaws
 
 
@@ -594,7 +597,7 @@ def _wcs_on_plate(setup, choice, groups, notes, design):
     jo = (stack_plate_top if choice == WCS_PLATE_TOP else stack_base_origin)(groups or [])
     if jo is None or not _wcs_at(setup, jo, notes):
         return False
-    for a in (PALLET_ATTR, PLATE_TOP_ATTR, AXES_ATTR):
+    for a in WCS_LISTS:
         _remember_pallet(design, setup.name, a == attr, a)
     return True
 
@@ -658,13 +661,14 @@ def _plate_zero(setup, design, stack):
 
 
 def op2_zero_now(design):
-    """Where OP 2's WCS really is (it may have been moved by hand): a choice in PLATE_WCS_CHOICES, or WCS_ELSEWHERE.
+    """Where OP 2's WCS really is (it may have been moved by hand): a choice in PLATE_WCS_CHOICES, or WCS_OP2_POINT
+    (on the part, or picked by hand).
     None when the job has no OP 2 setup."""
     from . import fusion_stack
     setup = find_setup(_cam_product(adsk.core.Application.get().activeDocument), OP2_NAME)
     if setup is None:
         return None
-    return _plate_zero(setup, design, fusion_stack.workholding_occurrences(design, 'op2')) or WCS_ELSEWHERE
+    return _plate_zero(setup, design, fusion_stack.workholding_occurrences(design, 'op2')) or WCS_OP2_POINT
 
 
 def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None, part=None):
@@ -685,9 +689,8 @@ def _place_wcs(setup, choice, groups, flip, notes, design, root=None, axes=None,
             return
         notes.append('WCS: {} could not be used (no stack plate with that point); Model Top Center used.'.format(
             WCS_LABELS[choice]))
-    _remember_pallet(design, setup.name, False)
-    _remember_pallet(design, setup.name, False, PLATE_TOP_ATTR)
-    _remember_pallet(design, setup.name, False, AXES_ATTR)
+    for a in WCS_LISTS:
+        _remember_pallet(design, setup.name, False, a)
     origin = 'stock' if choice in (WCS_STOCK_TOP, WCS_STOCK_BOTTOM) and not flip else 'model'
     side = 'bottom' if choice in (WCS_MODEL_BOTTOM, WCS_STOCK_BOTTOM) else 'top'
     # Axes: the stack plate's, so the stack sits the right way round on the machine (an OP 2
@@ -1063,26 +1066,171 @@ def _jaw_stock_later(design, setup, group):
     return ['its stock changes to the uncut jaws after you close this message.']
 
 
-def _wcs_differs(setup, zero, design, stack):
-    """Does the OP2 Softjaws setup have to move to `zero` (WCS choice, work offset; None: the top center of the jaws)?
-    Only when its WCS and offset are as QuickStack set them, on the plate or (before 0.59.3) on the top center of the
-    jaws: ones picked by hand are left alone. stack: the OP 2 stack's pieces."""
+def _jaws_zero(setup, zero, design, stack):
+    """(WCS choice, work offset) QuickStack has OP2 Softjaws on now; the choice is None on the top center of the jaws.
+    None when its WCS or offset was picked by hand: then it's left alone. stack: the OP 2 stack's pieces, zero: where
+    it should go (an offset that's already the right one is nobody's own)."""
     now = lambda n: _current(setup.parameters.itemByName(n))
-    if not any(setup.name in _pallet_setups(design, attr) for attr in (PALLET_ATTR, PLATE_TOP_ATTR)):
-        return zero is not None and (now('wcs_orientation_mode'), now('wcs_origin_mode'), now('wcs_origin_boxPoint')) == (
+    offset = now('job_workOffset')
+    given = design.attributes.itemByName('QuickStack', JAWS_OFFSET)
+    given = given.value if given is not None else None
+    if not any(setup.name in _pallet_setups(design, a) for a in (PALLET_ATTR, PLATE_TOP_ATTR, POINT_ATTR)):
+        on_jaws = (now('wcs_orientation_mode'), now('wcs_origin_mode'), now('wcs_origin_boxPoint')) == (
             'axesZX', 'modelPoint', 'top center')
-    on = _plate_zero(setup, design, stack)
-    if on is None:
-        return False                                    # QuickStack had it on the plate: moved by hand since
-    offset = design.attributes.itemByName('QuickStack', JAWS_OFFSET)
-    if offset is not None and now('job_workOffset') != offset.value:
+        return (None, offset) if on_jaws and offset in ('0', '1', given, str(zero[1]) if zero else offset) else None
+    on = WCS_OP2_POINT if _on_point(setup, design) else _plate_zero(setup, design, stack)
+    if on is None or given not in (None, offset):
+        return None                                     # QuickStack had it somewhere else, or gave it another offset
+    return on, offset
+
+
+def _wcs_differs(setup, zero, design, stack):
+    """Does the OP2 Softjaws setup have to move to `zero` (WCS choice, work offset; None: the top center of the jaws)?"""
+    now = _jaws_zero(setup, zero, design, stack)
+    if now is None or zero is None:
+        return now is not None and now[0] is not None
+    if now != (zero[0], str(zero[1])):
+        return True
+    if zero[0] != WCS_OP2_POINT:
         return False
-    return zero is None or on != zero[0] or now('job_workOffset') != str(zero[1])
+    at, picked = _point_at(design, _op2_frame(stack)), _picked(setup.parameters.itemByName('wcs_orientation_cSys'))
+    return at is None or not picked or not picked[0].isValid or picked[0].name != at.name    # older points stay in Part
 
 
-def _jaws_on_plate(setup, zero, stack, notes, design):
-    """OP2 Softjaws' WCS and offset = `zero`, and remember the offset: another one later was set by hand."""
-    if not _wcs_on_plate(setup, zero[0], stack, notes, design):
+def _usable_zero(zero, stack):
+    """`zero`, or None (the top center of the jaws) when it's OP 2's own point and that can't be used for the jaws."""
+    return None if zero is not None and zero[0] == WCS_OP2_POINT and _op2_frame(stack) is None else zero
+
+
+def zero_unchecked(zero):
+    """Is `zero` OP 2's own point, and can't QuickStack tell inside this command whether it's been read right? Until
+    Manufacture is refreshed it answers with the spot where the part was. Queued work runs after the refresh."""
+    if not _IN_COMMAND[0] or zero is None or zero[0] != WCS_OP2_POINT:
+        return False
+    setup = find_setup(_cam_product(adsk.core.Application.get().activeDocument), OP2_NAME)
+    return setup is not None and not _zero_checked(setup)
+
+
+def _zero_checked(setup):
+    """Is OP 2's zero right even before a refresh: on a joint origin, or the center of the part's box (measured on the
+    part, see _op2_frame) with axes that don't turn with the part?"""
+    from .fusion_job import PART_NAME
+    mode = _current(setup.parameters.itemByName('wcs_orientation_mode'))
+    if mode == 'coordinateSystem':
+        picked = _picked(setup.parameters.itemByName('wcs_orientation_cSys'))
+        return bool(picked) and picked[0].objectType.endswith('JointOrigin')
+    if not mode.startswith('axes'):
+        return False
+    for axis in 'XYZ':
+        for e in _picked(setup.parameters.itemByName('wcs_orientation_axis' + axis)):
+            inside = e.assemblyContext.fullPathName.split('+') if e.assemblyContext else [PART_NAME]
+            if any(name.rsplit(':', 1)[0] == PART_NAME for name in inside):
+                return False
+    _, x, y, z = setup.workCoordinateSystem.getAsCoordinateSystem()
+    return _part_box_point(setup, [(v.x, v.y, v.z) for v in (x, y, z)]) is not None
+
+
+def _op2_frame(stack):
+    """(point, X, Z) of OP 2's zero in the job, cm, read from its setup. None without that setup, or when its Z isn't
+    square to the jaws (a zero picked by hand on a slope)."""
+    setup = find_setup(_cam_product(adsk.core.Application.get().activeDocument), OP2_NAME)
+    if setup is None:
+        return None
+    o, x, y, z = setup.workCoordinateSystem.getAsCoordinateSystem()      # Manufacture answers in mm
+    at, axes = tuple(v / 10.0 for v in (o.x, o.y, o.z)), [(v.x, v.y, v.z) for v in (x, y, z)]
+    really = _part_box_point(setup, axes)
+    if really is not None and max(abs(p - q) for p, q in zip(at, really)) > 0.002:
+        # The part was moved with Manufacture open: until that's refreshed, it answers with the old spot.
+        trail.step('softjaw setup: OP 2 zero read at {}, the part has it at {}'.format(at, really))
+        at = really
+    frame = at, axes[0], axes[2]
+    base = stack_base_origin(stack)
+    if base is not None:
+        a = base.transform.asArray()
+        if a[2] * z.x + a[6] * z.y + a[10] * z.z < 0.99999:
+            return None
+    return frame
+
+
+def _part_box_point(setup, axes):
+    """Where a Model Top / Bottom Center zero is, measured on the part itself (job, cm). None for any other zero, or a
+    setup that doesn't have the whole part as its model."""
+    from .fusion_register import active_design
+    from .fusion_softjaw import _part_bodies
+    now = lambda n: _current(setup.parameters.itemByName(n))
+    side = now('wcs_origin_boxPoint')
+    if now('wcs_orientation_mode') == 'coordinateSystem' or now('wcs_origin_mode') != 'modelPoint' or \
+            side not in ('top center', 'bottom center'):
+        return None
+    bodies = _part_bodies(active_design())
+    if not bodies or len(setup.models) != len(bodies):
+        return None
+    mm = adsk.core.Application.get().measureManager
+    boxes = [mm.getOrientedBoundingBox(b, *[adsk.core.Vector3D.create(*a) for a in axes[:2]]) for b in bodies]
+    return SJ.box_point([(b.centerPoint.x, b.centerPoint.y, b.centerPoint.z) for b in boxes],
+                        [(b.length, b.width, b.height) for b in boxes], axes, side == 'top center')
+
+
+def _points(part):
+    return [jo for jo in part.component.jointOrigins if jo.name.startswith(OP2_POINT)] if part is not None else []
+
+
+def _on_point(setup, design):
+    """Did QuickStack put this setup on the point of OP 2's zero, and is it still there? (Also when that joint
+    origin was deleted: then it needs a new one.)"""
+    if setup.name not in _pallet_setups(design, POINT_ATTR) or \
+            _current(setup.parameters.itemByName('wcs_orientation_mode')) != 'coordinateSystem':
+        return False
+    picked = _picked(setup.parameters.itemByName('wcs_orientation_cSys'))
+    return not picked or not picked[0].isValid or picked[0].name.startswith(OP2_POINT)
+
+
+def _point_at(design, frame):
+    """The joint origin QuickStack has in Part at this (point, X, Z), or None."""
+    from .fusion_job import PART_NAME, _top_occ
+    part = _top_occ(design, PART_NAME)
+    for jo in _points(part):
+        jo = jo.createForAssemblyContext(part)
+        a = jo.transform.asArray()
+        if frame and all(abs(p - q) < 1e-4 for p, q in zip(
+                (a[3], a[7], a[11], a[0], a[4], a[8], a[2], a[6], a[10]), frame[0] + frame[1] + frame[2])):
+            return jo
+    return None
+
+
+def _new_point(design, frame, notes):
+    """A joint origin in Part, so it moves with the part, at this (point, X, Z) in the job. None when it can't be made.
+    Older ones stay, hidden, and are used again (_point_at): Fusion went down when one was deleted right after the
+    setup had moved off it."""
+    from .fusion_job import PART_NAME, _top_occ, _seat_origin
+    part = _top_occ(design, PART_NAME)
+    into = part.transform2.copy()
+    into.invert()
+    at, axes = adsk.core.Point3D.create(*frame[0]), [adsk.core.Vector3D.create(*v) for v in frame[1:]]
+    for v in [at] + axes:
+        v.transformBy(into)
+    taken = {jo.name for jo in _points(part)} | {sk.name for sk in part.component.sketches}
+    name = next(n for n in [OP2_POINT] + ['{} {}'.format(OP2_POINT, k) for k in range(2, 99)] if n not in taken)
+    jo, err = _seat_origin(part.component, (at.x, at.y, at.z), *[(v.x, v.y, v.z) for v in axes],
+                           sketch_name=name, jo_name=name)
+    if jo is None:
+        notes.append('OP 2\'s zero point: ' + err)
+        return None
+    jo.isLightBulbOn = False
+    return jo.createForAssemblyContext(part)
+
+
+def _jaws_to(setup, zero, stack, notes, design):
+    """OP2 Softjaws' WCS and offset = `zero`, and remember the offset: another one later was set by hand. False,
+    with nothing changed, when it can't be."""
+    if zero[0] == WCS_OP2_POINT:
+        frame = _op2_frame(stack)
+        jo = frame and (_point_at(design, frame) or _new_point(design, frame, notes))
+        if not jo or not _wcs_at(setup, jo, notes):
+            return False
+        for a in WCS_LISTS:
+            _remember_pallet(design, setup.name, a == POINT_ATTR, a)
+    elif not _wcs_on_plate(setup, zero[0], stack, notes, design):
         return False
     _work_offset(setup, zero[1], notes)
     design.attributes.add('QuickStack', JAWS_OFFSET, str(zero[1]))
@@ -1096,39 +1244,63 @@ def _jaws_on_top(setup, notes, design):
                axes=((-1.0, 0.0, 0.0), (0.0, 0.0, -1.0)))
 
 
+def jaws_touch_off(design, zero):
+    """(text for the message, line for the setup's notes) on setting OP2 Softjaws' zero off the jaws, when that's
+    OP 2's zero on the part. None when it's on the plate, on the jaws, or picked by hand."""
+    from . import fusion_stack, fusion_templates as ft
+    stack = fusion_stack.workholding_occurrences(design, 'op2')
+    zero = _usable_zero(zero, stack)
+    group = fusion_stack._group(design, create=False, key='op2')
+    setup = find_setup(_cam_product(adsk.core.Application.get().activeDocument), ft.SOFTJAW_SETUP)
+    if zero is None or zero[0] != WCS_OP2_POINT or group is None or setup is None or \
+            _jaws_zero(setup, zero, design, stack) is None:
+        return None
+    boxes = [b.boundingBox for o in _jaws_and_rest(group)[0]
+             for b in fusion_stack.split_jaw([b for b in _bodies(o) if b.isLightBulbOn])[0]]
+    if not boxes:
+        return None
+    um = design.unitsManager
+    unit = um.defaultLengthUnits
+    return SJ.touch_off(offset_label(zero[1]), SJ.jaws_in_wcs(*_op2_frame(stack), boxes=[
+        ((b.minPoint.x, b.minPoint.y, b.minPoint.z), (b.maxPoint.x, b.maxPoint.y, b.maxPoint.z)) for b in boxes]),
+        unit, um.convert(1.0, 'cm', unit))
+
+
 def softjaw_wcs_later(design, zero):
-    """Put an OP2 Softjaws setup that's already there on `zero`, OP 2's (WCS choice, work offset), or on the top
-    center of the jaws when that's None (OP 2's zero isn't on the plate), once the dialog has closed. Nothing when
-    it's there or was picked by hand. Returns notes."""
+    """Put an OP2 Softjaws setup that's already there on `zero`, OP 2's (WCS choice, work offset), once the dialog has
+    closed. On the top center of the jaws when OP 2's can't be used. Nothing when it's there or was picked by
+    hand. Returns notes."""
     from . import fusion_stack, fusion_templates as ft
     setup = find_setup(_cam(adsk.core.Application.get()), ft.SOFTJAW_SETUP)
     stack = fusion_stack.workholding_occurrences(design, 'op2')
+    zero = _usable_zero(zero, stack)
     if setup is None or not _wcs_differs(setup, zero, design, stack):
         return []
-    if zero is not None and (stack_plate_top if zero[0] == WCS_PLATE_TOP else stack_base_origin)(stack) is None:
+    if zero is not None and zero[0] != WCS_OP2_POINT and (
+            stack_plate_top if zero[0] == WCS_PLATE_TOP else stack_base_origin)(stack) is None:
         return []                                       # no such point on this stack: OP 2 isn't on it either
 
     def change():
         now = find_setup(_cam(adsk.core.Application.get()), ft.SOFTJAW_SETUP)
         if now is None:
             return
-        trail.step('softjaw setup: WCS to {}'.format('OP 2\'s' if zero else 'the top of the jaws'))
+        trail.step('softjaw setup: WCS to {}'.format(zero or 'the top of the jaws'))
         notes = []
         if zero is None:
             _jaws_on_top(now, notes, design)
-        elif not _jaws_on_plate(now, zero, fusion_stack.workholding_occurrences(design, 'op2'), notes, design):
-            notes.append('OP2 Softjaws: its WCS could not be moved to OP 2\'s zero. Pick it yourself.')
+        elif not _jaws_to(now, zero, fusion_stack.workholding_occurrences(design, 'op2'), notes, design):
+            notes.append('⚠ OP2 Softjaws: its WCS could not be moved to OP 2\'s zero. Pick it yourself before you post it.')
         if notes:
             adsk.core.Application.get().userInterface.messageBox('\n'.join(notes), 'QuickStack Soft Jaws')
     queue_call(change)
     if zero is None:
         n = offset_now(ft.SOFTJAW_SETUP)
         return ['⚠ its WCS changes to the top center of the jaws after you close this message, because OP 2\'s zero '
-                'isn\'t on the table or zero point. Its offset stays {}: touch it off on the jaws before you cut them, '
+                'can\'t be used for the jaws. Its offset stays {}: touch it off on the jaws before you cut them, '
                 'or pick another one. Generate and post its toolpaths again before you run it.'.format(
                     offset_label(n) if n else 'as it is')]
     return ['⚠ its WCS changes to OP 2\'s, {} {}, after you close this message. Generate and post its toolpaths '
-            'again before you run it.'.format(offset_label(zero[1]), WCS_LABELS[zero[0]])]
+            'again before you run it.'.format(offset_label(zero[1]), WCS_LABELS.get(zero[0], 'on the part'))]
 
 
 def _previous_stock(setup, notes):
@@ -1802,9 +1974,9 @@ def name_programs(design, only=None):
     return notes + ([warn] if warn else [])
 
 
-def write_workholding(design, lib, stacks):
+def write_workholding(design, lib, stacks, zero_line=None):
     """Each setup's workholding in its notes (setup_notes.py). stacks: {slot: the stack as this job uses it,
-    or None}; a setup whose slot isn't in it is left alone. Turned off in Settings: QuickStack's lines are
+    or None}; a setup whose slot isn't in it is left alone. zero_line: OP2 Softjaws' (jaws_touch_off). Turned off in Settings: QuickStack's lines are
     taken out again. Returns notes for the message."""
     import json
     from . import defaults as qd
@@ -1825,6 +1997,8 @@ def write_workholding(design, lib, stacks):
         if slot not in stacks:
             continue
         want = N.lines(lib, stacks[slot]) if on else []
+        if want and slot == 'softjaw' and zero_line:
+            want.append(N.zero_line(zero_line))
         try:
             new = N.merge(setup.notes or '', want, last.get(slot))
             if new is not None:
@@ -2041,7 +2215,7 @@ def _jaws_now_cut(design):
 def build_softjaw_setup(design, zero=None, cut=True):
     """Create the OP2 Softjaws setup (after OP 2 in the list) for cutting the jaws: model = the
     cut soft jaws, stock = the same jaws before they were cut (_jaw_stock), WCS = `zero` (WCS choice, work offset;
-    library.softjaw_zero: the same point on the plate and offset as OP 2), or without it model box top center, fixtures = the rest of the OP 2 stack, machine = OP 2's, toolpaths from the template picked in New Job. An existing
+    library.softjaw_zero: the same point and offset as OP 2), or model box top center when that can't be used, fixtures = the rest of the OP 2 stack, machine = OP 2's, toolpaths from the template picked in New Job. An existing
     one is left as it is (Build's, made before the jaws were cut, gets its toolpaths now), except that
     toolpaths it never had are generated (not while an old OP 2
     stack is still in the job: the setup may be on its jaws). cut: the jaws have their
@@ -2108,9 +2282,14 @@ def build_softjaw_setup(design, zero=None, cut=True):
     base = stack_base_origin(stack)
     if base is not None:
         _remember_pallet(design, setup.name, _attach_at(setup, base, notes), ATTACH_ATTR)
-    if not zero or not _jaws_on_plate(setup, zero, stack, notes, design):
+    unchecked = zero_unchecked(zero)                  # then it's moved after the command (fusion_softjaw.zero_later)
+    zero = None if unchecked else _usable_zero(zero, stack)
+    if unchecked:
+        _jaws_on_top(setup, notes, design)
+    elif not zero or not _jaws_to(setup, zero, stack, notes, design):
         notes.append('WCS: {}, so it\'s on the top center of the jaws. Pick its work offset yourself.'.format(
-            'the zero on the plate could not be used' if zero else 'OP 2\'s zero isn\'t on the table or zero point'))
+            'the zero on the plate could not be used' if zero and zero[0] != WCS_OP2_POINT else
+            'OP 2\'s zero can\'t be used for the jaws'))
         _jaws_on_top(setup, notes, design)
     if rest or bolts:
         trail.step('softjaw setup: fixtures')

@@ -131,16 +131,17 @@ class Op1OffsetAndSoftjawZero(unittest.TestCase):
             self.assertEqual(L.softjaw_zero({'op2_wcs': 'pallet', 'op2_offset': 2}, m, 1, None, 4),
                              (L.WCS_PALLET, 4))                       # set by hand in OP 2's setup
             self.assertEqual(L.softjaw_zero({'op2_wcs': 'pallet', 'op2_offset': 3}, m, 1, None, 0), (L.WCS_PALLET, 3))
-            for on_part in (L.WCS_MODEL_TOP, L.WCS_MODEL_BOTTOM):     # the part isn't there yet
-                self.assertIsNone(L.softjaw_zero({'op2_wcs': on_part}, m))
+            for on_part in (L.WCS_MODEL_TOP, L.WCS_MODEL_BOTTOM):     # the same point, over or in the jaws
+                self.assertEqual(L.softjaw_zero({'op2_wcs': on_part, 'op2_offset': 3}, m), (L.WCS_OP2_POINT, 3))
 
     def test_softjaw_goes_by_where_op2s_zero_really_is(self):
         job = {'op2_wcs': 'pallet', 'op2_offset': 2}
         self.assertEqual(L.softjaw_zero(job, None, op2_at=L.WCS_PLATE_TOP), (L.WCS_PLATE_TOP, 2))
-        self.assertIsNone(L.softjaw_zero(job, None, op2_at=L.WCS_ELSEWHERE))             # moved by hand onto the part
-        self.assertIsNone(L.softjaw_zero({}, None, op2_at=L.WCS_ELSEWHERE))              # older job: no choice saved
+        point = (L.WCS_OP2_POINT, 2)
+        self.assertEqual(L.softjaw_zero(job, None, op2_at=L.WCS_OP2_POINT), point)       # moved by hand onto the part
+        self.assertEqual(L.softjaw_zero({}, None, op2_at=L.WCS_OP2_POINT), point)        # older job: no choice saved
         self.assertEqual(L.softjaw_zero({'op2_wcs': 'model_top'}, None, op2_at=L.WCS_PALLET), (L.WCS_PALLET, 2))
-        self.assertEqual(L.softjaw_zero({'machine': 'vf2'}, self.VF2, op2_at=L.WCS_ELSEWHERE), (L.WCS_PLATE_TOP, 2))
+        self.assertEqual(L.softjaw_zero({'machine': 'vf2'}, self.VF2, op2_at=L.WCS_OP2_POINT), (L.WCS_PLATE_TOP, 2))
 
     def test_when_the_jaws_use_op1s_zero(self):
         m = lambda op1, softjaw='op1': {'id': 'm', 'wcs': {'op1': op1, 'softjaw': softjaw}}
@@ -177,6 +178,7 @@ class Op1OffsetAndSoftjawZero(unittest.TestCase):
         for op1 in set(L.OP1_WCS) - set(L.PLATE_WCS_CHOICES):
             m = {'id': 'vf2', 'wcs': {'op1': op1, 'op1_offset': 2, 'softjaw': 'op1'}}
             self.assertEqual(L.softjaw_zero({'machine': 'vf2', 'op2_offset': 3}, m), (L.WCS_PALLET, 3))      # OP 2's
+        self.assertNotIn(L.WCS_OP2_POINT, L.OP1_WCS + L.WCS_CHOICES)                  # never offered in a dialog
 
     def test_softjaw_follows_op1s_zero_from_settings(self):
         m = {'id': 'vf2', 'wcs': {'op1': None, 'op1_offset': 2, 'softjaw': 'op1'}}

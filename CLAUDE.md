@@ -100,6 +100,12 @@ version; `origin` is the user's fork.
   (toolpaths at the old height still marked valid, 3D ones fail with "Model is empty"). Switching to
   Design and back updates it (checked in Fusion). `fusion_setup._refresh_cam` does that before any
   queued setup work or toolpath generation.
+- Until that refresh, `setup.workCoordinateSystem` (in mm) still gives a zero on the part where the part was: a
+  picked corner, a model box point, axes along a part edge. Also when the part was moved in Design. One on a joint
+  origin is right (checked in Fusion). `fusion_setup._op2_frame` measures Model Top / Bottom Center on the part;
+  for the others (`zero_unchecked`) Soft Jaws reads it after the refresh (`fusion_softjaw.zero_later`).
+- OP2 Softjaws on OP 2's own zero sits on a joint origin in Part ('QS OP2 zero', '... 2'). Keep the old ones and use
+  them again: Fusion went down when one was deleted right after the setup had moved off it.
 - A CAM choice parameter's `value.value` can be stale after it's set: `wcs_origin_mode` set to
   'point' still reads the orientation's 'coordinateSystem', even through a fresh lookup, while
   `expression` reads `'point'`. Read choices with `fusion_setup._current` (a plain quoted

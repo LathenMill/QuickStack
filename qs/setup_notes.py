@@ -5,6 +5,7 @@ top of the program. No Fusion API here.
     PLATE:   TRT160 Combo Plate, 52 pattern, Center
     VISE:    Makro 77-160
     JAWS:    MakroGrip 77 Hard Jaw, position A, jaw step
+    ZERO:    G55 AS OP 2. JAW TOPS Z-0.7500, JAW MIDDLE X0.0000 Y0.0000 IN     (OP2 Softjaws only)
 
 Only QuickStack's own lines are ever replaced: whatever else is in the notes stays."""
 
@@ -13,7 +14,7 @@ import re
 from . import names as nm
 
 WIDTH = 78                     # what fits in one comment line of a program
-LABELS = ('FIXTURE', 'ADAPTER', 'PLATE', 'RISER', 'VISE', 'CHUCK', 'HELD IN', 'JAWS')
+LABELS = ('FIXTURE', 'ADAPTER', 'PLATE', 'RISER', 'VISE', 'CHUCK', 'HELD IN', 'JAWS', 'ZERO')
 KIND = {nm.VISE: 'VISE', nm.CHUCK: 'CHUCK', nm.FIXTURE: 'HELD IN'}
 
 
@@ -63,6 +64,10 @@ def lines(lib, stack):
                          jaws.get('position') and 'position {}'.format(jaws['position']),
                          'soft' if soft else nm.seat_labels(holder.get('kind')).get(seat, seat).lower()))
     return out
+
+
+def zero_line(text):
+    return _line('ZERO', text)
 
 
 def _label(line):

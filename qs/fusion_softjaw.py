@@ -36,6 +36,7 @@ from .fusion_register import library_path, open_library, active_design, _fit_row
 CMD_ID = 'QuickStack_SoftJaws'
 ATTR = 'QuickStack'
 SK_PREFIX = 'QS softjaw '
+TOUCH_ATTR = 'softjaw_touch'     # design attribute: what the last message said about touching off the jaws
 REST_FLOOR = 'On the pocket floor'
 REST_PARALLELS = 'On parallels (jaws grip the sides only)'
 INFO_CHARS = 44         # characters that fit on a row of the dialog's full-width text (a little under)
@@ -1043,7 +1044,7 @@ def _volume(bodies):
 
 def cutting_zero(design, lib, stack):
     """(WCS choice, work offset) for the OP2 Softjaws setup: OP 2's as its setup has them now (or OP 1's, a machine
-    setting). None for the top of the jaws, when OP 2's zero isn't on its plate."""
+    setting)."""
     from . import fusion_setup
     from . import defaults as qd
     from .fusion_register import load_config
@@ -1051,6 +1052,18 @@ def cutting_zero(design, lib, stack):
     return softjaw_zero(_job(design), machine, fusion_setup.offset_now(fusion_setup.OP1_NAME),
                         qd.op1_wcs(machine, load_config()), fusion_setup.offset_now(fusion_setup.OP2_NAME),
                         fusion_setup.op2_zero_now(design))
+
+
+def touch_off(design, zero, always=True):
+    """(notes, line for the OP2 Softjaws setup's notes) on setting its zero off the jaws, when it's OP 2's on the
+    part. always: say it in the message even when it's what the last one said."""
+    from . import fusion_setup
+    text, line = fusion_setup.jaws_touch_off(design, zero) or (None, None)
+    last = design.attributes.itemByName(ATTR, TOUCH_ATTR)
+    if (last.value if last is not None else '') != (line or ''):
+        design.attributes.add(ATTR, TOUCH_ATTR, line or '')
+        always = True
+    return [text] if text and always else [], line
 
 
 def follow_op2(design, lib, stack):
@@ -1063,6 +1076,24 @@ def follow_op2(design, lib, stack):
     if softjaw_on_op1(machine, qd.op1_wcs(machine, load_config())):
         return []
     return fusion_setup.softjaw_wcs_later(design, cutting_zero(design, lib, stack))
+
+
+def zero_later(design, lib, stack, always=True):
+    """follow_op2 and touch_off, once the command has closed and Manufacture is refreshed: for a zero that can't be
+    checked before that (fusion_setup.zero_unchecked). Returns notes for the command's own message."""
+    from . import fusion_setup
+
+    def after():
+        notes = follow_op2(design, lib, stack)
+        told, line = touch_off(design, cutting_zero(design, lib, stack), always)
+        notes = ['OP2 Softjaws: ' + n for n in notes + told] + fusion_setup.write_workholding(
+            design, lib, {'softjaw': stack}, zero_line=line)
+        trail.step('soft jaws: zero after the refresh: ' + ' | '.join(notes))
+        if notes:
+            _ui().messageBox('\n\n'.join(notes), 'QuickStack Soft Jaws')
+    fusion_setup.queue_call(after)
+    return ['OP 2\'s zero is one you picked, so it\'s read after you close this message. If the jaws use it, the next '
+            'message says how to set it off them.']
 
 
 class _Controller(object):
@@ -1563,11 +1594,20 @@ class _Controller(object):
             fusion_setup.queue_fixtures(fusion_setup.OP2_NAME, 'op2')
             if self.retired_old:
                 notes.append('The OP 2 stack had to be rebuilt. The old one is deleted after you close this message.')
+        zero_line = None
         try:
             # A NEW setup, made inside the command like Orient's new setups (which have always
             # worked); generating from the after-close step took Fusion down.
-            notes += ['OP2 Softjaws: ' + n for n in fusion_setup.build_softjaw_setup(
-                self.design, self._zero(), cut=jaws_cut > 0) + follow_op2(self.design, self.lib, self.stack)]
+            zero = self._zero()
+            unchecked = fusion_setup.zero_unchecked(zero)
+            made = fusion_setup.build_softjaw_setup(self.design, zero, cut=jaws_cut > 0)
+            if unchecked:
+                made += zero_later(self.design, self.lib, self.stack)
+            else:
+                made += follow_op2(self.design, self.lib, self.stack)
+                told, zero_line = touch_off(self.design, self._zero())
+                made += told
+            notes += ['OP2 Softjaws: ' + n for n in made]
         except Exception as ex:
             notes.append('OP2 Softjaws setup not made: {}'.format(ex))
         try:
@@ -1575,7 +1615,8 @@ class _Controller(object):
         except Exception as ex:
             notes.append('Program number not filled in: {}'.format(ex))
         try:
-            notes += fusion_setup.write_workholding(self.design, self.lib, {'op2': self.stack, 'softjaw': self.stack})
+            notes += fusion_setup.write_workholding(self.design, self.lib, {'op2': self.stack, 'softjaw': self.stack},
+                                                    zero_line=zero_line)
         except Exception as ex:
             notes.append('⚠ Workholding not written in the setup notes: {}'.format(ex))
         try:
